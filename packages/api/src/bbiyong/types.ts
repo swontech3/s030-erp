@@ -218,6 +218,12 @@ export type AclAction = (typeof ACL_ACTIONS)[number];
 export interface AclSubject {
   s020MemberId: number;
   s020OrgId: number;
+  /**
+   * ERP 세션 번호(해시) — **판정 입력이 아니다.** `HttpBbiyongAcl` 이 그 세션의 삐용 토큰을 찾아
+   * 「내 메뉴」를 부르는 열쇠다(2026-11-29). 부르는 자리는 `ErpSession` 을 그대로 넘기므로 늘 있다.
+   * 스코프(`getScope`)는 이 값을 보지 않는다.
+   */
+  erpSid?: string;
 }
 
 export interface AclScope {
