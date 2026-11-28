@@ -109,12 +109,12 @@ export class BbiyongReloginRequiredError extends BbiyongAuthError {
  *   URL 을 그대로 붙여 던지고, `/re-issue` 의 URL 에는 토큰 2개가 쿼리스트링으로 실려 있다.
  */
 export class BbiyongUnavailableError extends Error {
-  constructor(
-    message: string,
-    /** 삐용이 HTTP 비정상(401 밖)으로 답했을 때 그 상태. 못 붙었거나 본문이 깨졌으면 없다. */
-    readonly httpStatus?: number,
-  ) {
+  /** 삐용이 HTTP 비정상(401 밖)으로 답했을 때 그 상태. 못 붙었거나 본문이 깨졌으면 없다. */
+  readonly httpStatus?: number;
+
+  constructor(message: string, httpStatus?: number) {
     super(message);
+    this.httpStatus = httpStatus;
     this.name = 'BbiyongUnavailableError';
   }
 }
@@ -218,6 +218,12 @@ export type AclAction = (typeof ACL_ACTIONS)[number];
 export interface AclSubject {
   s020MemberId: number;
   s020OrgId: number;
+  /**
+   * ERP 세션 번호(해시) — **판정 입력이 아니다.** `HttpBbiyongAcl` 이 그 세션의 삐용 토큰을 찾아
+   * 「내 메뉴」를 부르는 열쇠다(2026-11-29). 부르는 자리는 `ErpSession` 을 그대로 넘기므로 늘 있다.
+   * 스코프(`getScope`)는 이 값을 보지 않는다.
+   */
+  erpSid?: string;
 }
 
 export interface AclScope {

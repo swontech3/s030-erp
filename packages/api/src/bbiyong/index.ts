@@ -4,8 +4,8 @@
  * ★ `BBIYONG_ACL_MODE=http` 인데 URL 이 없으면 `env.ts` 가 기동을 중단시킨다.
  *   조용히 mock 으로 폴백하지 않는다 — 폴백하면 운영에 "전 화면 허용"이 올라간다.
  *
- * 인증(auth)은 2026-09-08 회신 ⑦로 실구현(HttpBbiyongAuth)이 붙었다. 권한(acl)은 회신 ⑫
- * 대기 중이라 mock 뿐이고, http 를 고르면 구현이 없다는 사실을 던져서 알린다.
+ * 인증(auth)은 2026-09-08 회신 ⑦로 실구현(HttpBbiyongAuth)이 붙었다. 권한(acl)은 2026-11-29
+ * HttpBbiyongAcl 이 붙었다 — http 인데 운영사 단체 번호가 없으면 `env.ts` 가 기동을 막는다.
  */
 import { env } from '../env.ts';
 import { MockBbiyongAuth } from './MockBbiyongAuth.ts';
@@ -13,6 +13,7 @@ import { MockBbiyongAcl } from './MockBbiyongAcl.ts';
 import { MockBbiyongOrg } from './MockBbiyongOrg.ts';
 import { HttpBbiyongAuth } from './HttpBbiyongAuth.ts';
 import { HttpBbiyongOrg } from './HttpBbiyongOrg.ts';
+import { HttpBbiyongAcl } from './HttpBbiyongAcl.ts';
 import { HttpBbiyongCodes, serverReaderOf, type BbiyongCodeAdmin } from './codes.ts';
 import { MockBbiyongCodes, mockServerReaderOf } from './MockBbiyongCodes.ts';
 import { createSharedCodes, type SharedCodes } from './sharedCodes.ts';
@@ -79,12 +80,24 @@ export const sharedCodes: SharedCodes = createSharedCodes(
   codesHttp ? serverReaderOf(codesHttp) : mockServerReaderOf(codesMock as MockBbiyongCodes),
 );
 
+/**
+ * 권한 어댑터(2026-11-29 HttpBbiyongAcl). 화면은 삐용 「내 메뉴」, 스코프는 운영사 단체 번호(`BBIYONG_OPERATOR_ORG_ID`).
+ * ★ 「내 메뉴」는 세션의 토큰으로 부른다(`callBbiyong` — 만료면 재발급). `session/bbiyongToken.ts` 가 이 파일을
+ *   읽으므로 부를 때 불러온다(서로 읽는 고리를 기동 때 만들지 않는다).
+ */
 export const bbiyongAcl: BbiyongAcl = (() => {
   if (env.aclMode === 'mock') return new MockBbiyongAcl();
-  throw new Error(
-    'HttpBbiyongAcl 미구현 — 권한 조회 API 규격(회신 ⑫) 대기 중이다. ' +
-      'BBIYONG_ACL_MODE=mock 으로 둔다.',
-  );
+  // 번호가 없으면 여기 오기 전에 env.ts 가 이미 기동을 막았다. auth 와 같은 이유로 한 번 더 본다.
+  if (env.bbiyongOperatorOrgId === null) {
+    throw new Error('BBIYONG_OPERATOR_ORG_ID 가 없다 — 권한 실연동(http)으로 기동할 수 없다.');
+  }
+  return new HttpBbiyongAcl({
+    operatorOrgId: env.bbiyongOperatorOrgId,
+    myMenus: async (erpSid) => {
+      const { callBbiyong } = await import('../session/bbiyongToken.ts');
+      return callBbiyong(erpSid, (token) => bbiyongAuth.myMenus(token));
+    },
+  });
 })();
 
 export * from './types.ts';
