@@ -19,6 +19,14 @@
 청구 화면으로 보내는 주소는 `billingHref`(`packages/web/src/features/billing/billing-model.ts`)로 만든다.
 `?company=` 는 그 입주사의 전 기간, `?tab=settle&contract=` 는 정산 탭의 그 계약 상세다.
 
+## 지킬 것
+
+- 공통 부품(components/ds)을 고쳐야 하면 멈추고 묻는다
+- 법무와 같이 쓰는 css 는 고치지 않는다
+- 녹색 금지
+- 인쇄 면 · 음수 · 미납 빨간 글자는 그대로
+- 소스에 주소를 박지 않는다
+
 ## 세무(S05) 작업 범위 (가지 tax-s05)
 
 - 2026-11-26 : master 2769d35(d12287c·da03a13 포함) 합치고 세무가 깨지는 곳만 맞춤 — 화면 모양 그대로
