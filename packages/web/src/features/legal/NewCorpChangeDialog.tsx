@@ -34,6 +34,7 @@ import type { OrgPick } from '@swonbiz/shared/domain/org-lookup';
 import { Button, Dialog, Icon } from '@/components/ds';
 import { OrgLookupDialog } from '@/components/org-lookup/OrgLookupDialog';
 import { BBIYONG } from '@swonbiz/shared';
+import { LoadingBar } from '@/components/patterns/LoadingBar';
 import styles from './corp-changes.module.css';
 
 interface Props {
@@ -215,7 +216,7 @@ export function NewCorpChangeDialog({ changeTypes, pickOrg, onClose, onStart }: 
             </select>
           </label>
           {pickOrg && typeLoad.state === 'idle' ? <p className={styles.modalDesc}>회사를 먼저 고르세요.</p> : null}
-          {typeLoad.state === 'loading' ? <p className={styles.modalDesc}>회사유형을 읽는 중입니다…</p> : null}
+          {typeLoad.state === 'loading' ? <LoadingBar /> : null}
           {typeLoad.state === 'error' ? <p className={styles.modalDesc}>{typeLoad.message}</p> : null}
           {/* 고칠 수 없는 사람만 지금의 안내 — 고칠 수 있으면 위의 회사유형 칸으로 바뀌었다(결정 2026-11-07) */}
           {typeLoad.state === 'ok' && !typeLoad.isTenant && typeLoad.memberType === null && !typeLoad.canEditCompany ? (

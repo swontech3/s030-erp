@@ -32,6 +32,7 @@ import {
   type RoomHolder,
 } from '@swonbiz/shared/domain/contract-room';
 import { Button, Dialog, Table, TableHead, TableRow } from '@/components/ds';
+import { LoadingBar } from '@/components/patterns/LoadingBar';
 import styles from './contract-form.module.css';
 
 interface Props {
@@ -141,7 +142,7 @@ export function RoomPickerModal({ current, selfContractIds, onClose, onPick }: P
         {error ? (
           <p className={styles.sectionNote}>{error}</p>
         ) : rooms === null ? (
-          <p className={styles.sectionNote}>불러오는 중…</p>
+          <LoadingBar />
         ) : rooms.length === 0 ? (
           <p className={styles.sectionNote}>사용 중인 계약호실이 없습니다.</p>
         ) : (

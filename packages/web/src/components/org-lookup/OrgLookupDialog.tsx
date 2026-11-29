@@ -30,6 +30,7 @@ import {
   type OrgPick,
 } from '@swonbiz/shared/domain/org-lookup';
 import styles from './org-lookup.module.css';
+import { LoadingBar } from '@/components/patterns/LoadingBar';
 
 interface Props {
   /** 제목. 부르는 화면의 말로 바꿀 수 있다(예: 「법인변경 회사 선택」). */
@@ -121,7 +122,7 @@ export function OrgLookupDialog({ title = '회사 조회', onClose, onPick, modu
 
         <div className={styles.list}>
           {load.state === 'loading' ? (
-            <p className={styles.note}>불러오는 중…</p>
+            <LoadingBar />
           ) : load.state === 'error' ? (
             <p className={styles.error} role="alert">
               {load.message}
