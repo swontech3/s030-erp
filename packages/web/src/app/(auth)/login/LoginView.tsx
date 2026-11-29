@@ -38,7 +38,7 @@ import styles from './login.module.css';
 import { embeddedNow, startInnerLogin } from '@/lib/embed';
 import { LoadingBar } from '@/components/patterns/LoadingBar';
 /* ★ 2026-11-27 — 혼자 열린 브라우저는 삐용 로그인으로 보낸다(가지 erp-login-redirect) */
-import { BBIYONG_SIGN_IN_URL } from '@/lib/bbiyong-web';
+import { BBIYONG_SIGN_IN_FROM, BBIYONG_SIGN_IN_URL, withSignInFrom } from '@/lib/bbiyong-web';
 
 /**
  * 삐용 **화면** 주소 — 비밀번호 초기화가 그 화면에서만 되기 때문에 필요하다.
@@ -137,7 +137,7 @@ export function LoginView({ inApp }: { inApp: boolean }) {
   useEffect(() => {
     // ★ 2026-11-27 — 혼자 열린 브라우저면 삐용 로그인으로(뒤로 가기에 이 화면이 남지 않게 replace)
     if (toBbiyong && !embeddedNow()) {
-      window.location.replace(BBIYONG_SIGN_IN_URL);
+      window.location.replace(withSignInFrom(BBIYONG_SIGN_IN_URL, BBIYONG_SIGN_IN_FROM));
       return;
     }
     return startInnerLogin(() => setShowForm(true));
