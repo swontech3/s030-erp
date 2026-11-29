@@ -43,6 +43,23 @@ if (aclMode === 'http' && !process.env.BBIYONG_BASE_URL) {
   );
 }
 
+// ★ 운영사 단체(삐용 orgId) — HttpBbiyongAcl 이 「로그인한 회사가 운영사 회사인가」로 스코프를 정한다(2026-11-29).
+//   소스에 박지 않는다. http 인데 비면 기동을 막는다 — 비운 채 뜨면 운영사도 입주사로 잠겨 운영 화면이 전부 403 이다.
+const operatorOrgIdRaw = process.env.BBIYONG_OPERATOR_ORG_ID?.trim() ?? '';
+let bbiyongOperatorOrgId: number | null = null;
+if (aclMode === 'http') {
+  if (operatorOrgIdRaw === '') {
+    throw new Error(
+      'BBIYONG_ACL_MODE=http 인데 BBIYONG_OPERATOR_ORG_ID(운영사 단체 번호)가 없다. 기동을 중단한다 — ' +
+        '비운 채 뜨면 운영사도 입주사로 잠겨 운영 화면이 전부 403 이 된다. erp-api.env 에 삐용 운영사 orgId 를 넣을 것.',
+    );
+  }
+  if (!/^[1-9]\d*$/.test(operatorOrgIdRaw)) {
+    throw new Error(`BBIYONG_OPERATOR_ORG_ID 는 삐용 단체 번호(양의 정수)여야 한다: ${operatorOrgIdRaw}`);
+  }
+  bbiyongOperatorOrgId = Number(operatorOrgIdRaw);
+}
+
 // ★ 삐용 실연동(BBIYONG_MOCK=false)인데 URL 이 없으면 기동을 막는다(회신 ⑦ 반영, 2026-09-08).
 //   ACL 과 같은 이유다 — 없는 주소로 로그인을 시도하면 전원이 "서버 오류"로 막히고,
 //   그 원인을 찾는 자리는 로그인 화면이 아니라 여기여야 한다.
@@ -213,6 +230,8 @@ export const env = {
    */
   bbiyongSystem,
   aclMode,
+  /** 운영사 단체(삐용 orgId) — `aclMode === 'http'` 이면 반드시 있다(위에서 기동을 막는다). mock 이면 null. */
+  bbiyongOperatorOrgId,
   /** Supabase 게이트웨이. ★ 스토리지 경로(`/storage/v1/...`)는 `lib/storage.ts` 가 붙인다. */
   storageUrl,
   storageServiceKey,

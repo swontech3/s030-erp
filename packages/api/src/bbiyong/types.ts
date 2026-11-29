@@ -109,12 +109,12 @@ export class BbiyongReloginRequiredError extends BbiyongAuthError {
  *   URL 을 그대로 붙여 던지고, `/re-issue` 의 URL 에는 토큰 2개가 쿼리스트링으로 실려 있다.
  */
 export class BbiyongUnavailableError extends Error {
-  constructor(
-    message: string,
-    /** 삐용이 HTTP 비정상(401 밖)으로 답했을 때 그 상태. 못 붙었거나 본문이 깨졌으면 없다. */
-    readonly httpStatus?: number,
-  ) {
+  /** 삐용이 HTTP 비정상(401 밖)으로 답했을 때 그 상태. 못 붙었거나 본문이 깨졌으면 없다. */
+  readonly httpStatus?: number;
+
+  constructor(message: string, httpStatus?: number) {
     super(message);
+    this.httpStatus = httpStatus;
     this.name = 'BbiyongUnavailableError';
   }
 }
@@ -218,6 +218,12 @@ export type AclAction = (typeof ACL_ACTIONS)[number];
 export interface AclSubject {
   s020MemberId: number;
   s020OrgId: number;
+  /**
+   * ERP 세션 번호(해시) — **판정 입력이 아니다.** `HttpBbiyongAcl` 이 그 세션의 삐용 토큰을 찾아
+   * 「내 메뉴」를 부르는 열쇠다(2026-11-29). 부르는 자리는 `ErpSession` 을 그대로 넘기므로 늘 있다.
+   * 스코프(`getScope`)는 이 값을 보지 않는다.
+   */
+  erpSid?: string;
 }
 
 export interface AclScope {
@@ -454,6 +460,11 @@ export interface BbiyongOrgInfo {
 export interface BbiyongOrgSearch {
   /** 회사명 일부. 빈 문자열이면 받은 목록 전부. */
   name: string;
+  /**
+   * 구독 모듈 코드 — 있으면 **지금 그 기능을 구독 중인 회사만**(삐용 `org-list` 의 `moduleCode`, 2026-11-27).
+   * 없으면 지금과 같다. 법무 [새 건]만 `BBIYONG.LEGAL_MODULE_CODE` 를 준다.
+   */
+  moduleCode?: string;
 }
 
 /** 단건 조건 — 단체 ID 또는 단체코드 하나. */
