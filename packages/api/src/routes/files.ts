@@ -64,7 +64,16 @@ import {
 } from '../db/files.ts';
 import { putObject, removeObject, signedUrl, StorageError } from '../lib/storage.ts';
 import { scanBizReg } from '../lib/bizRegScan.ts';
+import { scanIdCard } from '../lib/idCardScan.ts';
+import { listCodes } from '../db/lookups.ts';
 import type { BizRegFields } from '@swonbiz/shared/domain/biz-reg-ocr';
+import {
+  ID_CARD_CATEGORY,
+  ID_CARD_REJECT_MESSAGE,
+  ID_CARD_USE_TP,
+  idCardRulesOf,
+  type IdCardRule,
+} from '@swonbiz/shared/domain/id-card-ocr';
 
 /** 입주사 라우트와 같은 값이다. 첨부는 입주사 업무가 아니다. */
 const OPERATOR = 'operator';
@@ -181,12 +190,33 @@ export function registerFileRoutes(app: FastifyInstance): void {
           // 건물이 없으면 어느 운영사인지 알 수 없다. 아무 번호나 넣지 않는다.
           return { kind: 'rejected' as const, reason: '이 입주사의 운영사를 확인할 수 없습니다' };
         }
-        return { kind: 'ok' as const, operatorId };
+        // 대표자 신분증이면 판정 규칙(공통 코드 `ID_CARD_TP`)을 같이 읽는다.
+        const idRules: IdCardRule[] =
+          purpose === 'CEO_ID'
+            ? idCardRulesOf(await listCodes(client, [{ category: ID_CARD_CATEGORY, useTp: ID_CARD_USE_TP }]))
+            : [];
+        return { kind: 'ok' as const, operatorId, idRules };
       });
 
       if (prepared.kind === 'not-found') return notFound(reply);
       if (prepared.kind === 'rejected') {
         return reply.code(400).send({ error: 'invalid_request', message: prepared.reason });
+      }
+
+      /* ══════════════════════════════════════════════════════════════════
+         ★★ 대표자 신분증이면 **저장하기 전에** 판정한다(2026-11-29)
+         ══════════════════════════════════════════════════════════════════
+         셋(주민등록증 · 여권 · 운전면허증) 중 하나로 읽혀야 받는다. 아니면 스토리지에도
+         DB 에도 쓰지 않고 돌려보낸다 — 지울 것이 생기지 않게 판정을 앞에 둔다.
+         OCR 이 멈추면(키 없음 · 호출 실패 · 규칙 없음) 받고 `idUnchecked` 로 알린다.
+         ★ 읽은 글자는 `scanIdCard` 안에서 버려진다 — 여기로도 응답으로도 오지 않는다. */
+      let idUnchecked = false;
+      if (purpose === 'CEO_ID') {
+        const check = await scanIdCard(body, mimeType, prepared.idRules, req.log);
+        if (check.kind === 'not-id') {
+          return reply.code(400).send({ error: 'not_id_card', message: ID_CARD_REJECT_MESSAGE });
+        }
+        idUnchecked = check.kind === 'unchecked';
       }
 
       const fileId = randomUUID();
@@ -206,9 +236,9 @@ export function registerFileRoutes(app: FastifyInstance): void {
          파일일 수 있다는 것**이다. 사람이 첨부와 판독 사이에 다른 파일을 고르면
          섹션 1 은 A 를 읽고 첨부는 B 가 남는다. 한 번 받아 둘 다 쓰면 그 틈이 없다.
 
-         ★ 판독은 `BIZ_REG` 에서만 돈다. 신분증·등기부등본·기존계약서는 읽지 않는다 —
-           사업자등록증 양식을 전제한 파서라 다른 서류에서는 엉뚱한 값이 나오고,
-           무엇보다 **신분증을 외부 API 에 보낼 이유가 없다.**
+         ★ 판독은 `BIZ_REG` 에서만 돈다. 등기부등본·기존계약서는 읽지 않는다 —
+           사업자등록증 양식을 전제한 파서라 다른 서류에서는 엉뚱한 값이 나온다.
+           신분증은 위에서 **종류 판정만** 했다(읽은 글자는 버린다).
 
          ★ 스토리지 쓰기와 **동시에** 돈다. 줄 세우면 Vision 왕복(1~3초)만큼 첨부가
            늦어지는데, 둘은 서로의 결과를 쓰지 않는다.
@@ -305,6 +335,8 @@ export function registerFileRoutes(app: FastifyInstance): void {
          *   그 뜻은 「섹션 1 을 건드리지 않는다」다. **OCR 원문은 싣지 않는다.**
          */
         bizReg: await scanning,
+        /** ★ 대표자 신분증인데 OCR 이 멈춰 확인하지 못하고 받았다 — 화면이 안내한다. */
+        idUnchecked,
       });
     },
   );
