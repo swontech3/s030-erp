@@ -29,6 +29,7 @@ import { TAX_VENDOR_GENERAL, TAX_VENDOR_MAIN, filterVendors, withRo, type Vendor
 import { Button, Dialog, Icon, Table, TableEmpty, TableHead, TableRow, tableCell } from '@/components/ds';
 import { ExcelDownloadButton } from '@/components/patterns/ExcelDownloadButton';
 import { ListNote, ListSpacer } from '@/components/patterns/ListFrame';
+import { LoadingBar } from '@/components/patterns/LoadingBar';
 import t from '../common/tax.module.css';
 import { TaxEmpty } from '../common/TaxEmpty';
 import { TaxConfirmDialog } from '../common/TaxConfirmDialog';
@@ -85,7 +86,7 @@ export function TaxVendorsView() {
   if (!data) {
     return (
       <div className={t.page}>
-        <p className={t.help}>불러오는 중…</p>
+        <LoadingBar />
       </div>
     );
   }
