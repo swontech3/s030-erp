@@ -338,6 +338,11 @@ export function SectionDocs({
       <div className={styles.sectionHeader}>
         <div className={styles.titleWithBadge}>
           <h2>첨부 서류</h2>
+          {/* ★ 2026-11-29 형식 · 크기 안내 = 구역 제목 옆 작은 글씨(종전 카드 목록 아래) */}
+          <span className={styles.titleNote}>
+            JPG, PNG, PDF 형식 · 파일당 최대 {MAX_FILE_MB}MB
+            {loading ? ' · 불러오는 중…' : ''}
+          </span>
         </div>
         <span className={styles.sectionCount}>
           {done} / {shown.length} 등록
@@ -345,19 +350,12 @@ export function SectionDocs({
       </div>
       <div className={styles.sectionRule} />
 
-      {!companyId ? (
-        /*
-         * ★ 버튼을 죽이지 않는다. 첨부는 입주사에 붙으므로 **지금 올릴 수는 없지만**,
-         *   파일을 고르는 것까지 막으면 사업자등록증으로 섹션 1 을 채울 수가 없다 —
-         *   판독이 가장 쓸모 있는 순간이 바로 이 빈 화면이다.
-         *   고른 파일은 폼이 붙들었다가 첫 저장 직후에 올린다.
-         */
-        <p className={styles.sectionNote}>
-          아직 입주사가 없어 지금은 저장되지 않습니다. 고른 파일은 [임시저장] 할 때 함께 첨부됩니다.
-          사업자등록증은 고르는 즉시 읽어 회사 기본정보를 채웁니다.
-        </p>
-      ) : null}
-
+      {/*
+        ★ 버튼을 죽이지 않는다. 첨부는 입주사에 붙으므로 **지금 올릴 수는 없지만**,
+          파일을 고르는 것까지 막으면 사업자등록증으로 섹션 1 을 채울 수가 없다.
+          고른 파일은 폼이 붙들었다가 첫 저장 직후에 올린다.
+          (2026-11-29 — 입주사가 없을 때의 안내 글은 지웠다. 동작은 그대로)
+      */}
       <div className={styles.docList}>
         {cards.map(({ def, off }) => {
           const rule = docRuleFor(def.purpose, memberType);
@@ -375,13 +373,10 @@ export function SectionDocs({
                   {/* ★ 규칙 밖에는 「선택」을 달지 않는다 — 올릴 수 있다는 말로 읽힌다. */}
                   {off ? (
                     <span className={`${styles.badge} ${styles.badgeDanger}`}>규칙 밖</span>
-                  ) : (
-                    <span
-                      className={`${styles.badge} ${rule.required ? styles.badgeDanger : styles.badgeNeutral}`}
-                    >
-                      {rule.required ? '필수' : '선택'}
-                    </span>
-                  )}
+                  ) : rule.required ? (
+                    /* ★ 2026-11-29 「필수」 뱃지 → 다른 칸과 같은 빨간 「*」 */
+                    <span className={`${styles.req} ${styles.docReq}`}>*</span>
+                  ) : null /* ★ 2026-11-29 정한 것 2 — 「선택」 뱃지는 모두 지웠다(선택 = 아무 표시 없음) */}
                   {file ? (
                     <span className={`${styles.badge} ${styles.badgeOk ?? styles.badgeNeutral}`}>
                       <Icon name="circle-check" size={12} />
@@ -398,7 +393,9 @@ export function SectionDocs({
                     ? `${file.originalName} · ${sizeLabel(file.fileSize)}`
                     : waiting
                       ? `${waiting.name} · ${sizeLabel(waiting.size)}`
-                      : def.desc}
+                      : def.purpose === 'CORP_REG'
+                        ? null /* ★ 2026-11-29 「최근 3개월 이내 발급본」 지움 */
+                        : def.desc}
                 </div>
                 {/* ★ 왜 규칙 밖인지 한 줄. 이유 없이 「규칙 밖」만 뜨면 손을 못 댄다. */}
                 {off ? <div className={styles.docDesc}>{offRuleReason}</div> : null}
@@ -487,10 +484,6 @@ export function SectionDocs({
         })}
       </div>
 
-      <div className={styles.docFoot}>
-        JPG, PNG, PDF 형식 · 파일당 최대 {MAX_FILE_MB}MB
-        {loading ? ' · 불러오는 중…' : ''}
-      </div>
 
       {/*
         ★ 확정이 막힌 이유. 폼이 [계약확정] 에서 막고 이 섹션으로 화면을 옮긴다 —
