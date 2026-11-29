@@ -35,6 +35,7 @@ import { definitionTokens, type FormDefinition } from '@swonbiz/shared/domain/fo
 import { Button, Dialog, Icon } from '@/components/ds';
 import { FormDocument } from '@/features/forms/FormDocument';
 import { FormPrintPortal, printFormDocument } from '@/features/forms/FormPrintPortal';
+import { LoadingBar } from '@/components/patterns/LoadingBar';
 import styles from './corp-change-detail.module.css';
 
 type PrintData = CorpChangePrintResponse<FormDefinition>;
@@ -239,7 +240,7 @@ export function CorpChangePrintDialog({ id, onClose }: { id: string; onClose: ()
 
           <div className={styles.printPreview} aria-label={title}>
             {error ? <p className={styles.modalErr}>{error}</p> : null}
-            {loading && !data ? <p className={styles.hint}>불러오는 중…</p> : null}
+            {loading && !data ? <LoadingBar /> : null}
             {doc && sheet ? <FormDocument definition={doc.definition} values={values} labels={labels} showEmpty blankWhenEmpty={BLANK_WHEN_EMPTY} /> : null}
           </div>
         </div>

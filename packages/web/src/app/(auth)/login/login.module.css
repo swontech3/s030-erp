@@ -78,7 +78,7 @@
 :global(html[data-embedded]) .embedWait {
   height: 100vh;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: center;
   background: var(--surface);
   font-family: var(--font-core);
@@ -103,7 +103,7 @@
 .toBbiyong .embedWait {
   height: 100vh;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: center;
   background: var(--surface);
   font-family: var(--font-core);

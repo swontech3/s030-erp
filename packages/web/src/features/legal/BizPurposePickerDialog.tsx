@@ -32,6 +32,7 @@ import { BizPurposeError, loadBizPurposes, type BizPurposeItem } from './biz-pur
 import { BizPurposeRecommendTab } from './BizPurposeRecommendTab';
 import { Button, Dialog, Table, TableHead, TableRow } from '@/components/ds';
 import base from '@/components/org-lookup/org-lookup.module.css';
+import { LoadingBar } from '@/components/patterns/LoadingBar';
 import styles from './biz-purpose-picker.module.css';
 
 /** 탭 — 「전체」(카탈로그) · 「추천」(머리말). */
@@ -172,7 +173,7 @@ export function BizPurposePickerDialog({ title = '사업목적 고르기', exist
 
           <div className={base.list}>
             {load.state === 'loading' ? (
-              <p className={base.note}>불러오는 중…</p>
+              <LoadingBar />
             ) : load.state === 'error' ? (
               <p className={base.error} role="alert">
                 {load.message}

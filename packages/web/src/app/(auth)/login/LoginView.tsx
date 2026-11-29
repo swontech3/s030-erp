@@ -36,6 +36,7 @@ import { AuthShell } from '@/components/patterns/AuthShell';
 import styles from './login.module.css';
 /* ★ 2026-10-22 — 다른 화면(삐용) 안에 떴으면 바깥이 넘긴 토큰으로 로그인(대표 지시 「2번」) */
 import { embeddedNow, startInnerLogin } from '@/lib/embed';
+import { LoadingBar } from '@/components/patterns/LoadingBar';
 /* ★ 2026-11-27 — 혼자 열린 브라우저는 삐용 로그인으로 보낸다(가지 erp-login-redirect) */
 import { BBIYONG_SIGN_IN_URL } from '@/lib/bbiyong-web';
 
@@ -202,7 +203,8 @@ export function LoginView({ inApp }: { inApp: boolean }) {
     <div className={showForm ? styles.embedReveal : toBbiyong ? styles.toBbiyong : undefined}>
     {/* ★ 삐용 안에 떴을 때만 보인다(login.module.css) — 혼자 열렸으면 감춰져 있다 */}
     <div className={styles.embedWait} role="status" aria-live="polite">
-      잠시만요
+      {/* ★ 2026-11-29 「잠시만요」 글자 → 공통 로딩바(화면 맨 위) — 기다림 · 넘기기 동작은 그대로 */}
+      <LoadingBar />
     </div>
     <div className={styles.embedForm}>
     <AuthShell>

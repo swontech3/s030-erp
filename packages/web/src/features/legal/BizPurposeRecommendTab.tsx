@@ -29,6 +29,7 @@ import {
 } from './biz-purposes-model';
 import { Button, Table, TableHead, TableRow } from '@/components/ds';
 import base from '@/components/org-lookup/org-lookup.module.css';
+import { LoadingBar } from '@/components/patterns/LoadingBar';
 import styles from './biz-purpose-picker.module.css';
 
 /** 고른 목록의 키 — 「전체」 탭(카탈로그 id)과 겹치지 않게 앞에 붙인다. */
@@ -269,7 +270,7 @@ function DetailView({
 }) {
   if (detail.state === 'none')
     return <p className={base.note}>업종을 고르면 업태 · 종목 · 인허가와 사업목적 문구가 나옵니다.</p>;
-  if (detail.state === 'loading') return <p className={base.note}>불러오는 중…</p>;
+  if (detail.state === 'loading') return <LoadingBar />;
   if (detail.state === 'error') {
     return (
       <p className={base.error} role="alert">

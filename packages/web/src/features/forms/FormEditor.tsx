@@ -30,6 +30,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Button, Dialog, Icon } from '@/components/ds';
+import { LoadingBar } from '@/components/patterns/LoadingBar';
 import { Field, cf } from '@/features/facility/ModalShell';
 import codes from '@/features/codes/codes.module.css';
 import {
@@ -221,7 +222,7 @@ export function FormEditor({ id }: { id: string | null }) {
     }
   }
 
-  if (loading) return <p className={codes.hint}>불러오는 중…</p>;
+  if (loading) return <LoadingBar />;
   if (loadError) {
     return (
       <div className={styles.editPage}>
