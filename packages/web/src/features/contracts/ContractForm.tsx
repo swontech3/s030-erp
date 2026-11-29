@@ -1138,7 +1138,7 @@ export function ContractForm({
               <Icon name="circle-alert" size={16} />
               <span>
                 <b>직원 연동 대기</b> — 구성원은 저장됐고 삐용 반영만 아직입니다(
-                {memberPending.length}명). 아래 「입주자 사용자 정보」에서 고친 뒤 다시 저장해 주세요.
+                {memberPending.length}명). 아래 「입주 사용자 정보」에서 고친 뒤 다시 저장해 주세요.
               </span>
             </div>
           ) : null}
@@ -1333,7 +1333,6 @@ export function ContractForm({
  */
 function HeadNote({
   mode,
-  missing,
   terminatedDate,
   statusChangedAt,
   statusNames,
@@ -1369,15 +1368,8 @@ function HeadNote({
       <div className={`${styles.pageNote} ${styles.pageNoteMuted}`}>{day ? `${day} ${name}` : name}</div>
     );
   }
-  if (missing > 0) {
-    return <div className={`${styles.pageNote} ${styles.pageNoteWarning}`}>필수 항목 {missing}개 미입력</div>;
-  }
-  return (
-    <div className={`${styles.pageNote} ${styles.pageNoteOk}`}>
-      <Icon name="circle-check" size={12} />
-      입력 완료
-    </div>
-  );
+  // ★ 2026-11-29 — 등록 · 임시저장의 입력 상태 두 줄(「필수 항목 n개 미입력」 · 「입력 완료」)은 지웠다
+  return null;
 }
 
 /* ══════════════════════════════════════════════════════════════════════════

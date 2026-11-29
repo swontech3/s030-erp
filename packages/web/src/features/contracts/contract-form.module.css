@@ -1051,3 +1051,30 @@ div.userTight {
   line-height: 1.5;
   color: var(--color-warning-text);
 }
+
+/* ══ 2026-11-29 계약 폼 손질(feature/design-contract-form) — 계약 폼에만 걸리는 새 규칙 ══
+ *  ★ .label 은 청구 · 센터 팝업도 같이 써서 고치지 않고, 계약 폼 안(.page)에서만 색을 바꾼다 */
+
+/* 4 칸 이름표 = 아쿠아(삐용 단체관리 등록 이름표 --brand 와 같은 값) */
+.page .label {
+  color: var(--color-primary);
+}
+
+/* 1 사업자번호 [확인] 결과 — 이름표 옆 괄호 안 · 색은 BizCheckLine 이 정한 그대로 */
+.labelNote {
+  margin-left: 6px;
+  font-size: var(--text-micro-size);
+  font-weight: 400;
+}
+
+/* 6 서류 「필수」 = 빨간 * — 서류 이름 바로 옆 */
+.docReq {
+  margin-left: 4px;
+  font-weight: 700;
+}
+
+/* 8 형식 · 크기 안내 — 「첨부 서류」 제목 옆 작은 글씨(종전 .docFoot 글자 모양) */
+.titleNote {
+  font-size: var(--text-micro-size);
+  color: var(--text-caption);
+}
