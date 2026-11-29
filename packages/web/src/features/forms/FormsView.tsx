@@ -244,7 +244,7 @@ export function FormsView({ initialId }: { initialId: string | null }) {
                 <span />
               </TableHead>
               {loading ? (
-                <TableEmpty>불러오는 중…</TableEmpty>
+                <LoadingBar />
               ) : shown.length === 0 ? (
                 <TableEmpty>{templates.length === 0 ? '양식이 없습니다' : '조회 결과가 없습니다'}</TableEmpty>
               ) : (

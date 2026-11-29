@@ -352,7 +352,7 @@ export function CodesView() {
                 <span className={tableCell.center}>동작</span>
               </TableHead>
               {loading ? (
-                <TableEmpty>불러오는 중…</TableEmpty>
+                <LoadingBar />
               ) : shownRows.length === 0 ? (
                 <TableEmpty>{allRows.length === 0 ? '분류코드가 없습니다' : '조회 결과가 없습니다'}</TableEmpty>
               ) : (

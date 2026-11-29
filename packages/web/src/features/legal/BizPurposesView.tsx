@@ -19,6 +19,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Button, Icon, Table, TableEmpty, TableHead, TableRow, tableCell } from '@/components/ds';
 import { ListFrame, ListNote } from '@/components/patterns/ListFrame';
+import { LoadingBar } from '@/components/patterns/LoadingBar';
 import { cf } from '@/features/facility/ModalShell';
 import { BizPurposeError, loadBizPurposes, type BizPurposeItem } from './biz-purposes-model';
 import { BizPurposeDetail } from './BizPurposeDetail';
@@ -137,7 +138,7 @@ export function BizPurposesView() {
                 </TableHead>
                 {/* ★ 「불러오는 중」과 「없음」을 가른다 — 둘을 섞으면 거짓을 보여 준다. */}
                 {loading ? (
-                  <TableEmpty>불러오는 중…</TableEmpty>
+                  <LoadingBar />
                 ) : items.length === 0 ? (
                   <TableEmpty>{query === '' ? '사업목적 문구가 없습니다' : '조회 결과가 없습니다'}</TableEmpty>
                 ) : (

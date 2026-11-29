@@ -43,6 +43,7 @@ import {
 import type { CorpChangeStatus, CorpChangeType } from '@swonbiz/shared/domain/corp-change';
 import { Button, Icon, Table, TableHead, TableRow, tableCell } from '@/components/ds';
 import { ListFrame, ListNote, ListScroll, ListSpacer } from '@/components/patterns/ListFrame';
+import { LoadingBar } from '@/components/patterns/LoadingBar';
 import { NewCorpChangeDialog } from './NewCorpChangeDialog';
 import type { LegalDetailPane } from './CorpChangeDetail';
 import { CorpChangeDetailPane, PaneEmpty } from './LegalDetailPanes';
@@ -323,7 +324,7 @@ export function CorpChangesView({
                 </TableHead>
                 {/* 빈 안내는 종전 모양(아이콘 · 두 줄) 그대로 — 표 폭 전체 */}
                 {load.state === 'loading' ? (
-                  <Empty lead="법인변경 건을 불러오는 중입니다" />
+                  <LoadingBar />
                 ) : load.state === 'error' ? (
                   <Empty lead={load.message} />
                 ) : items.length === 0 ? (

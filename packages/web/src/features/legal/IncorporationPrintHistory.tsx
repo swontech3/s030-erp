@@ -11,6 +11,7 @@
 import { useEffect, useState } from 'react';
 import type { IncorpPrintLogItem as PrintLogItem } from '@swonbiz/shared/domain/incorporation-print';
 import { Table, TableHead, TableRow } from '@/components/ds';
+import { LoadingBar } from '@/components/patterns/LoadingBar';
 import styles from './corp-change-detail.module.css';
 
 /*
@@ -54,7 +55,7 @@ export function IncorporationPrintHistory({ id, reloadKey }: { id: string; reloa
       </div>
       <div className={styles.sectionRule} />
       {error ? <p className={styles.modalErr}>{error}</p> : null}
-      {items === null && !error ? <p className={styles.hint}>불러오는 중…</p> : null}
+      {items === null && !error ? <LoadingBar /> : null}
       {items && items.length === 0 ? <p className={styles.hint}>아직 출력한 서류가 없습니다.</p> : null}
       {items && items.length > 0 ? (
         <Table cols={HISTORY_COLS} dense>

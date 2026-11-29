@@ -314,7 +314,7 @@ export function SettlementQueue({ notify, company, selected, onSelect, actions }
 
   const list =
     data === null ? (
-      <BillingEmpty lead="정산 목록을 불러오는 중입니다" />
+      <LoadingBar />
     ) : error ? (
       <BillingEmpty lead={error} />
     ) : visible.length === 0 ? (

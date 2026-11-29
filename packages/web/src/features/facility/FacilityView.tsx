@@ -203,7 +203,7 @@ export function FacilityView() {
         </div>
 
         <div className={styles.treeBody}>
-        {loading ? <p className={styles.empty}>불러오는 중…</p> : null}
+        {loading ? <LoadingBar /> : null}
         {!loading && buildings.length === 0 ? <p className={styles.empty}>등록된 건물이 없습니다.</p> : null}
 
         {buildings.map((b) => {
