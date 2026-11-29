@@ -47,6 +47,7 @@ import { DUE_RANGE_TOO_LONG, isDueRangeTooLong } from '@swonbiz/shared/domain/bi
 import { Button, Icon } from '@/components/ds';
 import { ExcelDownloadButton } from '@/components/patterns/ExcelDownloadButton';
 import { ListFrame, ListNote, ListScroll, ListSpacer } from '@/components/patterns/ListFrame';
+import { LoadingBar } from '@/components/patterns/LoadingBar';
 import { BTN_XS, BillingEmpty, BillingTable } from '@/features/billing/BillingTable';
 import { InvoiceDetailPane } from '@/features/billing/InvoiceDetailPane';
 import { PaymentDialog } from '@/features/billing/PaymentDialog';
@@ -520,7 +521,7 @@ export function BillingView() {
           >
             <ListScroll>
               {items === null ? (
-                <BillingEmpty lead="청구를 불러오는 중입니다" />
+                <LoadingBar />
               ) : error ? (
                 <BillingEmpty lead={error} />
               ) : inRange.length === 0 ? (

@@ -23,6 +23,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { INCORP_TAX_LABEL, type DocFormSettingItem } from '@swonbiz/shared/domain/doc-form-setting';
 import { INCORP_TAX_KEYS } from '@swonbiz/shared/domain/incorporation-tax';
 import { Button, Dialog, Icon, Table, TableHead, TableRow, tableCell } from '@/components/ds';
+import { LoadingBar } from '@/components/patterns/LoadingBar';
 import { BTN_XS } from '@/features/billing/BillingTable';
 import { comma, formatMoneyInput } from '@/features/contracts/form-model';
 import { cf } from '@/features/facility/ModalShell';
@@ -231,7 +232,7 @@ export function DocFormSettingsView() {
         <aside className={cs.tree}>
           <div className={cs.treeBody}>
             {loading ? (
-              <p className={cs.empty}>불러오는 중…</p>
+              <LoadingBar />
             ) : (
               (data?.groups ?? []).map((g) => (
                 <div key={g.domain}>

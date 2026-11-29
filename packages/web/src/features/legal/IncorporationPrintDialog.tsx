@@ -26,6 +26,7 @@ import type { FormDefinition } from '@swonbiz/shared/domain/form-template';
 import { Button, Dialog, Icon } from '@/components/ds';
 import { FormDocument } from '@/features/forms/FormDocument';
 import { FormPrintPortal, printFormDocument } from '@/features/forms/FormPrintPortal';
+import { LoadingBar } from '@/components/patterns/LoadingBar';
 import styles from './corp-change-detail.module.css';
 
 type PrintData = IncorporationPrintResponse<FormDefinition>;
@@ -223,7 +224,7 @@ export function IncorporationPrintDialog({
                 <span>{doc.notice}</span>
               </div>
             ) : null}
-            {loading && !data ? <p className={styles.hint}>불러오는 중…</p> : null}
+            {loading && !data ? <LoadingBar /> : null}
             {doc && sheet ? <FormDocument definition={doc.definition} values={sheet.values} labels={LABELS} showEmpty /> : null}
           </div>
         </div>

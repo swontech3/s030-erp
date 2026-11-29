@@ -34,6 +34,7 @@ import {
 import type { CodeOption } from '@swonbiz/shared/domain/corp-change-list';
 import { Button, Icon, Table, TableHead, TableRow, tableCell } from '@/components/ds';
 import { ListFrame, ListNote, ListScroll, ListSpacer } from '@/components/patterns/ListFrame';
+import { LoadingBar } from '@/components/patterns/LoadingBar';
 import { OrgLookupDialog } from '@/components/org-lookup/OrgLookupDialog';
 import { BBIYONG } from '@swonbiz/shared';
 import type { LegalDetailPane } from './CorpChangeDetail';
@@ -234,7 +235,7 @@ export function IncorporationsView({
                 </TableHead>
                 {/* 빈 안내는 종전 모양(아이콘 · 두 줄) 그대로 — 표 폭 전체 */}
                 {load.state === 'loading' ? (
-                  <Empty lead="법인설립 건을 불러오는 중입니다" />
+                  <LoadingBar />
                 ) : load.state === 'error' ? (
                   <Empty lead={load.message} />
                 ) : items.length === 0 ? (

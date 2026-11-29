@@ -540,7 +540,9 @@ export function InquiryAdminView({ codes, inApp = false }: Props) {
           <div className={styles.cards}>
             {layout.phone ? (
               /* ★ 앱 안(폰 배치)은 카드 목록 그대로 — 결재함 목록과 같은 2행(2026-11-17) */
-              emptyInfo ? (
+              items === null ? (
+                <LoadingBar />
+              ) : emptyInfo ? (
                 <PanelEmpty icon={emptyInfo.icon} lead={emptyInfo.lead} sub={emptyInfo.sub} action={emptyInfo.action} />
               ) : (
                 <>
@@ -584,7 +586,9 @@ export function InquiryAdminView({ codes, inApp = false }: Props) {
                     <span>등록일</span>
                     <span className={tableCell.center}>상태</span>
                   </TableHead>
-                  {emptyInfo ? (
+                  {items === null ? (
+                    <LoadingBar />
+                  ) : emptyInfo ? (
                     <TableEmpty>
                       <span className={styles.tableEmptyLead}>{emptyInfo.lead}</span>
                       {emptyInfo.sub ? <span className={styles.tableEmptySub}>{emptyInfo.sub}</span> : null}

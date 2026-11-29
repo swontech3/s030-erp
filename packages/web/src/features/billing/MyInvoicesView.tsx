@@ -33,6 +33,7 @@ import {
   type MyInvoice,
 } from '@swonbiz/shared/domain/my-invoices';
 import { Icon } from '@/components/ds';
+import { LoadingBar } from '@/components/patterns/LoadingBar';
 import { STATUS_LABEL, STATUS_ORDER, dotDate, won } from './billing-model';
 import billing from './billing.module.css';
 import styles from './my-invoices.module.css';
@@ -113,7 +114,7 @@ export function MyInvoicesView() {
       <section className={styles.card} aria-label={`${card?.monthLabel ?? monthLabel} 납부 안내`}>
         <h2 className={styles.cardTitle}>{card?.monthLabel ?? monthLabel} 납부 안내</h2>
         {items === null ? (
-          <p className={styles.cardEmpty}>불러오는 중입니다</p>
+          <LoadingBar />
         ) : error ? (
           <p className={styles.cardEmpty}>{error}</p>
         ) : card === null ? (

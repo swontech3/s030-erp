@@ -25,6 +25,7 @@ import { TAX_CLS_LEFT } from '@swonbiz/shared/domain/tax-classify';
 import { vatPeriodMonth, type VatAmounts } from '@swonbiz/shared/domain/tax-vat';
 import { Icon } from '@/components/ds';
 import { ExcelDownloadButton } from '@/components/patterns/ExcelDownloadButton';
+import { LoadingBar } from '@/components/patterns/LoadingBar';
 import t from '../common/tax.module.css';
 import { TaxFormErrorBanner } from '../common/TaxFormErrorBanner';
 import { monthShort } from '../common/TaxMonthBar';
@@ -69,7 +70,7 @@ export function TaxVatView({ month }: { month: string }) {
   if (!data) {
     return (
       <div className={t.page}>
-        <p className={t.help}>불러오는 중…</p>
+        <LoadingBar />
       </div>
     );
   }

@@ -17,6 +17,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { thisMonthOf } from '@swonbiz/shared/domain/tax-uploads';
 import type { PlLine } from '@swonbiz/shared/domain/tax-pl';
+import { LoadingBar } from '@/components/patterns/LoadingBar';
 import t from '../common/tax.module.css';
 import r from '../common/tax-report.module.css';
 import { TaxFormErrorBanner } from '../common/TaxFormErrorBanner';
@@ -54,7 +55,7 @@ export function TaxPlView({ month }: { month: string }) {
   if (!data) {
     return (
       <div className={t.page}>
-        <p className={t.help}>불러오는 중…</p>
+        <LoadingBar />
       </div>
     );
   }

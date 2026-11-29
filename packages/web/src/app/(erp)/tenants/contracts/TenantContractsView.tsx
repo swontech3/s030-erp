@@ -537,9 +537,8 @@ export function TenantContractsView({ tenants, total, codeNames, soonDays }: Pro
                         </span>
                       ))}
                     </TableHead>
-                    {loadingContracts ? (
-                      <TableEmpty>계약을 불러오는 중입니다</TableEmpty>
-                    ) : contracts && contracts.length === 0 ? (
+                    {/* ★ 2026-11-29 받는 동안은 글자 없이 — 칸 맨 위 공통 로딩바 하나(위 detail 첫 줄) */}
+                    {loadingContracts ? null : contracts && contracts.length === 0 ? (
                       <TableEmpty>
                         <EmptyBody
                           icon="file-text"

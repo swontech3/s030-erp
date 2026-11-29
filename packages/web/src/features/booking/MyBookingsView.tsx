@@ -27,6 +27,7 @@ import {
   type MyBooking,
 } from '@swonbiz/shared/domain/my-bookings';
 import { Icon, Table, TableEmpty, TableHead, TableRow, tableCell } from '@/components/ds';
+import { LoadingBar } from '@/components/patterns/LoadingBar';
 import { widthMode } from './booking-model';
 import styles from './my-bookings.module.css';
 
@@ -101,7 +102,7 @@ export function MyBookingsView() {
         {narrow === null ? null : narrow ? (
           /* 767 이하 — 종전 카드 목록(세 줄 · 한 건 전체가 링크) */
           items === null ? (
-            <CardEmpty icon="calendar-check" lead="예약을 불러오는 중입니다" />
+            <LoadingBar />
           ) : error ? (
             <CardEmpty icon="circle-alert" lead={error} />
           ) : items.length === 0 ? (
@@ -132,9 +133,7 @@ export function MyBookingsView() {
                 <span>예약한 사람</span>
               </TableHead>
               {items === null ? (
-                <TableEmpty>
-                  <Empty icon="calendar-check" lead="예약을 불러오는 중입니다" />
-                </TableEmpty>
+                <LoadingBar />
               ) : error ? (
                 <TableEmpty>
                   <Empty icon="circle-alert" lead={error} />
