@@ -29,6 +29,7 @@ import { vatPeriodMonth } from '@swonbiz/shared/domain/tax-vat';
 import { HANDOFF_SUBJECT_MAX, HANDOFF_TEXT_MAX, type HandoffCell, type HandoffSheetKey } from '@swonbiz/shared/domain/tax-handoff';
 import { Button, Dialog, Icon } from '@/components/ds';
 import { ExcelDownloadButton } from '@/components/patterns/ExcelDownloadButton';
+import { LoadingBar } from '@/components/patterns/LoadingBar';
 import t from '../common/tax.module.css';
 import { TaxConfirmDialog } from '../common/TaxConfirmDialog';
 import { TaxEmpty } from '../common/TaxEmpty';
@@ -86,7 +87,7 @@ export function TaxHandoffView({ month }: { month: string }) {
   if (!data) {
     return (
       <div className={t.page}>
-        <p className={t.help}>불러오는 중…</p>
+        <LoadingBar />
       </div>
     );
   }

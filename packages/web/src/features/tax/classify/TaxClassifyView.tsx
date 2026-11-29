@@ -43,6 +43,7 @@ import {
 import { TAX_INV_DIR_PURCHASE, TAX_INV_DIR_SALES } from '@swonbiz/shared/domain/tax-uploads';
 import { Button, Icon, Table, TableEmpty, TableHead, TableRow, tableCell } from '@/components/ds';
 import { ExcelDownloadButton } from '@/components/patterns/ExcelDownloadButton';
+import { LoadingBar } from '@/components/patterns/LoadingBar';
 import t from '../common/tax.module.css';
 import { TaxEmpty } from '../common/TaxEmpty';
 import { TaxFormErrorBanner } from '../common/TaxFormErrorBanner';
@@ -128,7 +129,7 @@ export function TaxClassifyView({ month, fileId, initialStatus = 'all' }: Props)
   if (!data) {
     return (
       <div className={t.page}>
-        <p className={t.help}>불러오는 중…</p>
+        <LoadingBar />
       </div>
     );
   }

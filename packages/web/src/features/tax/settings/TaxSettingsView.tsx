@@ -31,6 +31,7 @@ import { Button, Icon, Table, TableHead, TableRow } from '@/components/ds';
 // ★ 버튼 줄은 ERP 표양식 편집(s030100020)과 같은 클래스를 그대로 쓴다(FormEditor 가 codes.module.css 를 쓰는 것과 같은 방식)
 import codesCss from '@/features/codes/codes.module.css';
 import forms from '@/features/forms/forms.module.css';
+import { LoadingBar } from '@/components/patterns/LoadingBar';
 import t from '../common/tax.module.css';
 import { TaxConfirmDialog } from '../common/TaxConfirmDialog';
 import { TaxFormErrorBanner } from '../common/TaxFormErrorBanner';
@@ -234,7 +235,7 @@ export function TaxSettingsView() {
   if (!data || !draft || !codes) {
     return (
       <div className={t.page}>
-        <p className={t.help}>불러오는 중…</p>
+        <LoadingBar />
       </div>
     );
   }

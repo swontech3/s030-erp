@@ -14,6 +14,7 @@
 import { useState } from 'react';
 import { PAY_ALL, payTotals, type PaymentView } from '@swonbiz/shared/domain/tax-payments';
 import { Table, TableHead, TableRow, tableCell } from '@/components/ds';
+import { LoadingBar } from '@/components/patterns/LoadingBar';
 import t from '../common/tax.module.css';
 import { TaxFormErrorBanner } from '../common/TaxFormErrorBanner';
 import { TaxMonthBar } from '../common/TaxMonthBar';
@@ -46,7 +47,7 @@ export function TaxPaymentsView({ month, fileId }: Props) {
   if (!data) {
     return (
       <div className={t.page}>
-        <p className={t.help}>불러오는 중…</p>
+        <LoadingBar />
       </div>
     );
   }
