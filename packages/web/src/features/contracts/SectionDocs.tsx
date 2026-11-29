@@ -42,7 +42,6 @@ import {
   type FilePurpose,
 } from '@swonbiz/shared/domain/contract-files';
 import type { BizRegFields } from '@swonbiz/shared/domain/biz-reg-ocr';
-import { ID_CARD_UNCHECKED_MESSAGE } from '@swonbiz/shared/domain/id-card-ocr';
 import { Button, Icon } from '@/components/ds';
 import styles from './contract-form.module.css';
 
@@ -217,32 +216,6 @@ export function SectionDocs({
       return;
     }
 
-    if (!companyId && purpose === 'CEO_ID') {
-      /* ★ 대표자 신분증은 **붙들기 전에** 판정한다(2026-11-29). 신분증이 아니면 붙들지 않고
-         서버의 안내를 그대로 띄운다. 저장 때 첨부 업로드가 다시 판정한다. */
-      setBusy(purpose);
-      try {
-        const res = await fetch('/api/contracts/ocr-ceo-id', {
-          method: 'POST',
-          headers: { 'content-type': file.type },
-          body: file,
-        });
-        const body = (await res.json()) as { idUnchecked?: boolean; message?: string };
-        if (!res.ok) throw new Error(body.message ?? '파일을 확인하지 못했습니다');
-        onPending(purpose, file);
-        onNotify(
-          body.idUnchecked
-            ? `${ID_CARD_UNCHECKED_MESSAGE} · 저장할 때 함께 첨부됩니다`
-            : '저장할 때 함께 첨부됩니다',
-        );
-      } catch (err) {
-        onNotify((err as Error).message);
-      } finally {
-        setBusy(null);
-      }
-      return;
-    }
-
     if (!companyId) {
       onPending(purpose, file);
       if (purpose !== 'BIZ_REG') {
@@ -289,8 +262,6 @@ export function SectionDocs({
         message?: string;
         /** 사업자등록증일 때만 온다. 판독이 안 됐으면 `null`. */
         bizReg?: BizRegFields | null;
-        /** 대표자 신분증을 OCR 이 멈춰 확인하지 못하고 받았다. */
-        idUnchecked?: boolean;
       };
 
       /*
@@ -305,8 +276,7 @@ export function SectionDocs({
 
       // 한 번의 동작이니 문구도 한 줄이다 — 토스트 두 개가 겹쳐 뜨면 뒤엣것만 읽힌다.
       const attached = body.replaced ? '기존 파일을 교체했습니다' : '첨부했습니다';
-      if (body.idUnchecked) onNotify(`${attached} · ${ID_CARD_UNCHECKED_MESSAGE}`);
-      else onNotify(applied > 0 ? `${attached} · ${applied}개 항목을 불러왔습니다. 확인해 주세요` : attached);
+      onNotify(applied > 0 ? `${attached} · ${applied}개 항목을 불러왔습니다. 확인해 주세요` : attached);
       await load();
     } catch (err) {
       onNotify((err as Error).message);
