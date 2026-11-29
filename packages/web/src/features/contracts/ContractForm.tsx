@@ -1016,14 +1016,16 @@ export function ContractForm({
               ★ 재계약은 제목이 다르다. 「계약 등록」으로 보이면 값이 미리 채워져 있는
                 이유가 화면 어디에도 없고, 운영자가 남의 값이 섞였다고 의심한다.
             */}
-            <h1 className={styles.pageTitle}>{renewal ? '재계약' : TITLES[mode]}</h1>
-            <HeadNote
-              mode={mode}
-              missing={missing.length}
-              terminatedDate={contract?.terminatedDate ?? null}
-              statusChangedAt={statusChangedAt}
-              statusNames={statusNames}
-            />
+            {/* ★ 2026-11-29 정한 것 1 — 종료 · 확정 · 취소의 「날짜 + 상태」 = 제목 옆 괄호(제목보다 작은 글씨) · 제목 아래 줄은 없앴다 */}
+            <h1 className={styles.pageTitle}>
+              {renewal ? '재계약' : TITLES[mode]}
+              <HeadNote
+                mode={mode}
+                terminatedDate={contract?.terminatedDate ?? null}
+                statusChangedAt={statusChangedAt}
+                statusNames={statusNames}
+              />
+            </h1>
             {/*
               ★ 이어받은 계약을 **화면에 남긴다.** DB 의 `renewed_from_contract_id` 만
                 있으면 운영자는 이 계약이 어디서 왔는지 알 방법이 없다. 저장 전에는
@@ -1338,7 +1340,6 @@ function HeadNote({
   statusNames,
 }: {
   mode: Mode;
-  missing: number;
   terminatedDate: string | null;
   /** 확정·취소가 있었던 시각. 종료는 `terminatedDate` 를 쓴다. */
   statusChangedAt: string | null;
@@ -1351,9 +1352,7 @@ function HeadNote({
   if (mode === 'terminated') {
     const name = contractStatusName(statusNames, 'terminated');
     const day = terminatedDate ? formatDot(terminatedDate) : '';
-    return (
-      <div className={`${styles.pageNote} ${styles.pageNoteMuted}`}>{day ? `${day} ${name}` : name}</div>
-    );
+    return <span className={styles.titleStatus}>({day ? `${day} ${name}` : name})</span>;
   }
   /*
    * ★ 확정·취소는 **상태 이력의 시각**을 붙인다(`statusChangedAt`). 종료(위)와 달리
@@ -1364,9 +1363,7 @@ function HeadNote({
   if (mode === 'cancelled' || mode === 'confirmed') {
     const name = contractStatusName(statusNames, mode);
     const day = statusChangedAt ? formatDot(statusChangedAt) : '';
-    return (
-      <div className={`${styles.pageNote} ${styles.pageNoteMuted}`}>{day ? `${day} ${name}` : name}</div>
-    );
+    return <span className={styles.titleStatus}>({day ? `${day} ${name}` : name})</span>;
   }
   // ★ 2026-11-29 — 등록 · 임시저장의 입력 상태 두 줄(「필수 항목 n개 미입력」 · 「입력 완료」)은 지웠다
   return null;

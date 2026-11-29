@@ -376,9 +376,7 @@ export function SectionDocs({
                   ) : rule.required ? (
                     /* ★ 2026-11-29 「필수」 뱃지 → 다른 칸과 같은 빨간 「*」 */
                     <span className={`${styles.req} ${styles.docReq}`}>*</span>
-                  ) : def.purpose === 'CORP_REG' ? null /* ★ 2026-11-29 법인등기부등본 「선택」 지움 */ : (
-                    <span className={`${styles.badge} ${styles.badgeNeutral}`}>선택</span>
-                  )}
+                  ) : null /* ★ 2026-11-29 정한 것 2 — 「선택」 뱃지는 모두 지웠다(선택 = 아무 표시 없음) */}
                   {file ? (
                     <span className={`${styles.badge} ${styles.badgeOk ?? styles.badgeNeutral}`}>
                       <Icon name="circle-check" size={12} />

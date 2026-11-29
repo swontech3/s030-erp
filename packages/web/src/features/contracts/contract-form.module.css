@@ -1078,3 +1078,12 @@ div.userTight {
   font-size: var(--text-micro-size);
   color: var(--text-caption);
 }
+
+/* 정한 것 1 — 종료 · 확정 · 취소의 「(날짜 상태)」 = 제목 옆 괄호 · 제목보다 작은 글씨(종전 제목 아래 줄의 색 · 크기) */
+.titleStatus {
+  margin-left: 8px;
+  font-size: var(--text-micro-size);
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--text-muted);
+}
