@@ -518,7 +518,12 @@ export function ContractForm({
           },
           body: file,
         });
-        if (!res.ok) failed.push(purpose);
+        if (!res.ok) {
+          const body = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+          // ★ 대표자 신분증이 아니라고 판정됐으면 다시 시도할 것이 아니다 — 붙들지 않고 그 안내를 띄운다.
+          if (body.error === 'not_id_card') notify(body.message ?? '');
+          else failed.push(purpose);
+        }
       } catch {
         failed.push(purpose);
       }

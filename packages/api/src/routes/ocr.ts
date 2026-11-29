@@ -26,6 +26,15 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { rejectUpload } from '@swonbiz/shared/domain/contract-files';
 import { requireSession } from '../session/hook.ts';
 import { scanBizReg } from '../lib/bizRegScan.ts';
+import { scanIdCard } from '../lib/idCardScan.ts';
+import { listCodes } from '../db/lookups.ts';
+import { scopeOfSession, withCompanyScope } from '../db/withCompanyScope.ts';
+import {
+  ID_CARD_CATEGORY,
+  ID_CARD_REJECT_MESSAGE,
+  ID_CARD_USE_TP,
+  idCardRulesOf,
+} from '@swonbiz/shared/domain/id-card-ocr';
 
 /** 첨부 라우트와 같은 값이다. 사업자등록증 판독은 입주사 업무가 아니다. */
 const OPERATOR = 'operator';
@@ -68,5 +77,39 @@ export function registerOcrRoutes(app: FastifyInstance): void {
 
     // `no-store` — 중간 캐시에 남의 사업자등록증 판독 결과가 남지 않게 한다.
     return reply.header('cache-control', 'no-store').send({ bizReg });
+  });
+
+  /**
+   * 대표자 신분증 **판정만**(2026-11-29) — 회사가 없는 신규 폼이 파일을 고를 때 부른다.
+   * 신분증이 아니면 화면이 그 파일을 붙들지 않는다. 저장은 여기서 하지 않는다 — 첫 저장 뒤
+   * `POST /companies/:id/files` 가 **다시 판정하고** 저장한다(화면을 믿지 않는다).
+   * ★ 읽은 글자 · 종류 코드는 돌려주지 않는다.
+   */
+  app.post('/contracts/ocr-ceo-id', async (req, reply) => {
+    const blocked = assertOperator(req, reply);
+    if (blocked) return blocked;
+
+    const body = req.body;
+    if (!Buffer.isBuffer(body)) {
+      return reply
+        .code(415)
+        .send({ error: 'unsupported_media_type', message: 'JPG · PNG · PDF 만 읽을 수 있습니다' });
+    }
+    const mimeType = (req.headers['content-type'] ?? '').split(';')[0]?.trim() ?? '';
+    const reason = rejectUpload({ purpose: 'CEO_ID', mimeType, size: body.length, memberType: '' });
+    if (reason) return reply.code(400).send({ error: 'invalid_request', message: reason });
+
+    const session = requireSession(req);
+    const rules = idCardRulesOf(
+      await withCompanyScope(scopeOfSession(session), (client) =>
+        listCodes(client, [{ category: ID_CARD_CATEGORY, useTp: ID_CARD_USE_TP }]),
+      ),
+    );
+    const check = await scanIdCard(body, mimeType, rules, req.log);
+    reply.header('cache-control', 'no-store');
+    if (check.kind === 'not-id') {
+      return reply.code(400).send({ error: 'not_id_card', message: ID_CARD_REJECT_MESSAGE });
+    }
+    return reply.send({ idUnchecked: check.kind === 'unchecked' });
   });
 }

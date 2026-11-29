@@ -51,8 +51,8 @@ async function visionClient(keyFilename: string) {
 /** 바이트에서 글자를 뽑는 일. 기본은 Cloud Vision 이고, 테스트가 여기를 갈아 끼운다. */
 export type ReadText = (body: Buffer, mimeType: string) => Promise<string>;
 
-/** 기본 구현 — Cloud Vision. 이미지와 PDF 의 호출이 다르다. */
-async function readTextWithVision(body: Buffer, mimeType: string): Promise<string> {
+/** 기본 구현 — Cloud Vision. 이미지와 PDF 의 호출이 다르다. 신분증 판정(`idCardScan.ts`)도 이것을 쓴다 — 연동은 하나. */
+export async function readTextWithVision(body: Buffer, mimeType: string): Promise<string> {
   const keyFilename = env.ocrCredentialsPath;
   if (!keyFilename) throw new Error('GOOGLE_APPLICATION_CREDENTIALS 가 없다');
 
