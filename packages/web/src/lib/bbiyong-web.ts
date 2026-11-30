@@ -16,3 +16,15 @@ export const BBIYONG_WEB_URL = (process.env.NEXT_PUBLIC_BBIYONG_WEB_URL ?? '').r
  * 주소가 비면 '' — 부르는 쪽이 지금처럼 ERP 로그인 화면을 쓴다.
  */
 export const BBIYONG_SIGN_IN_URL = BBIYONG_WEB_URL ? `${BBIYONG_WEB_URL}${BBIYONG.SIGN_IN_SCREEN_PATH}` : '';
+
+/**
+ * 삐용 로그인으로 넘길 때 붙이는 출처 표시 `?from=` 값(2026-11-29 · 가지 erp-login-from).
+ * ★ 값은 환경 값에서만 읽는다(소스에 박지 않음). 비면 아무것도 붙이지 않는다. ★ 빌드 때 박힌다.
+ */
+export const BBIYONG_SIGN_IN_FROM = process.env.NEXT_PUBLIC_BBIYONG_SIGN_IN_FROM ?? '';
+
+/** 주소 뒤에 `from=값` 을 붙인다 — 주소에 `?` 가 있으면 `&` 로 잇는다. 주소나 값이 비면 주소 그대로 */
+export function withSignInFrom(url: string, from: string): string {
+  if (!url || !from) return url;
+  return `${url}${url.includes('?') ? '&' : '?'}from=${encodeURIComponent(from)}`;
+}
