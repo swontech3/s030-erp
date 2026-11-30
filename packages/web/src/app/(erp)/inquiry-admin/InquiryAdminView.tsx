@@ -64,7 +64,7 @@ const SEARCH_DEBOUNCE_MS = 250;
 
 /**
  * PC 목록 표 칸 — 유형 · 이름 · 등록일 · 상태(2026-11-25 입주관리 일관성 · 카드 → 공통 Table).
- * ★ 카드 셋째 줄(마지막 글 · 보관 기간 지남)은 420px 목록에 칸을 더 둘 자리가 없어
+ * ★ 카드 셋째 줄(마지막 글 · 보관 기간 지남)은 좁은 목록(목록 : 상세 = 3.8 : 6.2 · 최소 420px)에 칸을 더 둘 자리가 없어
  *   줄 아래 한 줄(표 폭 전체 · .rowLast)로 둔다.
  */
 const LIST_COLS = 'minmax(0,1fr) 76px 92px 76px';
@@ -419,7 +419,7 @@ export function InquiryAdminView({ codes, inApp = false }: Props) {
       </div>
     ) : null;
 
-  /* 유형은 5종이라 칩으로 두면 줄이 넘친다 — 420px 목록 머리에는 선택이 맞다 */
+  /* 유형은 5종이라 칩으로 두면 줄이 넘친다 — 좁은 목록(3.8 : 6.2 · 최소 420px) 머리에는 선택이 맞다 */
   const typeSelect = layout.typeBox ? (
     /* ★ 앱 안 — 결재함 「구분」 모양: 「유형」 글자 + 「전체 ▾」 상자. 상자는 기본 select 라 누르면 폰 기본 고르기 창(2026-11-17) */
     <label className={styles.typeField}>
