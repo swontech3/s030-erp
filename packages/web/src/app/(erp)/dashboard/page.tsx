@@ -16,9 +16,7 @@ export default async function DashboardPage() {
   return (
     <div>
       <h2 data-page-title style={{ margin: 0, fontSize: 'var(--text-h3-size)', color: 'var(--text-heading)' }}>대시보드</h2>
-      <p style={{ marginTop: 6, fontSize: 14, color: 'var(--text-muted)' }}>
-        화면 이관은 페이즈 3에서 한다 (design/erp-dashboard).
-      </p>
+      {/* ★ 2026-11-30 — 개발 메모(「화면 이관은 페이즈 3에서 한다」)는 사용자 화면에 내지 않는다. 위 머리말 주석에만 둔다 */}
     </div>
   );
 }

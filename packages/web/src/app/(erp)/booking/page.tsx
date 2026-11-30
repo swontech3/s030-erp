@@ -24,7 +24,7 @@
  */
 import { redirect } from 'next/navigation';
 import { parseDay } from '@swonbiz/shared/domain/day';
-import { getMe, verifyScreen } from '@/lib/session';
+import { getMe, loginHref, verifyScreen } from '@/lib/session';
 import { BookingView } from '@/features/booking/BookingView';
 
 export default async function BookingPage({
@@ -41,7 +41,7 @@ export default async function BookingPage({
 }) {
   await verifyScreen('s030600010', '/booking');
   const me = await getMe();
-  if (!me) redirect('/login');
+  if (!me) redirect(await loginHref());
   const { room, day } = await searchParams;
   const askedDay = (day ?? '').trim();
 
