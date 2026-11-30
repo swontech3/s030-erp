@@ -14,6 +14,7 @@ import {
   EMBED_READY,
   acceptLogin,
   embedLoginTarget,
+  loginHrefFor,
   isEmbedded,
   parseAllowedOrigins,
   shouldAnswerReady,
@@ -188,5 +189,22 @@ describe('startEmbedInner — 「준비됨」 다시 보내기 (바깥이 늦게
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('loginHrefFor — 세션이 죽어 로그인으로 보낼 때도 원래 가려던 곳을 싣는다 (2026-11-30 에스원 틀 첫 열기)', () => {
+  it('ERP 안 주소면 redirect 로 싣고, 그 주소를 embedLoginTarget 이 그대로 돌려준다', () => {
+    const href = loginHrefFor('/billing?tab=settle&contract=7');
+    expect(href).toBe('/login?redirect=%2Fbilling%3Ftab%3Dsettle%26contract%3D7');
+    expect(embedLoginTarget(href.slice('/login'.length), '/dashboard')).toBe('/billing?tab=settle&contract=7');
+  });
+  it('없거나 「/」면 redirect 없이 /login (홈으로) — proxy.ts 와 같은 규칙', () => {
+    expect(loginHrefFor(null)).toBe('/login');
+    expect(loginHrefFor('')).toBe('/login');
+    expect(loginHrefFor('/')).toBe('/login');
+  });
+  it('바깥 주소는 싣지 않는다', () => {
+    expect(loginHrefFor('//evil.example/x')).toBe('/login');
+    expect(loginHrefFor('https://evil.example/x')).toBe('/login');
   });
 });

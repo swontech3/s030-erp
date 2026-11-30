@@ -89,7 +89,25 @@ export function shouldAnswerReady(event: MessageEventLike, allowed: readonly str
 }
 
 /**
- * 안에서 로그인한 뒤 갈 곳 — 로그인 화면 주소의 `redirect`(proxy.ts 가 원래 가려던 곳을 싣는다)가
+ * proxy.ts 가 보호 화면 요청에 원래 주소(경로 + 검색)를 실어 두는 요청 머리 이름.
+ * 서버 컴포넌트는 지금 주소를 모르므로 세션이 죽었을 때 이것을 읽어 `loginHrefFor` 에 넘긴다.
+ * ★ proxy 가 언제나 덮어쓴다 — 브라우저가 보낸 같은 이름의 값은 쓰이지 않는다.
+ */
+export const ERP_PATH_HEADER = 'x-erp-path';
+
+/**
+ * 로그인 화면 주소 — 원래 가려던 ERP 안 주소가 있으면 `redirect` 로 싣는다(proxy.ts 와 같은 규칙: 없거나 「/」면 안 싣는다).
+ * (2026-11-30 — 쿠키는 남았는데 세션이 죽은 채 에스원 틀에서 처음 열면 원래 주소 없이 /login 으로 가
+ *  로그인 뒤 홈(대시보드)이 한 번 보이던 것)
+ * ★ 바깥 주소는 싣지 않는다 — 읽는 쪽(`embedLoginTarget`)도 다시 거른다.
+ */
+export function loginHrefFor(from: string | null | undefined): string {
+  if (!from || from === '/' || embedLoginTarget(`?redirect=${encodeURIComponent(from)}`, '') !== from) return '/login';
+  return `/login?redirect=${encodeURIComponent(from)}`;
+}
+
+/**
+ * 안에서 로그인한 뒤 갈 곳 —로그인 화면 주소의 `redirect`(proxy.ts 가 원래 가려던 곳을 싣는다)가
  * ERP 안 주소면 그곳, 아니면 `home`. (2026-10-24 삐용 연계 시험 — 삐용 틀에서 법무 화면을 처음 누르면 첫 화면이 뜨던 것)
  * ★ 오픈 리다이렉트 막기 — 「/」로 시작 · 「//」 아님 · 브라우저가 풀어 읽은 결과도 같은 사이트일 때만
  *   (역슬래시 · 탭이 낀 「/\\evil」 「/\t/evil」 을 브라우저는 「//evil」 로 읽는다)

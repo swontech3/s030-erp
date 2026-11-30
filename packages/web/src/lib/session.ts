@@ -1,8 +1,17 @@
 import 'server-only';
-import { cookies } from 'next/headers';
+import { cookies, headers } from 'next/headers';
 import { redirect } from 'next/navigation';
-import { SESSION_COOKIE, type ScreenId } from '@swonbiz/shared';
+import { ERP_PATH_HEADER, SESSION_COOKIE, loginHrefFor, type ScreenId } from '@swonbiz/shared';
 import { callApi } from './api';
+
+/**
+ * 세션이 죽었을 때 보낼 로그인 주소 — 원래 가려던 곳(proxy.ts 가 요청 머리에 실어 둔 것)을 `redirect` 로 싣는다.
+ * ★ 2026-11-30 — 쿠키는 남았는데 세션이 죽은 채 에스원 틀에서 처음 열면 원래 주소 없이 /login 으로 가
+ *   로그인 뒤 홈(대시보드)이 한 번 보였다. 이제 로그인 뒤 원래 화면으로 바로 간다.
+ */
+export async function loginHref(): Promise<string> {
+  return loginHrefFor((await headers()).get(ERP_PATH_HEADER));
+}
 
 /**
  * 서버 컴포넌트·route handler 에서 세션을 다루는 자리.
@@ -82,7 +91,7 @@ export async function verifyScreen(screenCode: string, route: string): Promise<v
  */
 export async function requireScreen(screenCode: ScreenId, route: string): Promise<void> {
   const me = await getMe();
-  if (!me) redirect('/login');
+  if (!me) redirect(await loginHref());
 
   // 기록이 먼저다 — 막힌 접근도 shadow 로그에 남아야 누가 어디를 두드렸는지 보인다.
   await verifyScreen(screenCode, route);
