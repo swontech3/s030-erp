@@ -18,13 +18,14 @@ import { Button, Icon } from '@/components/ds';
 import styles from './landing.module.css';
 import { NAV, inquiryHref } from './landing-model';
 /* ★ 2026-11-27 — 「로그인」은 삐용 로그인 화면으로(가지 erp-login-redirect) */
-import { BBIYONG_SIGN_IN_URL } from '@/lib/bbiyong-web';
+import { BBIYONG_SIGN_IN_FROM, BBIYONG_SIGN_IN_URL, withSignInFrom } from '@/lib/bbiyong-web';
 
 /**
  * 「로그인」이 가는 곳 — 삐용 로그인 화면. ERP 로그인 화면을 거치지 않는다.
  * ★ 삐용 화면 주소가 비면 지금처럼 `/login` 이다(기본값 없음 · 결정 2026-10-05).
+ * ★ 2026-11-30 — 로그인 화면이 넘길 때와 같이 `?from=`(환경 값 NEXT_PUBLIC_BBIYONG_SIGN_IN_FROM)을 붙인다. 값이 비면 안 붙인다.
  */
-const LOGIN_HREF = BBIYONG_SIGN_IN_URL || '/login';
+const LOGIN_HREF = withSignInFrom(BBIYONG_SIGN_IN_URL, BBIYONG_SIGN_IN_FROM) || '/login';
 
 export function LandingHeader() {
   const [open, setOpen] = useState(false);
