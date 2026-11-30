@@ -16,7 +16,7 @@
  */
 import { useCallback, useRef } from 'react';
 
-const SCRIPT_SRC = '//t1.daumcdn.net/mapjsapi/bundle/postcode/prod/postcode.v2.js';
+const SCRIPT_SRC = '//t1.kakaocdn.net/mapjsapi/bundle/postcode/prod/postcode.v2.js';
 const SCRIPT_ID = 'daum-postcode';
 
 /** 팝업이 돌려주는 값 중 우리가 쓰는 것. */
