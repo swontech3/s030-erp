@@ -160,6 +160,8 @@ export function TenantContractsView({ tenants, total, codeNames, soonDays }: Pro
     return { ...s, companyId: known ? s.companyId : null };
   });
   const { chips, keyword, companyId: selectedId } = state;
+  /** ★ 2026-12-03 — 대표자명 검색(회사명 `keyword` 와 따로 거른다) */
+  const ceoKeyword = state.ceoKeyword ?? '';
   /** 오른쪽 탭 — 「계약 | 청구」. 주소의 `?tab=billing` 이 청구다(없으면 계약). */
   const tab = state.tab ?? 'contracts';
   const patch = useCallback((next: Partial<TenantListState>) => setState((prev) => ({ ...prev, ...next })), []);
@@ -184,9 +186,9 @@ export function TenantContractsView({ tenants, total, codeNames, soonDays }: Pro
    *   `filter` 가 이미 새 배열을 주므로 서버가 준 `tenants` 는 건드리지 않는다.
    */
   const visible = tenants
-    .filter((t) => matchesChips(t.filters, chips) && matchesSearch(t, keyword))
+    .filter((t) => matchesChips(t.filters, chips) && matchesSearch(t, keyword, ceoKeyword))
     .sort(compareTenants);
-  const searching = keyword.trim().length > 0;
+  const searching = keyword.trim().length > 0 || ceoKeyword.trim().length > 0;
 
   const counts = useMemo(() => {
     const map = new Map<TenantFilterKey, number>();
@@ -328,9 +330,21 @@ export function TenantContractsView({ tenants, total, codeNames, soonDays }: Pro
                 </span>
                 <input
                   className={styles.search}
-                  placeholder="회사명, 대표자 검색"
+                  placeholder="회사명 검색"
                   value={keyword}
                   onChange={(e) => patch({ keyword: e.target.value })}
+                />
+              </span>
+              {/* ★ 2026-12-03 — 회사명 · 대표자명을 두 칸으로 나눠 따로 거른다. 칸 모양은 위 칸과 같은 것을 그대로 쓴다 */}
+              <span className={styles.searchWrap}>
+                <span className={styles.searchIcon}>
+                  <Icon name="search" size={16} />
+                </span>
+                <input
+                  className={styles.search}
+                  placeholder="대표자명 검색"
+                  value={ceoKeyword}
+                  onChange={(e) => patch({ ceoKeyword: e.target.value })}
                 />
               </span>
               {/* 칩 전체 해제 — 목록을 비우는 버튼이 아니라 필터를 끄는 버튼이다. */}
@@ -406,7 +420,7 @@ export function TenantContractsView({ tenants, total, codeNames, soonDays }: Pro
                     icon="search-x"
                     lead="검색 결과가 없습니다"
                     sub="다른 검색어를 입력해 보세요"
-                    action={{ label: '검색 초기화', onClick: () => patch({ keyword: '' }) }}
+                    action={{ label: '검색 초기화', onClick: () => patch({ keyword: '', ceoKeyword: '' }) }}
                   />
                 </TableEmpty>
               ) : visible.length === 0 && chips.length > 0 ? (

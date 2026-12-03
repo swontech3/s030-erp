@@ -123,4 +123,16 @@ describe('왕복', () => {
     const emptied: TenantListState = { chips: [], keyword: '', companyId: null };
     expect(parse(tenantListSearch(emptied)).chips).toEqual([]);
   });
+
+  it('★ 2026-12-03 대표자명 검색(`ceo`)은 회사명(`q`)과 따로 적히고 왕복에서 살아남는다', () => {
+    const s: TenantListState = { chips: ['active'], keyword: '마루', ceoKeyword: '홍길동', companyId: null };
+    expect(tenantListSearch(s)).toBe(`?chips=active&q=${encodeURIComponent('마루')}&ceo=${encodeURIComponent('홍길동')}`);
+    expect(parse(tenantListSearch(s))).toEqual(s);
+  });
+
+  it('대표자명 검색이 비면 주소에 적지 않는다 — 그전 주소와 같다', () => {
+    const s: TenantListState = { chips: ['active'], keyword: '', ceoKeyword: '', companyId: null };
+    expect(tenantListSearch(s)).toBe('?chips=active');
+    expect(parse('chips=active').ceoKeyword ?? '').toBe('');
+  });
 });

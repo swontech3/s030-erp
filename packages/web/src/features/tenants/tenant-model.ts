@@ -140,9 +140,14 @@ export function planLabel(roomTypeNames: string[], spaceCount: number): string {
   return spaceCount > 1 ? `${first} 외 ${spaceCount - 1}건` : first;
 }
 
-/** 검색 — 회사명·대표자. placeholder 가 「회사명, 대표자 검색」이다. */
-export function matchesSearch(card: TenantCard, keyword: string): boolean {
-  const q = keyword.trim().toLowerCase();
-  if (!q) return true;
-  return [card.companyName, card.ceoName ?? ''].some((v) => v.toLowerCase().includes(q));
+/**
+ * 검색 — 회사명 · 대표자명을 **따로** 거른다(2026-12-03 · 한 칸 「회사명, 대표자 검색」을 두 칸으로 나눴다).
+ * 빈 칸은 거르지 않고, 둘 다 있으면 둘 다 맞아야 한다.
+ */
+export function matchesSearch(card: TenantCard, companyKeyword: string, ceoKeyword = ''): boolean {
+  const has = (value: string | null, keyword: string) => {
+    const q = keyword.trim().toLowerCase();
+    return !q || (value ?? '').toLowerCase().includes(q);
+  };
+  return has(card.companyName, companyKeyword) && has(card.ceoName, ceoKeyword);
 }
