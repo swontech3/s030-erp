@@ -99,7 +99,7 @@ const CHIPS: { key: TenantFilterKey; label: string }[] = [
  * 남는다.
  *
  * ★ 그 대가로 **아무 할 일이 없으면 목록이 빈다.** 빈 목록은 «고장»처럼 보이므로
- *   안내와 [전체 보기]를 같이 낸다 — 아래 `chipEmptyLead` 참조.
+ *   「조건에 맞는 입주사가 없습니다」를 낸다(2026-12-03 정한 것 4 · 공통 표 빈 목록 한 줄).
  *
  * ★ 시안에 없는 결정이다 — `doc/DESIGN_HANDOFF_DIFF.md` §M-1.
  */
@@ -131,17 +131,6 @@ const TENANT_COLS = 'minmax(0, 1fr) 64px 108px 96px';
  */
 const CONTRACT_COLS =
   '64px minmax(136px, 1.2fr) minmax(112px, 1fr) minmax(80px, 0.8fr) minmax(72px, 0.7fr) 104px';
-
-/**
- * 켜진 칩 때문에 목록이 빈 경우의 안내 문구.
- *
- * ★ **어느 칩이 켜져 있는지 문구에 그대로 적는다.** 「입주사가 없습니다」라고만 하면
- *   등록이 0건인 줄 알고 신규 등록을 누른다. 실제로는 걸러졌을 뿐이다.
- */
-function chipEmptyLead(on: readonly TenantFilterKey[]): string {
-  const names = CHIPS.filter((c) => on.includes(c.key)).map((c) => c.label);
-  return `${names.join('·')} 입주사가 없습니다`;
-}
 
 export function TenantContractsView({ tenants, total, codeNames, soonDays }: Props) {
   const searchParams = useSearchParams();
@@ -392,31 +381,12 @@ export function TenantContractsView({ tenants, total, codeNames, soonDays }: Pro
               {tenants.length === 0 ? (
                 // ★ 2026-12-03 공통 표의 빈 목록 표시(다른 화면과 같은 글자 한 줄) — 등록 안내 · 단추는 지웠다(등록은 오른쪽 위 단추)
                 <TableEmpty>등록된 입주사가 없습니다</TableEmpty>
-              ) : searching && visible.length === 0 ? (
-                // ★ 검색 0건과 목록 0건은 다른 상태다 — 문구도 액션도 다르다.
-                <TableEmpty>
-                  <EmptyBody
-                    icon="search-x"
-                    lead="검색 결과가 없습니다"
-                    sub="다른 검색어를 입력해 보세요"
-                    action={{ label: '검색 초기화', onClick: () => patch({ keyword: '' }) }}
-                  />
-                </TableEmpty>
-              ) : visible.length === 0 && chips.length > 0 ? (
+              ) : visible.length === 0 && (searching || chips.length > 0) ? (
                 /*
-                 * ★★ 칩 때문에 빈 목록. 「등록된 입주사가 없습니다」와 **다른 상태**다 —
-                 *    저쪽은 신규 등록을 권하지만 여기서는 걸러졌을 뿐이라 필터를 풀면 된다.
-                 *    기본 칩이 「만기 임박·기간 만료」라 이 화면은 **평소에 자주 보인다**
-                 *    (할 일이 없다는 좋은 소식이다). 고장처럼 보이지 않게 말로 적는다.
+                 * ★ 2026-12-03 정한 것 4 — 검색 0건 · 칩으로 걸러져 0건은 공통 표의 빈 목록 한 줄로(아이콘 · 두 줄 ·
+                 *   [검색 초기화] · [전체 보기] 지움 — 되돌리기는 검색 줄의 [초기화]). 「등록된 입주사가 없습니다」와는 글자가 다르다.
                  */
-                <TableEmpty>
-                  <EmptyBody
-                    icon="circle-check"
-                    lead={chipEmptyLead(chips)}
-                    sub="지금 처리할 계약이 없습니다"
-                    action={{ label: '전체 보기', onClick: () => patch({ chips: [] }) }}
-                  />
-                </TableEmpty>
+                <TableEmpty>조건에 맞는 입주사가 없습니다</TableEmpty>
               ) : (
                 visible.map((t) => {
                   /*
