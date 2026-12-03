@@ -55,7 +55,16 @@ import { findContractSettlement } from '../db/invoices.ts';
 import { contractDepositState } from '../db/deposits.ts';
 import { pendingKind } from '@swonbiz/shared/domain/settlement-view';
 import { requireSession } from '../session/hook.ts';
-import { findCompany } from '../db/companies.ts';
+import { buildExists, findCompany, insertCompany, listMembers, replaceMembers } from '../db/companies.ts';
+import { buildMemberWrites, type MemberInput } from '@swonbiz/shared/domain/member-payload';
+import {
+  DUPLICATE_BIZ_NUMBER_MESSAGE,
+  isUniqueViolation,
+  newCompanyPatch,
+  toMember,
+  type CompanyBody,
+} from './companies.ts';
+import { syncMembersForCompany } from '../companies/syncMembers.ts';
 import {
   moduleOffForCompany,
   onContractConfirmed,
@@ -103,6 +112,13 @@ interface ContractBody {
    *   이어받은 계약을 나중에 바꿀 수 있으면 이력이 이력이 아니다.
    */
   renewedFromContractId?: string | null;
+  /**
+   * ★ 2026-12-03 첫 등록 — `companyId` 가 없을 때만 본다. 회사(섹션 1)와 입주 사용자(섹션 3)를
+   *   함께 받아 **회사 → 사용자 → 계약을 한 트랜잭션**으로 넣는다. 하나라도 실패하면 아무것도 남지 않는다.
+   *   `buildId` 는 계약의 건물(섹션 2)을 그대로 쓴다(`POST /companies` 와 같다).
+   */
+  company?: CompanyBody;
+  members?: MemberInput[];
 }
 
 interface StatusBody {
@@ -456,7 +472,13 @@ export function registerContractRoutes(app: FastifyInstance): void {
     if (session.role !== WRITE_ROLE) {
       return reply.code(403).send({ error: 'forbidden', message: '계약 등록은 운영사만 할 수 있습니다' });
     }
-    const companyId = String(req.body?.companyId ?? '');
+    /*
+     * ★ 2026-12-03 첫 등록 — `companyId` 가 없고 `company` 가 오면 회사를 **이 트랜잭션 안에서** 만든다.
+     *   예전에는 화면이 회사(`POST /companies`) → 사용자(`PUT .../members`) → 첨부 → 계약을 따로 불러
+     *   요청마다 커밋됐고, 중간에 끊기면 회사만 남았다(마루기술 등록 시험).
+     */
+    const newCompany = !req.body?.companyId && req.body?.company ? req.body.company : null;
+    const companyId = newCompany ? randomUUID() : String(req.body?.companyId ?? '');
     if (!companyId) {
       return reply.code(400).send({ error: 'invalid_request', message: '입주사를 지정해야 합니다' });
     }
@@ -464,9 +486,12 @@ export function registerContractRoutes(app: FastifyInstance): void {
     // ★ 첫 저장이 draft 일 수도 confirmed 일 수도 있다(04-status.md: create → 둘 다).
     const status = req.body?.status ?? 'draft';
     let write;
+    let memberWrites: ReturnType<typeof buildMemberWrites> = [];
     try {
       assertTransition(null, status);
       write = buildContractWrite(toContractInput(req.body ?? {}));
+      // ★ 상한 · 대표자 정규화는 `PUT /companies/:id/members` 와 같은 함수다
+      if (newCompany) memberWrites = buildMemberWrites(req.body?.members ?? []);
     } catch (err) {
       return asBadRequest(err, reply);
     }
@@ -542,6 +567,33 @@ export function registerContractRoutes(app: FastifyInstance): void {
               아무것도 저장되지 않는다. 쓰기 도중에 던지면 `withCompanyScope` 가
               ROLLBACK 하므로 역시 둘 다 그대로다. 「하나만 바뀌고 멈추는」 상태가
               만들어질 자리가 없다. */
+
+      /*
+       * ★ 2026-12-03 첫 등록 — 회사 → 사용자를 **쓰기의 맨 앞**에 둔다. 위 검사들이 돌려보내면
+       *   (`room_taken` 등은 던지지 않고 돌려준다 → `withCompanyScope` 가 COMMIT 한다) 회사가 남으면 안 되므로
+       *   검사보다 앞에 두지 않는다. 여기부터는 던지면 회사 · 사용자 · 계약이 함께 ROLLBACK 된다.
+       */
+      let createdMembers: Awaited<ReturnType<typeof listMembers>> | null = null;
+      let membersChanged: Awaited<ReturnType<typeof replaceMembers>>['changed'] | null = null;
+      if (newCompany) {
+        if (!(await buildExists(client, write.contract.buildId))) return { kind: 'no_build' as const };
+        await insertCompany(client, {
+          companyId,
+          buildId: write.contract.buildId,
+          actor,
+          patch: newCompanyPatch(newCompany),
+        });
+        const counts = await replaceMembers(client, {
+          companyId,
+          buildId: write.contract.buildId,
+          members: memberWrites,
+          actor,
+          newId: randomUUID,
+        });
+        membersChanged = counts.changed;
+        createdMembers = await listMembers(client, companyId);
+      }
+
       await insertContract(client, {
         contractId,
         companyId,
@@ -604,10 +656,10 @@ export function registerContractRoutes(app: FastifyInstance): void {
           toStatus: 'terminated',
           actor,
         });
-        return { kind: 'ok' as const, closedPrevious: previous.contract_id, invoiceCount, deposit };
+        return { kind: 'ok' as const, closedPrevious: previous.contract_id, invoiceCount, deposit, createdMembers, membersChanged };
       }
 
-      return { kind: 'ok' as const, closedPrevious: null, invoiceCount, deposit };
+      return { kind: 'ok' as const, closedPrevious: null, invoiceCount, deposit, createdMembers, membersChanged };
     });
 
     /*
@@ -619,7 +671,15 @@ export function registerContractRoutes(app: FastifyInstance): void {
     try {
       created = await run();
     } catch (err) {
+      // ★ 2026-12-03 첫 등록 — `biz_number` 는 UNIQUE 다. 이미 있는 번호면 회사 · 사용자 · 계약 모두 ROLLBACK 됐다
+      if (newCompany && isUniqueViolation(err)) {
+        return reply.code(409).send({ error: 'duplicate', message: DUPLICATE_BIZ_NUMBER_MESSAGE });
+      }
       return asBadRequest(err, reply);
+    }
+
+    if (created.kind === 'no_build') {
+      return reply.code(400).send({ error: 'invalid_request', message: '없는 건물입니다' });
     }
 
     if (created.kind === 'bad_renewal') {
@@ -642,6 +702,14 @@ export function registerContractRoutes(app: FastifyInstance): void {
       ? await onContractConfirmed({ companyId, session, actor, closedPrevious: created.closedPrevious })
       : null;
 
+    /*
+     * ★ 2026-12-03 첫 등록 — 삐용 직원정보도 `PUT /companies/:id/members` 처럼 **커밋 뒤**에 부른다.
+     *   연결 전 입주사(계약 확정 전)면 보내지 않는다(`syncMembers`). 결과는 같은 이름(`bbiyongPending`)으로 준다.
+     */
+    const memberSync = newCompany && created.membersChanged
+      ? await syncMembersForCompany({ companyId, session, actor, changed: created.membersChanged })
+      : null;
+
     // ★ 이전 계약을 닫았는지 알려 준다. 화면이 「이전 계약이 종료됐습니다」를 말할
     //   근거이고, 검증 스크립트가 보는 값이기도 하다.
     return reply.code(201).send({
@@ -659,6 +727,17 @@ export function registerContractRoutes(app: FastifyInstance): void {
        */
       bbiyong: bbiyong?.kind ?? null,
       bbiyongReason: bbiyong?.kind === 'pending' ? bbiyong.reason : null,
+      /**
+       * ★ 2026-12-03 첫 등록일 때만 — 만든 입주사 ID 와 저장 **직후의** 구성원 목록(화면이 보낸 순서 그대로).
+       *   화면이 새 `memberId` 를 되돌려 넣는다(`PUT /companies/:id/members` 응답과 같은 모양).
+       */
+      ...(newCompany
+        ? {
+            companyId,
+            members: (created.createdMembers ?? []).map(toMember),
+            bbiyongPending: memberSync?.pending ?? [],
+          }
+        : {}),
     });
   });
 

@@ -111,7 +111,8 @@ function toCompany(row: CompanyRow) {
   };
 }
 
-function toMember(row: MemberRow) {
+/** ★ 2026-12-03 — 첫 등록(`POST /contracts` 가 회사 · 사용자도 받는 길)이 같은 모양으로 돌려준다 */
+export function toMember(row: MemberRow) {
   return {
     memberId: row.member_id,
     name: row.name,
@@ -133,7 +134,7 @@ function toMember(row: MemberRow) {
   };
 }
 
-interface CompanyBody {
+export interface CompanyBody {
   companyName?: string;
   bizNumber?: string | null;
   corpNumber?: string | null;
@@ -154,8 +155,33 @@ interface CompanyBody {
  *
  * ★ 문구가 아니라 **코드**로 본다. 메시지는 서버 로캘·버전에 따라 바뀐다.
  */
-const isUniqueViolation = (err: unknown): boolean =>
+export const isUniqueViolation = (err: unknown): boolean =>
   typeof err === 'object' && err !== null && (err as { code?: unknown }).code === '23505';
+
+/** `biz_number` UNIQUE 위반 때의 문구 — 새 입주사를 만드는 두 길(`POST /companies` · 첫 등록 `POST /contracts`)이 같이 쓴다 */
+export const DUPLICATE_BIZ_NUMBER_MESSAGE = '이미 등록된 사업자등록번호입니다. 입주사 목록에서 찾아 주세요';
+
+/**
+ * 새 입주사 본문 → `insertCompany` 의 patch. ★ 2026-12-03 `POST /companies` 에서 꺼냈다 —
+ * 첫 등록(`POST /contracts` 의 `company`)이 같은 규칙으로 읽는다(빈 글자는 null).
+ */
+export function newCompanyPatch(body: CompanyBody | undefined) {
+  return {
+    companyName: text(body?.companyName),
+    bizNumber: text(body?.bizNumber),
+    corpNumber: text(body?.corpNumber),
+    ceoName: text(body?.ceoName),
+    businessType: text(body?.businessType),
+    businessItem: text(body?.businessItem),
+    memberType: text(body?.memberType),
+    tel: text(body?.tel),
+    email: text(body?.email),
+    ceoZipCode: text(body?.ceoZipCode),
+    ceoAddress: text(body?.ceoAddress),
+    ceoAddressDetail: text(body?.ceoAddressDetail),
+    memo: text(body?.memo),
+  };
+}
 
 const text = (v: unknown): string | null => {
   if (typeof v !== 'string') return null;
@@ -375,21 +401,7 @@ export function registerCompanyRoutes(app: FastifyInstance): void {
           companyId,
           buildId,
           actor,
-          patch: {
-            companyName: text(req.body?.companyName),
-            bizNumber: text(req.body?.bizNumber),
-            corpNumber: text(req.body?.corpNumber),
-            ceoName: text(req.body?.ceoName),
-            businessType: text(req.body?.businessType),
-            businessItem: text(req.body?.businessItem),
-            memberType: text(req.body?.memberType),
-            tel: text(req.body?.tel),
-            email: text(req.body?.email),
-            ceoZipCode: text(req.body?.ceoZipCode),
-            ceoAddress: text(req.body?.ceoAddress),
-            ceoAddressDetail: text(req.body?.ceoAddressDetail),
-            memo: text(req.body?.memo),
-          },
+          patch: newCompanyPatch(req.body),
         });
         return 'ok' as const;
       });
