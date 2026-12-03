@@ -31,7 +31,7 @@
  */
 import { useEffect, useState } from 'react';
 import { BBIYONG, LINKS, readSignInTokens } from '@swonbiz/shared';
-import { Icon } from '@/components/ds';
+import { Button, Dialog, Icon } from '@/components/ds';
 import { AuthShell } from '@/components/patterns/AuthShell';
 import styles from './login.module.css';
 /* ★ 2026-10-22 — 다른 화면(삐용) 안에 떴으면 바깥이 넘긴 토큰으로 로그인(대표 지시 「2번」) */
@@ -128,6 +128,8 @@ export function LoginView({ inApp }: { inApp: boolean }) {
    *   토큰이 안 오거나 로그인에 실패하면 `startInnerLogin` 이 이것을 켠다. 혼자 열렸으면 쓰이지 않는다.
    */
   const [showForm, setShowForm] = useState(false);
+  /** ★ 2026-12-03 — 틀 안 로그인 되풀이를 멈췄을 때의 안내(startInnerLogin ④). 공통 팝업으로 보인다 */
+  const [embedNotice, setEmbedNotice] = useState<string | null>(null);
 
   /*
    * ★ 2026-10-22 — 삐용 안에 떠 있으면 「준비됨」을 알리고, 바깥(허용 주소)이 보낸 토큰을
@@ -140,7 +142,10 @@ export function LoginView({ inApp }: { inApp: boolean }) {
       window.location.replace(withSignInFrom(BBIYONG_SIGN_IN_URL, BBIYONG_SIGN_IN_FROM));
       return;
     }
-    return startInnerLogin(() => setShowForm(true));
+    return startInnerLogin((notice) => {
+      setShowForm(true);
+      if (notice) setEmbedNotice(notice);
+    });
   }, [toBbiyong]);
 
   async function onSubmit(e: React.FormEvent<HTMLFormElement>) {
@@ -553,6 +558,17 @@ export function LoginView({ inApp }: { inApp: boolean }) {
 
     </AuthShell>
     </div>
+    <Dialog
+      open={embedNotice !== null}
+      onClose={() => setEmbedNotice(null)}
+      title="로그인 안내"
+      description={embedNotice}
+      footer={
+        <Button type="button" variant="primary" size="sm" onClick={() => setEmbedNotice(null)}>
+          확인
+        </Button>
+      }
+    />
     </div>
   );
 }
