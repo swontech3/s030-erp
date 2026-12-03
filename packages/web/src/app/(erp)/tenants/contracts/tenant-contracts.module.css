@@ -161,11 +161,6 @@
   align-items: center;
 }
 
-/* ★ 2026-12-03 대표자명 검색 칸 — 이름 4자 정도(본문 15px 한글 4자 ≈ 60px + 왼쪽 아이콘 자리 40 + 오른쪽 14 + 테두리). 회사명 칸이 나머지를 가져 더 넓다 */
-.searchWrapCeo {
-  flex: 0 0 120px;
-}
-
 .searchIcon {
   position: absolute;
   left: 14px;

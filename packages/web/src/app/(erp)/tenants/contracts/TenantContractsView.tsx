@@ -119,11 +119,10 @@ const CARDS_SCROLL_KEY = 'swonbiz:tenants:cards-scroll';
  * ★ 2026-11-25 입주관리 일관성 — 왼쪽 카드 목록 → 공통 표(Table). 칸 폭.
  *   목록 칸(목록 : 상세 = 3.8 : 6.2 · 최소 420px)이 좁아 칸은 넷이다 : 회사명 | 대표자 | 연락처 | 상태.
  *   카드 둘째 줄에 있던 사업자번호(또는 「사업자등록 신청 중」) · 「삐용 미연동」은 회사명 칸 둘째 줄에 둔다.
- *   상태 96 = 가장 긴 뱃지 「계약중(만료)」가 들어가는 폭 · 연락처 120 = 「0505-000-0000」(111px).
- *   ★ 2026-12-03 108 → 120 — 글자를 키운 뒤(본문 15px) 「010-0000-0000」 이 108.9px 라 끝이 말줄임으로 잘렸다(디자인 방 요청).
+ *   상태 96 = 가장 긴 뱃지 「계약중(만료)」가 들어가는 폭 · 연락처 108 = 「010-0000-0000」.
  *   회사명 칸은 약 80px 이라 이름 · 둘째 줄은 줄을 넘긴다(잘라 숨기지 않는다).
  */
-const TENANT_COLS = 'minmax(0, 1fr) 64px 120px 96px';
+const TENANT_COLS = 'minmax(0, 1fr) 64px 108px 96px';
 
 /**
  * ★ 계약 표 칸 폭 — 공통 표는 칸 사이 12px · 좌우 16px 를 준다(종전 칸 안 여백 12px 대신).
@@ -336,8 +335,8 @@ export function TenantContractsView({ tenants, total, codeNames, soonDays }: Pro
                   onChange={(e) => patch({ keyword: e.target.value })}
                 />
               </span>
-              {/* ★ 2026-12-03 — 회사명 · 대표자명을 두 칸으로 나눠 따로 거른다. 칸 모양은 위 칸과 같고 폭만 대표자명 4자(.searchWrapCeo) */}
-              <span className={`${styles.searchWrap} ${styles.searchWrapCeo}`}>
+              {/* ★ 2026-12-03 — 회사명 · 대표자명을 두 칸으로 나눠 따로 거른다. 칸 모양은 위 칸과 같은 것을 그대로 쓴다 */}
+              <span className={styles.searchWrap}>
                 <span className={styles.searchIcon}>
                   <Icon name="search" size={16} />
                 </span>
