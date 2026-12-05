@@ -28,6 +28,7 @@ function staged(over: Partial<StagedFile> = {}): StagedFile {
     size: 1234,
     originalName: '사업자등록증.pdf',
     issuedAt: NOW,
+    docName: null,
     ...over,
   };
   return { ...base, storagePath: over.storagePath ?? storagePathFor(base) };
@@ -47,6 +48,17 @@ describe('봉인된 표', () => {
     expect(openStaged(token, NOW + STAGED_TTL_MS + 1)).toBeNull();
     expect(openStaged(sealStaged(staged({ storagePath: '7/companies/other/BIZ_REG/x.pdf' })), NOW)).toBeNull();
     expect(openStaged('아무 글자', NOW)).toBeNull();
+  });
+
+  it('★ 2026-12-05 기타 — 서류 이름이 실려 풀리고, 이름 없는 기타 표는 풀리지 않는다 · 옛 표(이름 칸 없음)는 null', () => {
+    const other = staged({ purpose: 'OTHER', docName: '임대차 확인서' });
+    expect(openStaged(sealStaged(other), NOW)).toEqual(other);
+    expect(openStaged(sealStaged(staged({ purpose: 'OTHER', docName: null })), NOW)).toBeNull();
+    expect(openStaged(sealStaged(staged({ purpose: 'OTHER', docName: '  ' })), NOW)).toBeNull();
+    // 기타가 아니면 이름은 버린다
+    expect(openStaged(sealStaged(staged({ docName: '무시' })), NOW)?.docName).toBeNull();
+    const { docName: _omit, ...legacy } = staged();
+    expect(openStaged(sealStaged(legacy as StagedFile), NOW)?.docName).toBeNull();
   });
 
   it('새 회사 열쇠는 파일 표로 풀리지 않고, 파일 표는 열쇠로 풀리지 않는다', () => {

@@ -10,7 +10,7 @@
  *    돌려주면 COMMIT, 던지면 ROLLBACK 이다 — 쓰기 뒤에 돌려주면 반쯤 쓴 것이 커밋된다.
  */
 import { randomUUID } from 'node:crypto';
-import { missingDocsMessage, rejectUpload } from '@swonbiz/shared/domain/contract-files';
+import { isStackedPurpose, missingDocsMessage, rejectDocName, rejectUpload } from '@swonbiz/shared/domain/contract-files';
 import type { buildMemberWrites } from '@swonbiz/shared/domain/member-payload';
 import type { ScopedClient } from '../db/withCompanyScope.ts';
 import {
@@ -21,6 +21,7 @@ import {
   type CompanyRow,
 } from '../db/companies.ts';
 import {
+  addFile,
   companyTarget,
   deleteFile,
   findFile,
@@ -129,6 +130,24 @@ export async function writeStagedFiles(
       memberType: company?.member_type ?? '',
     });
     if (reason) throw new SaveRejected(400, 'invalid_request', reason);
+    const nameReason = rejectDocName(f.purpose, f.docName);
+    if (nameReason) throw new SaveRejected(400, 'invalid_request', nameReason);
+    // ★ 2026-12-05 「기타」는 쌓는다(앞 파일을 지우지 않는다) · 서류 이름을 쓴다. 나머지는 지금처럼 종류당 하나(바꾸기).
+    if (isStackedPurpose(f.purpose)) {
+      await addFile(client, {
+        target,
+        purpose: f.purpose,
+        fileId: f.fileId,
+        originalName: f.originalName,
+        storagePath: f.storagePath,
+        mimeType: f.mimeType,
+        size: f.size,
+        operatorId: f.operatorId,
+        createdBy: actor,
+        docName: f.docName,
+      });
+      continue;
+    }
     const { previous } = await replaceFile(client, {
       target,
       purpose: f.purpose,

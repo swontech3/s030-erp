@@ -14,7 +14,9 @@
  *   (`newCompanyKey`)로 돌려주고, 같은 [저장]의 나머지 파일과 저장 요청이 그 열쇠를 다시 보낸다(사용자 결정 2026-12-05).
  */
 import {
+  docNameFor,
   isFilePurpose,
+  rejectDocName,
   storagePathFor,
   type FilePurpose,
 } from '@swonbiz/shared/domain/contract-files';
@@ -35,6 +37,8 @@ export interface StagedFile {
   originalName: string;
   storagePath: string;
   issuedAt: number;
+  /** ★ 2026-12-05 서류 이름 — 「기타」만 있다(사람이 적은 글자), 다른 종류는 null */
+  docName: string | null;
 }
 
 export interface NewCompanyKey {
@@ -75,6 +79,9 @@ export function openStaged(token: unknown, now: number = Date.now()): StagedFile
   const o = open(token, FILE_KIND, now);
   if (!o) return null;
   const { fileId, purpose, companyId, operatorId, newCompany, mimeType, size, originalName, storagePath, issuedAt } = o;
+  // ★ 2026-12-05 — 이름이 없던 표(이 칸이 생기기 전)는 null 로 읽는다. 「기타」면 이름이 꼭 있어야 한다.
+  const docName = o.docName === undefined ? null : o.docName;
+  if (docName !== null && typeof docName !== 'string') return null;
   if (
     typeof fileId !== 'string' ||
     !isFilePurpose(purpose) ||
@@ -84,7 +91,8 @@ export function openStaged(token: unknown, now: number = Date.now()): StagedFile
     typeof mimeType !== 'string' ||
     typeof size !== 'number' ||
     typeof originalName !== 'string' ||
-    typeof storagePath !== 'string'
+    typeof storagePath !== 'string' ||
+    rejectDocName(purpose, docName) !== null
   ) {
     return null;
   }
@@ -99,6 +107,7 @@ export function openStaged(token: unknown, now: number = Date.now()): StagedFile
   return {
     fileId, purpose, companyId, operatorId, newCompany, mimeType, size, originalName, storagePath,
     issuedAt: issuedAt as number,
+    docName: docNameFor(purpose, docName),
   };
 }
 
