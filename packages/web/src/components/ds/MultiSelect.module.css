@@ -1,0 +1,95 @@
+/*
+ * MultiSelect — MultiSelect.tsx 머리 주석.
+ * 닫힌 상자 = 화면 검색 줄 고르기 상자(select)와 같은 값 : 높이 40px · 왼쪽 여백 12px · --text-body-size ·
+ *   테두리 --border · 모서리 --radius-md · 누르면 아쿠아 테두리(--color-primary) + --focus-ring (2026-12-05 대표 결정)
+ * 꺾쇠 = 디자인 원본 Select.jsx 의 7px 선 꺾쇠.
+ * ★ 색은 토큰만(아쿠아 = --color-primary · 인디고 · 녹색 없음).
+ */
+.root {
+  position: relative;
+  display: inline-block;
+  min-width: 150px;
+  vertical-align: middle;
+}
+
+.trigger {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 40px;
+  padding: 0 36px 0 12px;
+  font-family: inherit;
+  font-size: var(--text-body-size);
+  line-height: 38px;
+  color: var(--text-heading);
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  outline: none;
+  cursor: pointer;
+  transition: border-color var(--dur) var(--ease-out), box-shadow var(--dur) var(--ease-out);
+}
+
+.trigger:focus-visible,
+.triggerOpen {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 3px var(--focus-ring);
+}
+
+.trigger:disabled {
+  background: var(--surface-alt);
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* 아무것도 안 고른 때의 안내 글 */
+.placeholder {
+  color: var(--text-muted);
+}
+
+.chevron {
+  position: absolute;
+  right: 16px;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  border-right: 1.5px solid var(--text-muted);
+  border-bottom: 1.5px solid var(--text-muted);
+  transform: translateY(-60%) rotate(45deg);
+  pointer-events: none;
+}
+
+/* 펼친 목록 — 항목이 많으면 이 안에서만 스크롤 */
+.panel {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 30;
+  min-width: 100%;
+  max-height: 280px;
+  overflow-y: auto;
+  padding: var(--space-1) 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-float);
+  outline: none; /* 목록 빈 곳 · 스크롤바를 눌러도 닫히지 않게 tabIndex=-1 로 포커스를 받는다 */
+}
+
+.option {
+  padding: var(--space-2) var(--space-3);
+  white-space: nowrap;
+}
+
+.option:hover {
+  background: var(--surface-alt);
+}
+
+/* 체크 상자 진짜 input 은 숨겨져 있어(ds Checkbox) 줄 바탕으로 키보드 위치를 보인다 */
+.option:focus-within {
+  background: var(--color-accent-bg);
+}
