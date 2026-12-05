@@ -124,41 +124,86 @@
 }
 
 /*
- * ── 좌측 · 입주사 리스트 ──
- * ★ 2026-11-30 목록 : 상세 = 3.8 : 6.2(2026-11-30 정한 것 1 — 1440 · 사이드바 펼침에서 상세 세로 스크롤바가 생겨도 계약 표 660px 이 들어가게). 목록은 최소 420px.
- * ★ 2026-11-30 법인설립 목록과 같은 모양 — 흰 판 하나를 풀고 검색 상자(.listHead) · 단추 줄(.listBar, 판 밖) ·
- *   표 카드(.cards)를 회색 바탕 위에 따로 둔다. 상자 · 카드 값은 ListFrame.module.css .search · .list 와 같은 토큰,
- *   사이는 법인설립 .dense 의 8px.
+ * ── 검색 줄 ── 2026-12-05 왼쪽 목록 안에서 화면 맨 위 전체 폭 한 줄로 올렸다.
+ *   상자 모양은 종전 왼쪽 검색 상자(.listHead) 그대로(흰 바탕 · 회색 테두리 · 둥근 판 · 안쪽 16px).
+ *   순서 : 상태 [단추들] [회사명 240] [대표자명 140] [초기화] n건 — 칸 폭은 대표가 정함.
+ *   [신규 입주사 등록]은 이 줄에 두면 1440 · 사이드바 펼침에서 한 줄이 넘쳐 제목 줄(.head) 오른쪽 끝에 둔다.
  */
-.list {
-  flex: 3.8 1 0;
-  min-width: 420px;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.listHead {
+.searchBar {
   flex: 0 0 auto;
+  margin-top: 20px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
   padding: 16px;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
 }
 
-.searchRow {
+.statusLabel {
+  flex: 0 0 auto;
+  font-size: var(--text-body-size);
+  font-weight: 700;
+  color: var(--text-heading);
+  white-space: nowrap;
+}
+
+.statusGroup {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 6px;
+}
+
+/* 상태 펼침 단추 — 꺼짐 : 회색 테두리 · 켜짐 : 아쿠아 테두리 + 옅은 아쿠아 바탕. 높이 40px(검색 칸과 같다) */
+.statusBtn {
+  height: 40px;
+  padding: 0 14px;
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--text-body);
+  font-family: inherit;
+  font-size: var(--text-body-size);
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background var(--dur) var(--ease-out),
+    border-color var(--dur) var(--ease-out);
+}
+
+.statusBtn:hover {
+  background: var(--surface-alt);
+}
+
+.statusBtn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--focus-ring);
+}
+
+.statusBtnOn,
+.statusBtnOn:hover {
+  background: var(--color-accent-bg);
+  border-color: var(--color-primary);
+  color: var(--color-primary-hover);
 }
 
 .searchWrap {
   position: relative;
-  flex: 1;
-  min-width: 0;
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
+}
+
+.searchCompany {
+  width: 240px;
+}
+
+.searchCeo {
+  width: 140px;
 }
 
 .searchIcon {
@@ -198,59 +243,18 @@
   white-space: nowrap;
 }
 
-.reset {
-  flex: 0 0 auto;
-  border: 0;
-  background: transparent;
-  padding: 0 2px;
-  font-size: var(--text-micro-size);
-  color: var(--text-muted);
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.reset:hover {
-  color: var(--color-primary);
-}
-
-.chipRow {
-  margin-top: 10px;
+/*
+ * ── 좌측 · 입주사 리스트 ──
+ * ★ 2026-11-30 목록 : 상세 = 3.8 : 6.2(2026-11-30 정한 것 1 — 1440 · 사이드바 펼침에서 상세 세로 스크롤바가 생겨도 계약 표 660px 이 들어가게). 목록은 최소 420px.
+ * ★ 2026-12-05 검색 상자를 맨 위 검색 줄로 올려 왼쪽은 표 카드(.cards) 하나 — 위아래를 채우고 표 안만 스크롤된다.
+ *   표 카드 값은 ListFrame.module.css .list 와 같은 토큰.
+ */
+.list {
+  flex: 3.8 1 0;
+  min-width: 420px;
+  min-height: 0;
   display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.chip {
-  height: 28px;
-  padding: 0 12px;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-pill);
-  background: var(--surface);
-  color: var(--text-muted);
-  font-size: var(--text-micro-size);
-  cursor: pointer;
-  white-space: nowrap;
-  transition:
-    background var(--dur) var(--ease-out),
-    border-color var(--dur) var(--ease-out);
-}
-
-.chipOn {
-  background: var(--color-accent-bg);
-  border-color: var(--color-primary);
-  color: var(--color-primary-hover);
-  font-weight: 700;
-}
-
-.chipCheck {
-  display: none;
-}
-
-.chipOn .chipCheck {
-  display: flex;
+  flex-direction: column;
 }
 
 /* 목록 — 독립 스크롤 · 둥근 외곽선 카드(ListFrame .list 와 같은 토큰) */
@@ -354,8 +358,7 @@
 
 /*
  * ── 우측 · 계약 이력 ── 목록 : 상세 = 3.8 : 6.2(2026-11-30)
- * ★ 2026-12-03 [신규 입주사 등록]을 왼쪽 목록 위에서 이리로 옮겼다 — 오른쪽 칸(.side) = 단추 줄(.sideBar, 판 밖) + 상세 카드(.detail).
- *   비율은 .side 가 갖는다(종전 .detail 값 그대로). 단추 줄 모양 · 사이 8px 는 종전 왼쪽 단추 줄(.listBar)과 같다.
+ * ★ 비율은 .side 가 갖는다. 2026-12-05 [신규 입주사 등록]을 제목 줄로 옮겨 단추 줄(.sideBar)은 지웠다 — 칸 안은 상세 카드(.detail) 하나.
  */
 .side {
   flex: 6.2 1 0;
@@ -363,14 +366,6 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-}
-
-.sideBar {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  gap: 8px;
 }
 
 .detail {
