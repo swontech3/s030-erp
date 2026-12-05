@@ -1010,6 +1010,50 @@ div.userTight {
   background: var(--surface-alt);
 }
 
+/* ★ 2026-12-05 계약호실 확인 창 제목 옆 괄호 글 — 제목(24px/600)보다 작게 · 보통 굵기 · 색은 제목줄 흰 글자 그대로 */
+.roomTitleNote {
+  font-size: var(--text-body-size);
+  font-weight: 400;
+}
+
+/*
+ * ★ 2026-12-05 2열(회사 · 호실 한 쌍)마다 세로 구분선 — 옅은 회색 1px.
+ *   선은 칸 사이(공통 Table column-gap 12px) 한가운데에 긋는다. 줄 위아래 여백(dense 6px)까지 늘려 줄끼리 이어지게.
+ *   칸을 줄 높이로 늘려(align-self: stretch) 짧은 칸에서도 끊기지 않는다.
+ */
+.roomPairEdge {
+  position: relative;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+}
+
+.roomPairEdge::before {
+  content: '';
+  position: absolute;
+  top: -6px;
+  bottom: -6px;
+  left: -7px;
+  border-left: 1px solid var(--border);
+}
+
+/* 회사명 말줄임(.roomCompany .roomPick)이 flex 안에서도 줄어들게 */
+.roomPairEdge > * {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* 머리글 줄은 위아래 여백이 없다 */
+.roomPairEdgeHead::before {
+  top: 0;
+  bottom: 0;
+}
+
+/* ★ 2026-12-05 입력한 번호와 같은 남의 계약 — 회사 · 호실 붉은 글자 */
+.roomTaken {
+  color: var(--color-danger);
+}
+
 /* ══════════════════════════════════════════════════════════════════════════
    삐용 연동 대기 (3-2)
    ══════════════════════════════════════════════════════════════════════════
