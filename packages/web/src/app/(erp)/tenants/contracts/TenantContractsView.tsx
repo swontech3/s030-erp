@@ -37,7 +37,17 @@ import {
   type TenantListState,
 } from '@swonbiz/shared/domain/tenant-list-params';
 import { compareTenants, matchesChips, type TenantFilterKey } from '@swonbiz/shared/domain/tenant-status';
-import { Button, Icon, Table, TableEmpty, TableHead, TableRow, tableCell, type IconName } from '@/components/ds';
+import {
+  Button,
+  Icon,
+  MultiSelect,
+  Table,
+  TableEmpty,
+  TableHead,
+  TableRow,
+  tableCell,
+  type IconName,
+} from '@/components/ds';
 import { LoadingBar } from '@/components/patterns/LoadingBar';
 import { CompanyBillingTab } from '@/features/billing/CompanyBillingTab';
 import {
@@ -89,6 +99,9 @@ const CHIPS: { key: TenantFilterKey; label: string }[] = [
   { key: 'review', label: '검토중' },
   { key: 'ended', label: '종료' },
 ];
+
+/** ★ 2026-12-05 상태 고르기(ds MultiSelect) 항목 — 위 CHIPS 그대로 { value, label } 로. */
+const STATUS_OPTIONS = CHIPS.map((chip) => ({ value: chip.key, label: chip.label }));
 
 /**
  * ★★ 첫 화면은 **할 일이 있는 입주사**만 보여준다 — 「만기 임박」 + 「기간 만료」.
@@ -184,13 +197,6 @@ export function TenantContractsView({ tenants, total, codeNames, soonDays }: Pro
     ceoKeyword === '' &&
     chips.length === DEFAULT_CHIPS.length &&
     DEFAULT_CHIPS.every((k) => chips.includes(k));
-
-  const counts = useMemo(() => {
-    const map = new Map<TenantFilterKey, number>();
-    for (const chip of CHIPS) map.set(chip.key, 0);
-    for (const t of tenants) for (const f of t.filters) map.set(f, (map.get(f) ?? 0) + 1);
-    return map;
-  }, [tenants]);
 
   const notify = useCallback((message: string) => {
     setToast(message);
@@ -342,10 +348,6 @@ export function TenantContractsView({ tenants, total, codeNames, soonDays }: Pro
                   onChange={(e) => patch({ ceoKeyword: e.target.value })}
                 />
               </span>
-              {/* 칩 전체 해제 — 목록을 비우는 버튼이 아니라 필터를 끄는 버튼이다. */}
-              <button type="button" className={styles.reset} onClick={() => patch({ chips: [] })}>
-                전체
-              </button>
               {/*
                 ★ 2026-12-03 법인설립 목록과 같은 모양 · 자리 — 오른쪽 끝 [초기화](보통 단추) 다음 「n건」.
                   검색어 · 칩을 처음 상태(검색어 없음 · 기본 칩)로 되돌린다. 치는 대로 걸러지는 방식은 그대로라 [조회]는 없다.
@@ -363,27 +365,18 @@ export function TenantContractsView({ tenants, total, codeNames, soonDays }: Pro
               <span className={styles.count}>{total}건</span>
             </div>
 
+            {/*
+              ★ 2026-12-05 상태 칩 → ds MultiSelect(여러 개 고르기). 「전체」 항목은 없다 — 모두 고르면 전체.
+                항목은 CHIPS 그대로 · 고른 값은 `chips`(주소 `?chips=`) 그대로 · 기본값 DEFAULT_CHIPS · [초기화] 그대로.
+            */}
             <div className={styles.chipRow}>
-              {CHIPS.map((chip) => {
-                const on = chips.includes(chip.key);
-                return (
-                  <button
-                    key={chip.key}
-                    type="button"
-                    className={`${styles.chip}${on ? ` ${styles.chipOn}` : ''}`}
-                    onClick={() =>
-                      patch({
-                        chips: on ? chips.filter((k) => k !== chip.key) : [...chips, chip.key],
-                      })
-                    }
-                  >
-                    <span className={styles.chipCheck}>
-                      <Icon name="check" size={12} />
-                    </span>
-                    {chip.label} {counts.get(chip.key) ?? 0}
-                  </button>
-                );
-              })}
+              <MultiSelect
+                options={STATUS_OPTIONS}
+                value={chips}
+                onChange={(next) => patch({ chips: next as TenantFilterKey[] })}
+                ariaLabel="상태"
+                placeholder="상태"
+              />
             </div>
           </div>
 
