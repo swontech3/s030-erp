@@ -40,7 +40,6 @@ import { compareTenants, matchesChips, type TenantFilterKey } from '@swonbiz/sha
 import {
   Button,
   Icon,
-  MultiSelect,
   Table,
   TableEmpty,
   TableHead,
@@ -75,7 +74,11 @@ const NEW_TENANT_HREF = '/contracts/new';
 /** 만기 임박 기준. shared 의 `EXPIRY_SOON_DAYS` 와 같은 값을 서버가 내려준다. */
 interface Props {
   tenants: TenantCard[];
-  /** ★ 서버 전체 건수다. 칩으로 걸러도 줄지 않는다(시안 「24곳」). */
+  /**
+   * 서버 전체 건수.
+   * ★ 2026-12-05 검색 줄 「n건」은 이 값이 아니라 걸러진 줄 수다(대표 정함 — 상태 · 검색에 따라 바뀐다).
+   *   page 가 계속 넘기므로 자리는 남겨 둔다.
+   */
   total: number;
   /** 코드 표시명. 키는 `카테고리:코드` 다 — 같은 글자가 카테고리마다 다른 뜻이다. */
   codeNames: Record<string, string>;
@@ -142,7 +145,7 @@ const TENANT_COLS = 'minmax(0, 1fr) 64px 108px 96px';
 const CONTRACT_COLS =
   '64px minmax(136px, 1.2fr) minmax(112px, 1fr) minmax(80px, 0.8fr) minmax(72px, 0.7fr) 104px';
 
-export function TenantContractsView({ tenants, total, codeNames, soonDays }: Props) {
+export function TenantContractsView({ tenants, codeNames, soonDays }: Props) {
   const searchParams = useSearchParams();
   /** [재계약] 이동용. 행이 이미 `<Link>` 라 그 안에 링크를 또 넣을 수 없다. */
   const router = useRouter();
@@ -196,7 +199,8 @@ export function TenantContractsView({ tenants, total, codeNames, soonDays }: Pro
     DEFAULT_CHIPS.every((k) => chips.includes(k));
 
   /**
-   * ★ 2026-12-05 상태 고르기(ds MultiSelect) 항목 — CHIPS 그대로 { value, label } 로, 이름 뒤에 건수(예 「만기 임박 2」).
+   * ★ 2026-12-05 상태 고르기 항목 — CHIPS 그대로 { value, label } 로, 이름 뒤에 건수(예 「만기 임박 2」).
+   *   같은 날 검색 줄을 맨 위로 올리며 MultiSelect 대신 펼친 단추(.statusBtn)로 그린다 — 항목은 이것 그대로.
    *   건수는 예전 칩과 같은 계산 — 서버가 준 전체 입주사에서 상태별로 센다(검색 · 고른 상태와 상관없이).
    */
   const statusOptions = useMemo(() => {
@@ -321,75 +325,96 @@ export function TenantContractsView({ tenants, total, codeNames, soonDays }: Pro
 
   return (
     <div className={styles.page}>
+      {/*
+        ★ 2026-12-05 [신규 입주사 등록] — 오른쪽 계약 정보 위 단추 줄에서 제목 줄 오른쪽 끝으로 옮겼다.
+          (검색 줄 오른쪽 끝에 두면 1440 · 사이드바 펼침에서 한 줄이 약 120px 넘쳐 대표가 제목 줄로 정함.)
+          입주사를 고르기 전에도 보인다. 모양(보통 단추) · 하는 일은 그대로.
+        ★ **계약 폼을 빈 값으로 연다**(`?companyId=` 없이). 새 원본이 계약 등록 모달
+          3종을 없애고 폼 한 장으로 일원화했고(02-master-detail.md 최종 문단),
+          ROADMAP 페이즈 4 작업 15 가 그 이관이다.
+        ★ 회사는 **폼의 첫 저장에서 만들어진다**(`POST /companies`). 예전 모달은
+          저장 경로가 없어 입력해도 아무것도 남지 않았다.
+        ★ 삐용 조직 등록·단체코드 발급은 아직 붙지 않았다 — 3-2 에서 저장 경로에 얹는다.
+        ★ 링크(`<Link>`)라 공통 Button 으로 감싸지 못한다 — 모양만 공통 보통(ghost · sm) 단추와 같게(.btn .btnGhost).
+      */}
       <div className={styles.head}>
         <h1 className={styles.title} data-page-title>입주사 · 계약 관리</h1>
+        <Link className={`${styles.btn} ${styles.btnGhost}`} href={NEW_TENANT_HREF}>
+          <Icon name="plus" size={16} />
+          신규 입주사 등록
+        </Link>
+      </div>
+
+      {/*
+        ★ 2026-12-05 검색 줄 — 왼쪽 목록 안에서 화면 맨 위 전체 폭 한 줄로 올렸다.
+          순서 : 상태 [단추들] [회사명] [대표자명] [초기화] n건.
+          검색은 치는 대로 · 단추는 누르는 대로 걸러진다(그대로). [초기화]는 검색어 없음 · 기본 상태(DEFAULT_CHIPS)로.
+      */}
+      <div className={styles.searchBar}>
+        {/*
+          ★ 2026-12-05 상태 — MultiSelect 대신 펼친 단추. 누르면 켜고 끄기만 한다(여러 개 고르기 · 주소 `?chips=` 그대로).
+            항목은 statusOptions(= CHIPS · 건수) 그대로. 모두 끄면 거르지 않는다(matchesChips).
+        */}
+        <span className={styles.statusLabel}>상태</span>
+        <div className={styles.statusGroup} role="group" aria-label="상태">
+          {statusOptions.map((o) => {
+            const on = chips.includes(o.value);
+            return (
+              <button
+                key={o.value}
+                type="button"
+                aria-pressed={on}
+                className={`${styles.statusBtn}${on ? ` ${styles.statusBtnOn}` : ''}`}
+                onClick={() => patch({ chips: on ? chips.filter((k) => k !== o.value) : [...chips, o.value] })}
+              >
+                {o.label}
+              </button>
+            );
+          })}
+        </div>
+        <span className={`${styles.searchWrap} ${styles.searchCompany}`}>
+          <span className={styles.searchIcon}>
+            <Icon name="search" size={16} />
+          </span>
+          <input
+            className={styles.search}
+            placeholder="회사명 검색"
+            value={keyword}
+            onChange={(e) => patch({ keyword: e.target.value })}
+          />
+        </span>
+        {/* ★ 2026-12-03 — 회사명 · 대표자명을 두 칸으로 나눠 따로 거른다. 칸 모양은 위 칸과 같은 것을 그대로 쓴다 */}
+        <span className={`${styles.searchWrap} ${styles.searchCeo}`}>
+          <span className={styles.searchIcon}>
+            <Icon name="search" size={16} />
+          </span>
+          <input
+            className={styles.search}
+            placeholder="대표자명 검색"
+            value={ceoKeyword}
+            onChange={(e) => patch({ ceoKeyword: e.target.value })}
+          />
+        </span>
+        <Button
+          variant="ghost"
+          size="sm"
+          iconLeft={<Icon name="rotate-ccw" size={16} />}
+          disabled={pristine}
+          onClick={() => patch({ keyword: '', ceoKeyword: '', chips: DEFAULT_CHIPS })}
+        >
+          초기화
+        </Button>
+        {/* ★ 2026-12-05 「n건」 = 지금 목록에 보이는 줄 수(대표 정함 — 종전 서버 전체 건수) */}
+        <span className={styles.count}>{visible.length}건</span>
       </div>
 
       <div className={styles.body}>
         {/* ══════════ 좌측 · 입주사 리스트 ══════════ */}
+        {/* ★ 2026-12-05 검색 상자를 위로 올려 왼쪽은 표 카드 하나 — 위아래를 채우고 표 안만 스크롤된다 */}
         <div className={styles.list}>
-          <div className={styles.listHead}>
-            {/*
-              ★ 2026-11-25 입주관리 일관성 — 검색은 치는 대로 걸러진다(그대로). 건수만 검색 줄 오른쪽 끝으로 옮겼다.
-            */}
-            <div className={styles.searchRow}>
-              <span className={styles.searchWrap}>
-                <span className={styles.searchIcon}>
-                  <Icon name="search" size={16} />
-                </span>
-                <input
-                  className={styles.search}
-                  placeholder="회사명 검색"
-                  value={keyword}
-                  onChange={(e) => patch({ keyword: e.target.value })}
-                />
-              </span>
-              {/* ★ 2026-12-03 — 회사명 · 대표자명을 두 칸으로 나눠 따로 거른다. 칸 모양은 위 칸과 같은 것을 그대로 쓴다 */}
-              <span className={styles.searchWrap}>
-                <span className={styles.searchIcon}>
-                  <Icon name="search" size={16} />
-                </span>
-                <input
-                  className={styles.search}
-                  placeholder="대표자명 검색"
-                  value={ceoKeyword}
-                  onChange={(e) => patch({ ceoKeyword: e.target.value })}
-                />
-              </span>
-              {/*
-                ★ 2026-12-03 법인설립 목록과 같은 모양 · 자리 — 오른쪽 끝 [초기화](보통 단추) 다음 「n건」.
-                  검색어 · 칩을 처음 상태(검색어 없음 · 기본 칩)로 되돌린다. 치는 대로 걸러지는 방식은 그대로라 [조회]는 없다.
-              */}
-              <Button
-                variant="ghost"
-                size="sm"
-                iconLeft={<Icon name="rotate-ccw" size={16} />}
-                disabled={pristine}
-                onClick={() => patch({ keyword: '', ceoKeyword: '', chips: DEFAULT_CHIPS })}
-              >
-                초기화
-              </Button>
-              {/* ★ 2026-11-25 정한 것 6 — 건수 글자 「곳」 → 「건」(삐용 「n건」) */}
-              <span className={styles.count}>{total}건</span>
-            </div>
-
-            {/*
-              ★ 2026-12-05 상태 칩 → ds MultiSelect(여러 개 고르기). 「전체」 항목은 없다 — 모두 고르면 전체.
-                항목은 CHIPS 그대로 · 고른 값은 `chips`(주소 `?chips=`) 그대로 · 기본값 DEFAULT_CHIPS · [초기화] 그대로.
-            */}
-            <div className={styles.chipRow}>
-              <MultiSelect
-                options={statusOptions}
-                value={[...chips]}
-                onChange={(next) => patch({ chips: next as TenantFilterKey[] })}
-                ariaLabel="상태"
-                placeholder="상태"
-              />
-            </div>
-          </div>
-
           <div className={styles.cards} ref={cardsRef}>
-            <Table cols={TENANT_COLS}>
+            {/* ★ 2026-12-05 줄 높이 44px — 공통 표 dense */}
+            <Table cols={TENANT_COLS} dense>
               <TableHead sticky>
                 <span>회사명</span>
                 <span>대표자</span>
@@ -444,23 +469,6 @@ export function TenantContractsView({ tenants, total, codeNames, soonDays }: Pro
 
         {/* ══════════ 우측 · 계약 이력 ══════════ */}
         <div className={styles.side}>
-          {/*
-            ★ 2026-12-03 [신규 입주사 등록] — 왼쪽 목록 위에서 오른쪽 계약 정보 구역 위 단추 줄로 옮겼다.
-              입주사를 고르기 전에도 보인다. 모양(보통 단추) · 하는 일은 그대로.
-            ★ **계약 폼을 빈 값으로 연다**(`?companyId=` 없이). 새 원본이 계약 등록 모달
-              3종을 없애고 폼 한 장으로 일원화했고(02-master-detail.md 최종 문단),
-              ROADMAP 페이즈 4 작업 15 가 그 이관이다.
-            ★ 회사는 **폼의 첫 저장에서 만들어진다**(`POST /companies`). 예전 모달은
-              저장 경로가 없어 입력해도 아무것도 남지 않았다.
-            ★ 삐용 조직 등록·단체코드 발급은 아직 붙지 않았다 — 3-2 에서 저장 경로에 얹는다.
-            ★ 링크(`<Link>`)라 공통 Button 으로 감싸지 못한다 — 모양만 공통 보통(ghost · sm) 단추와 같게(.btn .btnGhost).
-          */}
-          <div className={styles.sideBar}>
-            <Link className={`${styles.btn} ${styles.btnGhost}`} href={NEW_TENANT_HREF}>
-              <Icon name="plus" size={16} />
-              신규 입주사 등록
-            </Link>
-          </div>
           <div className={styles.detail}>
             {!selected ? (
               <PanelEmpty icon="mouse-pointer-click" lead="왼쪽에서 입주사를 선택하세요" />
