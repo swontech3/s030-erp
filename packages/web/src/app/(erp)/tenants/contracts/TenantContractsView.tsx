@@ -99,7 +99,7 @@ const CHIPS: { key: TenantFilterKey; label: string }[] = [
  * 남는다.
  *
  * ★ 그 대가로 **아무 할 일이 없으면 목록이 빈다.** 빈 목록은 «고장»처럼 보이므로
- *   안내와 [전체 보기]를 같이 낸다 — 아래 `chipEmptyLead` 참조.
+ *   「조건에 맞는 입주사가 없습니다」를 낸다(2026-12-03 정한 것 4 · 공통 표 빈 목록 한 줄).
  *
  * ★ 시안에 없는 결정이다 — `doc/DESIGN_HANDOFF_DIFF.md` §M-1.
  */
@@ -131,17 +131,6 @@ const TENANT_COLS = 'minmax(0, 1fr) 64px 108px 96px';
  */
 const CONTRACT_COLS =
   '64px minmax(136px, 1.2fr) minmax(112px, 1fr) minmax(80px, 0.8fr) minmax(72px, 0.7fr) 104px';
-
-/**
- * 켜진 칩 때문에 목록이 빈 경우의 안내 문구.
- *
- * ★ **어느 칩이 켜져 있는지 문구에 그대로 적는다.** 「입주사가 없습니다」라고만 하면
- *   등록이 0건인 줄 알고 신규 등록을 누른다. 실제로는 걸러졌을 뿐이다.
- */
-function chipEmptyLead(on: readonly TenantFilterKey[]): string {
-  const names = CHIPS.filter((c) => on.includes(c.key)).map((c) => c.label);
-  return `${names.join('·')} 입주사가 없습니다`;
-}
 
 export function TenantContractsView({ tenants, total, codeNames, soonDays }: Props) {
   const searchParams = useSearchParams();
@@ -189,6 +178,12 @@ export function TenantContractsView({ tenants, total, codeNames, soonDays }: Pro
     .filter((t) => matchesChips(t.filters, chips) && matchesSearch(t, keyword, ceoKeyword))
     .sort(compareTenants);
   const searching = keyword.trim().length > 0 || ceoKeyword.trim().length > 0;
+  /** [초기화]를 눌러도 바뀔 것이 없는 상태 — 검색어 없음 · 칩이 기본 칩 그대로(법인설립 [초기화]처럼 그때는 흐리게) */
+  const pristine =
+    keyword === '' &&
+    ceoKeyword === '' &&
+    chips.length === DEFAULT_CHIPS.length &&
+    DEFAULT_CHIPS.every((k) => chips.includes(k));
 
   const counts = useMemo(() => {
     const map = new Map<TenantFilterKey, number>();
@@ -351,6 +346,19 @@ export function TenantContractsView({ tenants, total, codeNames, soonDays }: Pro
               <button type="button" className={styles.reset} onClick={() => patch({ chips: [] })}>
                 전체
               </button>
+              {/*
+                ★ 2026-12-03 법인설립 목록과 같은 모양 · 자리 — 오른쪽 끝 [초기화](보통 단추) 다음 「n건」.
+                  검색어 · 칩을 처음 상태(검색어 없음 · 기본 칩)로 되돌린다. 치는 대로 걸러지는 방식은 그대로라 [조회]는 없다.
+              */}
+              <Button
+                variant="ghost"
+                size="sm"
+                iconLeft={<Icon name="rotate-ccw" size={16} />}
+                disabled={pristine}
+                onClick={() => patch({ keyword: '', ceoKeyword: '', chips: DEFAULT_CHIPS })}
+              >
+                초기화
+              </Button>
               {/* ★ 2026-11-25 정한 것 6 — 건수 글자 「곳」 → 「건」(삐용 「n건」) */}
               <span className={styles.count}>{total}건</span>
             </div>
@@ -379,23 +387,6 @@ export function TenantContractsView({ tenants, total, codeNames, soonDays }: Pro
             </div>
           </div>
 
-          {/*
-            ★ 단추 줄 — 검색 줄과 표 사이 · 왼쪽(삐용 목록 화면 단추 줄 · 2026-11-25 일관성).
-            ★ **계약 폼을 빈 값으로 연다**(`?companyId=` 없이). 새 원본이 계약 등록 모달
-              3종을 없애고 폼 한 장으로 일원화했고(02-master-detail.md 최종 문단),
-              ROADMAP 페이즈 4 작업 15 가 그 이관이다.
-            ★ 회사는 **폼의 첫 저장에서 만들어진다**(`POST /companies`). 예전 모달은
-              저장 경로가 없어 입력해도 아무것도 남지 않았다.
-            ★ 삐용 조직 등록·단체코드 발급은 아직 붙지 않았다 — 3-2 에서 저장 경로에 얹는다.
-            ★ 링크(`<Link>`)라 공통 Button 으로 감싸지 못한다 — 모양만 공통 보통(ghost · sm) 단추와 같게(.btn .btnGhost).
-          */}
-          <div className={styles.listBar}>
-            <Link className={`${styles.btn} ${styles.btnGhost}`} href={NEW_TENANT_HREF}>
-              <Icon name="plus" size={16} />
-              신규 입주사 등록
-            </Link>
-          </div>
-
           <div className={styles.cards} ref={cardsRef}>
             <Table cols={TENANT_COLS}>
               <TableHead sticky>
@@ -405,39 +396,14 @@ export function TenantContractsView({ tenants, total, codeNames, soonDays }: Pro
                 <span className={tableCell.center}>상태</span>
               </TableHead>
               {tenants.length === 0 ? (
-                <TableEmpty>
-                  <EmptyBody
-                    icon="building-2"
-                    lead="등록된 입주사가 없습니다"
-                    sub="신규 입주사를 등록해 주세요"
-                    action={{ label: '신규 입주사 등록', href: NEW_TENANT_HREF }}
-                  />
-                </TableEmpty>
-              ) : searching && visible.length === 0 ? (
-                // ★ 검색 0건과 목록 0건은 다른 상태다 — 문구도 액션도 다르다.
-                <TableEmpty>
-                  <EmptyBody
-                    icon="search-x"
-                    lead="검색 결과가 없습니다"
-                    sub="다른 검색어를 입력해 보세요"
-                    action={{ label: '검색 초기화', onClick: () => patch({ keyword: '', ceoKeyword: '' }) }}
-                  />
-                </TableEmpty>
-              ) : visible.length === 0 && chips.length > 0 ? (
+                // ★ 2026-12-03 공통 표의 빈 목록 표시(다른 화면과 같은 글자 한 줄) — 등록 안내 · 단추는 지웠다(등록은 오른쪽 위 단추)
+                <TableEmpty>등록된 입주사가 없습니다</TableEmpty>
+              ) : visible.length === 0 && (searching || chips.length > 0) ? (
                 /*
-                 * ★★ 칩 때문에 빈 목록. 「등록된 입주사가 없습니다」와 **다른 상태**다 —
-                 *    저쪽은 신규 등록을 권하지만 여기서는 걸러졌을 뿐이라 필터를 풀면 된다.
-                 *    기본 칩이 「만기 임박·기간 만료」라 이 화면은 **평소에 자주 보인다**
-                 *    (할 일이 없다는 좋은 소식이다). 고장처럼 보이지 않게 말로 적는다.
+                 * ★ 2026-12-03 정한 것 4 — 검색 0건 · 칩으로 걸러져 0건은 공통 표의 빈 목록 한 줄로(아이콘 · 두 줄 ·
+                 *   [검색 초기화] · [전체 보기] 지움 — 되돌리기는 검색 줄의 [초기화]). 「등록된 입주사가 없습니다」와는 글자가 다르다.
                  */
-                <TableEmpty>
-                  <EmptyBody
-                    icon="circle-check"
-                    lead={chipEmptyLead(chips)}
-                    sub="지금 처리할 계약이 없습니다"
-                    action={{ label: '전체 보기', onClick: () => patch({ chips: [] }) }}
-                  />
-                </TableEmpty>
+                <TableEmpty>조건에 맞는 입주사가 없습니다</TableEmpty>
               ) : (
                 visible.map((t) => {
                   /*
@@ -476,163 +442,182 @@ export function TenantContractsView({ tenants, total, codeNames, soonDays }: Pro
         </div>
 
         {/* ══════════ 우측 · 계약 이력 ══════════ */}
-        <div className={styles.detail}>
-          {!selected ? (
-            <PanelEmpty icon="mouse-pointer-click" lead="왼쪽에서 입주사를 선택하세요" />
-          ) : (
-            <>
-              {/* ★ 계약을 받아 오는 동안 칸 맨 위에 막대(공통 로딩바 · 2026-11-15) */}
-              {tab !== 'billing' && loadingContracts ? <LoadingBar /> : null}
-              <div className={styles.detailHead}>
-                <div className={styles.who}>
-                  <h2>{selected.companyName}</h2>
-                  <span className={styles.whoDivider} />
-                  <span className={styles.whoSub}>계약 {selected.contractCount}건</span>
-                  {selected.roomSummary ? (
-                    <>
-                      <span className={styles.whoMid}>·</span>
-                      <span className={styles.whoSub}>{selected.roomSummary}</span>
-                    </>
-                  ) : null}
-                  <span className={styles.whoMid}>·</span>
-                  <span className={`${styles.badge} ${badgeClass(selected.statusLabel)}`}>
-                    {/* 시안: 카드는 「D-9」, 헤더는 「계약중」으로 편다. */}
-                    {selected.statusLabel.startsWith('D-') ? '계약중' : selected.statusLabel}
-                  </span>
-                </div>
-                {/* ★ 등록 = 보통 단추(2026-11-25 일관성). 링크라 모양만 공통 ghost · sm 과 같게 */}
-                <Link
-                  className={`${styles.btn} ${styles.btnGhost}`}
-                  href={`/contracts/new?companyId=${encodeURIComponent(selected.companyId)}`}
-                >
-                  <Icon name="plus" size={16} />
-                  신규 계약
-                  <span className={styles.tip}>선택한 입주사의 신규 계약을 등록합니다</span>
-                </Link>
-              </div>
-
-              {/*
-                ★ 「계약 | 청구」 탭 — 시안 입주사 상세의 「계약 · 청구 이력」 탭 구성이다.
-                  탭도 주소에 적힌다(`?tab=billing`). 청구 탭에서 계약 폼에 다녀와도 [이전] 이
-                  같은 탭·같은 입주사·같은 칩으로 돌아온다.
-              */}
-              <div className={styles.tabs} role="tablist">
-                {(
-                  [
-                    ['contracts', '계약'],
-                    ['billing', '청구'],
-                  ] as const
-                ).map(([key, label]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    role="tab"
-                    aria-selected={tab === key}
-                    className={`${styles.tab}${tab === key ? ` ${styles.tabOn}` : ''}`}
-                    onClick={() => patch({ tab: key === 'billing' ? 'billing' : undefined })}
+        <div className={styles.side}>
+          {/*
+            ★ 2026-12-03 [신규 입주사 등록] — 왼쪽 목록 위에서 오른쪽 계약 정보 구역 위 단추 줄로 옮겼다.
+              입주사를 고르기 전에도 보인다. 모양(보통 단추) · 하는 일은 그대로.
+            ★ **계약 폼을 빈 값으로 연다**(`?companyId=` 없이). 새 원본이 계약 등록 모달
+              3종을 없애고 폼 한 장으로 일원화했고(02-master-detail.md 최종 문단),
+              ROADMAP 페이즈 4 작업 15 가 그 이관이다.
+            ★ 회사는 **폼의 첫 저장에서 만들어진다**(`POST /companies`). 예전 모달은
+              저장 경로가 없어 입력해도 아무것도 남지 않았다.
+            ★ 삐용 조직 등록·단체코드 발급은 아직 붙지 않았다 — 3-2 에서 저장 경로에 얹는다.
+            ★ 링크(`<Link>`)라 공통 Button 으로 감싸지 못한다 — 모양만 공통 보통(ghost · sm) 단추와 같게(.btn .btnGhost).
+          */}
+          <div className={styles.sideBar}>
+            <Link className={`${styles.btn} ${styles.btnGhost}`} href={NEW_TENANT_HREF}>
+              <Icon name="plus" size={16} />
+              신규 입주사 등록
+            </Link>
+          </div>
+          <div className={styles.detail}>
+            {!selected ? (
+              <PanelEmpty icon="mouse-pointer-click" lead="왼쪽에서 입주사를 선택하세요" />
+            ) : (
+              <>
+                {/* ★ 계약을 받아 오는 동안 칸 맨 위에 막대(공통 로딩바 · 2026-11-15) */}
+                {tab !== 'billing' && loadingContracts ? <LoadingBar /> : null}
+                <div className={styles.detailHead}>
+                  <div className={styles.who}>
+                    <h2>{selected.companyName}</h2>
+                    <span className={styles.whoDivider} />
+                    <span className={styles.whoSub}>계약 {selected.contractCount}건</span>
+                    {selected.roomSummary ? (
+                      <>
+                        <span className={styles.whoMid}>·</span>
+                        <span className={styles.whoSub}>{selected.roomSummary}</span>
+                      </>
+                    ) : null}
+                    <span className={styles.whoMid}>·</span>
+                    <span className={`${styles.badge} ${badgeClass(selected.statusLabel)}`}>
+                      {/* 시안: 카드는 「D-9」, 헤더는 「계약중」으로 편다. */}
+                      {selected.statusLabel.startsWith('D-') ? '계약중' : selected.statusLabel}
+                    </span>
+                  </div>
+                  {/* ★ 등록 = 보통 단추(2026-11-25 일관성). 링크라 모양만 공통 ghost · sm 과 같게 */}
+                  <Link
+                    className={`${styles.btn} ${styles.btnGhost}`}
+                    href={`/contracts/new?companyId=${encodeURIComponent(selected.companyId)}`}
                   >
-                    {label}
-                  </button>
-                ))}
-              </div>
+                    <Icon name="plus" size={16} />
+                    신규 계약
+                    <span className={styles.tip}>선택한 입주사의 신규 계약을 등록합니다</span>
+                  </Link>
+                </div>
 
-              {tab === 'billing' ? (
-                <div className={styles.detailBody}>
-                  <CompanyBillingTab companyId={selected.companyId} />
+                {/*
+                  ★ 「계약 | 청구」 탭 — 시안 입주사 상세의 「계약 · 청구 이력」 탭 구성이다.
+                    탭도 주소에 적힌다(`?tab=billing`). 청구 탭에서 계약 폼에 다녀와도 [이전] 이
+                    같은 탭·같은 입주사·같은 칩으로 돌아온다.
+                */}
+                <div className={styles.tabs} role="tablist">
+                  {(
+                    [
+                      ['contracts', '계약'],
+                      ['billing', '청구'],
+                    ] as const
+                  ).map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      role="tab"
+                      aria-selected={tab === key}
+                      className={`${styles.tab}${tab === key ? ` ${styles.tabOn}` : ''}`}
+                      onClick={() => patch({ tab: key === 'billing' ? 'billing' : undefined })}
+                    >
+                      {label}
+                    </button>
+                  ))}
                 </div>
-              ) : (
-                <div className={styles.detailBody}>
-                  {/* ★ 2026-11-25 일관성 — 공통 표(Table). 머리글 색은 부품이 그린다 */}
-                  <Table cols={CONTRACT_COLS}>
-                    <TableHead sticky>
-                      {['기간', '계약일자', '플랜·호실', '월 이용료', '상태', '액션'].map((label) => (
-                        <span key={label} className={tableCell.center}>
-                          {label}
-                        </span>
-                      ))}
-                    </TableHead>
-                    {/* ★ 2026-11-29 받는 동안은 글자 없이 — 칸 맨 위 공통 로딩바 하나(위 detail 첫 줄) */}
-                    {loadingContracts ? null : contracts && contracts.length === 0 ? (
-                      <TableEmpty>
-                        <EmptyBody
-                          icon="file-text"
-                          lead="등록된 계약이 없습니다"
-                          action={{
-                            label: '첫 계약 등록',
-                            href: `/contracts/new?companyId=${encodeURIComponent(selected.companyId)}`,
-                          }}
-                        />
-                      </TableEmpty>
-                    ) : (
-                      (contracts ?? []).map((c) => {
-                        const soon = isExpiringSoon(c, today, soonDays);
-                        const live = c.status === 'confirmed';
-                        return (
-                          /*
-                           * ★ 행을 누르면 **계약 폼으로 바로 간다.** 상세 모달을 거치지 않는다
-                           *   (2026-09-19 · `doc/DESIGN_HANDOFF_DIFF.md` §H-7).
-                           *
-                           * ★ 링크여야 새 탭·가운데 클릭·주소 복사가 된다 — 목록에서 계약을
-                           *   여러 개 비교하는 자리라 그게 실제로 쓰인다.
-                           * ★ 2026-11-25 일관성 — 줄은 공통 TableRow, 링크는 첫 칸의 `<Link>` 가
-                           *   줄 전체를 덮는다(.rowLink::after). 그래서 누르는 자리 · 새 탭은 종전과 같다.
-                           */
-                          <TableRow
-                            key={c.contractId}
-                            className={`${styles.contractRow}${live ? ` ${styles.rowActive}` : ''}`}
-                          >
-                            <span className={styles.term}>
-                              <Link href={`/contracts/${c.contractId}`} className={styles.rowLink}>
-                                {c.periodMonths ? `${c.periodMonths}개월` : '—'}
-                              </Link>
-                            </span>
-                            <span className={styles.cell}>
-                              <span className={styles.dates}>
-                                {formatDate(c.startDate)} ~ {formatDate(c.endDate)}
+
+                {tab === 'billing' ? (
+                  <div className={styles.detailBody}>
+                    <CompanyBillingTab companyId={selected.companyId} />
+                  </div>
+                ) : (
+                  <div className={styles.detailBody}>
+                    {/* ★ 2026-11-25 일관성 — 공통 표(Table). 머리글 색은 부품이 그린다 */}
+                    <Table cols={CONTRACT_COLS}>
+                      <TableHead sticky>
+                        {['기간', '계약일자', '플랜·호실', '월 이용료', '상태', '액션'].map((label) => (
+                          <span key={label} className={tableCell.center}>
+                            {label}
+                          </span>
+                        ))}
+                      </TableHead>
+                      {/* ★ 2026-11-29 받는 동안은 글자 없이 — 칸 맨 위 공통 로딩바 하나(위 detail 첫 줄) */}
+                      {loadingContracts ? null : contracts && contracts.length === 0 ? (
+                        <TableEmpty>
+                          <EmptyBody
+                            icon="file-text"
+                            lead="등록된 계약이 없습니다"
+                            action={{
+                              label: '첫 계약 등록',
+                              href: `/contracts/new?companyId=${encodeURIComponent(selected.companyId)}`,
+                            }}
+                          />
+                        </TableEmpty>
+                      ) : (
+                        (contracts ?? []).map((c) => {
+                          const soon = isExpiringSoon(c, today, soonDays);
+                          const live = c.status === 'confirmed';
+                          return (
+                            /*
+                             * ★ 행을 누르면 **계약 폼으로 바로 간다.** 상세 모달을 거치지 않는다
+                             *   (2026-09-19 · `doc/DESIGN_HANDOFF_DIFF.md` §H-7).
+                             *
+                             * ★ 링크여야 새 탭·가운데 클릭·주소 복사가 된다 — 목록에서 계약을
+                             *   여러 개 비교하는 자리라 그게 실제로 쓰인다.
+                             * ★ 2026-11-25 일관성 — 줄은 공통 TableRow, 링크는 첫 칸의 `<Link>` 가
+                             *   줄 전체를 덮는다(.rowLink::after). 그래서 누르는 자리 · 새 탭은 종전과 같다.
+                             */
+                            <TableRow
+                              key={c.contractId}
+                              className={`${styles.contractRow}${live ? ` ${styles.rowActive}` : ''}`}
+                            >
+                              <span className={styles.term}>
+                                <Link href={`/contracts/${c.contractId}`} className={styles.rowLink}>
+                                  {c.periodMonths ? `${c.periodMonths}개월` : '—'}
+                                </Link>
                               </span>
-                              <span className={`${styles.remain}${soon ? ` ${styles.remainSoon}` : ''}`}>
-                                {remainingLabel(c, today)}
+                              <span className={styles.cell}>
+                                <span className={styles.dates}>
+                                  {formatDate(c.startDate)} ~ {formatDate(c.endDate)}
+                                </span>
+                                <span className={`${styles.remain}${soon ? ` ${styles.remainSoon}` : ''}`}>
+                                  {remainingLabel(c, today)}
+                                </span>
                               </span>
-                            </span>
-                            <span className={`${styles.cell} ${styles.plan}`}>
-                              {[c.planLabel, c.roomNames].filter(Boolean).join(' · ')}
-                            </span>
-                            <span className={`${styles.cell} ${styles.fee}`}>{formatWon(c.monthlyPayment)}</span>
-                            <span className={`${styles.cell} ${styles.status}`}>
-                              <span className={`${styles.badge} ${live ? styles.badgeIndigo : styles.badgeNeutral}`}>
-                                {c.statusLabel}
+                              <span className={`${styles.cell} ${styles.plan}`}>
+                                {[c.planLabel, c.roomNames].filter(Boolean).join(' · ')}
                               </span>
-                              {soon ? <span className={styles.statusSoon}>만기 임박</span> : null}
-                            </span>
-                            <span className={`${styles.cell} ${styles.action}`}>
-                              {/*
-                                ★ 액션 버튼은 행 클릭과 **분리한다.** 줄 링크(.rowLink::after) 위로
-                                  올려 두고(.actionHost), 바깥으로 새는 이동은 막는다.
-                              */}
-                              <span
-                                role="presentation"
-                                className={styles.actionHost}
-                                onClick={(e) => {
-                                  e.preventDefault();
-                                  e.stopPropagation();
-                                  router.push(`/contracts/new?renewFrom=${encodeURIComponent(c.contractId)}`);
-                                }}
-                              >
-                                <Button variant="ghost" size="sm" iconLeft={<Icon name="copy-plus" size={14} />}>
-                                  재계약
-                                </Button>
-                                <span className={styles.tip}>이 계약 조건으로 재계약합니다</span>
+                              <span className={`${styles.cell} ${styles.fee}`}>{formatWon(c.monthlyPayment)}</span>
+                              <span className={`${styles.cell} ${styles.status}`}>
+                                <span className={`${styles.badge} ${live ? styles.badgeIndigo : styles.badgeNeutral}`}>
+                                  {c.statusLabel}
+                                </span>
+                                {soon ? <span className={styles.statusSoon}>만기 임박</span> : null}
                               </span>
-                            </span>
-                          </TableRow>
-                        );
-                      })
-                    )}
-                  </Table>
-                </div>
-              )}
-            </>
-          )}
+                              <span className={`${styles.cell} ${styles.action}`}>
+                                {/*
+                                  ★ 액션 버튼은 행 클릭과 **분리한다.** 줄 링크(.rowLink::after) 위로
+                                    올려 두고(.actionHost), 바깥으로 새는 이동은 막는다.
+                                */}
+                                <span
+                                  role="presentation"
+                                  className={styles.actionHost}
+                                  onClick={(e) => {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    router.push(`/contracts/new?renewFrom=${encodeURIComponent(c.contractId)}`);
+                                  }}
+                                >
+                                  <Button variant="ghost" size="sm" iconLeft={<Icon name="copy-plus" size={14} />}>
+                                    재계약
+                                  </Button>
+                                  <span className={styles.tip}>이 계약 조건으로 재계약합니다</span>
+                                </span>
+                              </span>
+                            </TableRow>
+                          );
+                        })
+                      )}
+                    </Table>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
         </div>
       </div>
 
