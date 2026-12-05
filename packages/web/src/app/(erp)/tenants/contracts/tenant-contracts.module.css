@@ -53,6 +53,15 @@
 }
 
 /*
+ * ★ 2026-12-05 [신규 입주사 등록] — 제목 줄 오른쪽 끝.
+ *   삐용 안(html[data-embedded])에서는 셸(AppShell.module.css)이 제목 h1 을 숨긴다. 그러면 .head 에 단추 하나만 남아
+ *   space-between 이 단추를 왼쪽 끝에 두었다 — margin-left:auto 로 제목이 있든 없든 오른쪽 끝. 높이는 그대로.
+ */
+.headBtn {
+  margin-left: auto;
+}
+
+/*
  * ── 버튼 ──
  * ★ 2026-11-25 입주관리 일관성 — 링크(`<Link>`) 단추만 여기서 그린다. 공통 Button 은 `<button>`/`<a>` 라
  *   Next `<Link>` 를 감싸지 못한다. 모양은 공통 Button ghost · size="sm" 과 같은 토큰이다

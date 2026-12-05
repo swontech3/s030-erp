@@ -339,7 +339,8 @@ export function TenantContractsView({ tenants, codeNames, soonDays }: Props) {
       */}
       <div className={styles.head}>
         <h1 className={styles.title} data-page-title>입주사 · 계약 관리</h1>
-        <Link className={`${styles.btn} ${styles.btnGhost}`} href={NEW_TENANT_HREF}>
+        {/* ★ 2026-12-05 .headBtn — 삐용 안에서는 셸이 제목(data-page-title)을 숨겨도 오른쪽 끝에 남게 */}
+        <Link className={`${styles.btn} ${styles.btnGhost} ${styles.headBtn}`} href={NEW_TENANT_HREF}>
           <Icon name="plus" size={16} />
           신규 입주사 등록
         </Link>
