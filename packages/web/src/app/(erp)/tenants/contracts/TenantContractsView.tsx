@@ -380,7 +380,7 @@ export function TenantContractsView({ tenants, total, codeNames, soonDays }: Pro
             <div className={styles.chipRow}>
               <MultiSelect
                 options={statusOptions}
-                value={chips}
+                value={[...chips]}
                 onChange={(next) => patch({ chips: next as TenantFilterKey[] })}
                 ariaLabel="상태"
                 placeholder="상태"
