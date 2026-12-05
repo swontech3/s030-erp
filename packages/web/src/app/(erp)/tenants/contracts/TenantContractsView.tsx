@@ -325,25 +325,8 @@ export function TenantContractsView({ tenants, codeNames, soonDays }: Props) {
 
   return (
     <div className={styles.page}>
-      {/*
-        ★ 2026-12-05 [신규 입주사 등록] — 오른쪽 계약 정보 위 단추 줄에서 제목 줄 오른쪽 끝으로 옮겼다.
-          (검색 줄 오른쪽 끝에 두면 1440 · 사이드바 펼침에서 한 줄이 약 120px 넘쳐 대표가 제목 줄로 정함.)
-          입주사를 고르기 전에도 보인다. 모양(보통 단추) · 하는 일은 그대로.
-        ★ **계약 폼을 빈 값으로 연다**(`?companyId=` 없이). 새 원본이 계약 등록 모달
-          3종을 없애고 폼 한 장으로 일원화했고(02-master-detail.md 최종 문단),
-          ROADMAP 페이즈 4 작업 15 가 그 이관이다.
-        ★ 회사는 **폼의 첫 저장에서 만들어진다**(`POST /companies`). 예전 모달은
-          저장 경로가 없어 입력해도 아무것도 남지 않았다.
-        ★ 삐용 조직 등록·단체코드 발급은 아직 붙지 않았다 — 3-2 에서 저장 경로에 얹는다.
-        ★ 링크(`<Link>`)라 공통 Button 으로 감싸지 못한다 — 모양만 공통 보통(ghost · sm) 단추와 같게(.btn .btnGhost).
-      */}
       <div className={styles.head}>
         <h1 className={styles.title} data-page-title>입주사 · 계약 관리</h1>
-        {/* ★ 2026-12-05 .headBtn — 삐용 안에서는 셸이 제목(data-page-title)을 숨겨도 오른쪽 끝에 남게 */}
-        <Link className={`${styles.btn} ${styles.btnGhost} ${styles.headBtn}`} href={NEW_TENANT_HREF}>
-          <Icon name="plus" size={16} />
-          신규 입주사 등록
-        </Link>
       </div>
 
       {/*
@@ -413,6 +396,24 @@ export function TenantContractsView({ tenants, codeNames, soonDays }: Props) {
         {/* ══════════ 좌측 · 입주사 리스트 ══════════ */}
         {/* ★ 2026-12-05 검색 상자를 위로 올려 왼쪽은 표 카드 하나 — 위아래를 채우고 표 안만 스크롤된다 */}
         <div className={styles.list}>
+          {/*
+            ★ 2026-12-05 [신규 입주사 등록] — 제목 줄에서 검색 줄 아래 · 목록 표 바로 위 왼쪽으로 옮겼다.
+              단추 줄(.listBar)은 오른쪽 계약 정보 제목 줄(.detailHead)과 같은 높이 — 표 위쪽 끝 = 계약 정보 본문 위쪽 끝.
+              입주사를 고르기 전에도 보인다. 모양(보통 단추 40px) · 하는 일은 그대로.
+            ★ **계약 폼을 빈 값으로 연다**(`?companyId=` 없이). 새 원본이 계약 등록 모달
+              3종을 없애고 폼 한 장으로 일원화했고(02-master-detail.md 최종 문단),
+              ROADMAP 페이즈 4 작업 15 가 그 이관이다.
+            ★ 회사는 **폼의 첫 저장에서 만들어진다**(`POST /companies`). 예전 모달은
+              저장 경로가 없어 입력해도 아무것도 남지 않았다.
+            ★ 삐용 조직 등록·단체코드 발급은 아직 붙지 않았다 — 3-2 에서 저장 경로에 얹는다.
+            ★ 링크(`<Link>`)라 공통 Button 으로 감싸지 못한다 — 모양만 공통 보통(ghost · sm) 단추와 같게(.btn .btnGhost).
+          */}
+          <div className={styles.listBar}>
+            <Link className={`${styles.btn} ${styles.btnGhost}`} href={NEW_TENANT_HREF}>
+              <Icon name="plus" size={16} />
+              신규 입주사 등록
+            </Link>
+          </div>
           <div className={styles.cards} ref={cardsRef}>
             {/* ★ 2026-12-05 줄 높이 44px — 공통 표 dense */}
             <Table cols={TENANT_COLS} dense>
