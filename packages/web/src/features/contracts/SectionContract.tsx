@@ -598,18 +598,22 @@ export function SectionContract({
           </span>
         </label>
 
+        {/*
+          ★ 2026-12-05 일시불 산식 — 칸 아래에서 이름표 옆 괄호로(작은 글 · 보통 굵기 · 회색).
+            「원」 · +/× 앞뒤 띄어쓰기를 뺀다 — 예 (예치금+12개월×1,100,000). 조건 · 값은 그대로.
+            이름표 줄은 한 줄 고정(2행 줄 맞춤) — 넘치면 끝을 「…」로 자르고 마우스를 올리면 전체(title)(대표 정함).
+        */}
         <div className={`${styles.field} ${styles.firstPay}`}>
-          <span className={styles.label}>첫달납부액</span>
+          {terms.paymentMethod === LUMP_SUM && toNumber(terms.months) > 0 && totals.monthlyPayment > 0 ? (
+            <FormulaLabel text={`(예치금+${toNumber(terms.months)}개월×${comma(totals.monthlyPayment)})`} />
+          ) : (
+            <span className={styles.label}>첫달납부액</span>
+          )}
           <input
             className={`${styles.input} ${styles.inputMoney}`}
             readOnly
             value={firstPayment === null ? '' : comma(firstPayment)}
           />
-          {terms.paymentMethod === LUMP_SUM && toNumber(terms.months) > 0 && totals.monthlyPayment > 0 ? (
-            <span className={styles.formula}>
-              예치금 + {toNumber(terms.months)}개월 × {comma(totals.monthlyPayment)}원
-            </span>
-          ) : null}
         </div>
 
         {/*
@@ -672,6 +676,16 @@ export function SectionContract({
         </label>
       </div>
     </section>
+  );
+}
+
+/** 「첫달납부액 (산식)」 이름표 — 한 줄 고정 · 괄호 글만 넘치면 「…」, 전체는 title */
+function FormulaLabel({ text }: { text: string }) {
+  return (
+    <span className={`${styles.label} ${styles.labelLine}`} title={`첫달납부액 ${text}`}>
+      첫달납부액
+      <span className={styles.labelFormula}>{text}</span>
+    </span>
   );
 }
 

@@ -524,9 +524,24 @@
   font-weight: 700;
 }
 
-.formula {
-  margin-top: 4px;
+/*
+ * ★ 2026-12-05 첫달납부액 이름표 옆 일시불 산식 — 종전 칸 아래 .formula(12px · 회색)를 이름표 줄로 옮겼다.
+ *   이름표 줄은 한 줄 고정(2행 칸들 줄 맞춤) · 괄호 글만 줄어들어 넘치면 「…」.
+ */
+.labelLine {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.labelFormula {
+  min-width: 0;
+  margin-left: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: var(--text-micro-size);
+  font-weight: 400;
   color: var(--text-muted);
 }
 
