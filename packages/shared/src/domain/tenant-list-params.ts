@@ -33,6 +33,8 @@ import type { TenantFilterKey } from './tenant-status';
 export const TENANT_LIST_PARAM = {
   chips: 'chips',
   keyword: 'q',
+  /** ★ 2026-12-03 — 대표자명 검색(회사명 `q` 와 따로) */
+  ceoKeyword: 'ceo',
   company: 'companyId',
   tab: 'tab',
 } as const;
@@ -47,7 +49,13 @@ export const CHIP_ORDER: readonly TenantFilterKey[] = ['active', 'soon', 'expire
 
 export interface TenantListState {
   chips: readonly TenantFilterKey[];
+  /** 회사명 검색어(`q`). ★ 2026-12-03 — 회사명 · 대표자 한 칸이던 것을 둘로 나눴다. 이제 회사명만 본다 */
   keyword: string;
+  /**
+   * 대표자명 검색어(`ceo`) — 회사명과 따로 거른다(둘 다 있으면 둘 다 맞아야 한다).
+   * ★ `tab` 과 같이 비면 주소에 적지 않고 읽을 때도 `undefined` 다 — 그전 주소 · 시험이 같은 상태로 읽힌다.
+   */
+  ceoKeyword?: string;
   companyId: string | null;
   /**
    * 오른쪽 패널의 탭 — 「계약 | 청구」. 없으면 계약이다.
@@ -101,7 +109,8 @@ export function parseTenantListParams(
   }
 
   const tab = params.get(TENANT_LIST_PARAM.tab) === 'billing' ? ('billing' as const) : undefined;
-  return { chips, keyword: params.get(TENANT_LIST_PARAM.keyword) ?? '', companyId, tab };
+  const ceoKeyword = params.get(TENANT_LIST_PARAM.ceoKeyword) || undefined;
+  return { chips, keyword: params.get(TENANT_LIST_PARAM.keyword) ?? '', ceoKeyword, companyId, tab };
 }
 
 /**
@@ -114,6 +123,7 @@ export function tenantListSearch(state: TenantListState): string {
   const sp = new URLSearchParams();
   sp.set(TENANT_LIST_PARAM.chips, state.chips.length ? sortChips(state.chips).join(',') : ALL_CHIPS);
   if (state.keyword !== '') sp.set(TENANT_LIST_PARAM.keyword, state.keyword);
+  if (state.ceoKeyword) sp.set(TENANT_LIST_PARAM.ceoKeyword, state.ceoKeyword);
   if (state.companyId) sp.set(TENANT_LIST_PARAM.company, state.companyId);
   if (state.tab === 'billing') sp.set(TENANT_LIST_PARAM.tab, 'billing');
   const s = sp.toString();
