@@ -98,6 +98,12 @@ interface Props {
   pending: Partial<Record<FilePurpose, File>>;
   onPending: (purpose: FilePurpose, file: File | null) => void;
   /**
+   * ★ 2026-12-05 (erp-contract-save-atomic) — [삭제]를 누른 첨부 기록 ID. 지우는 것도 **[저장] 때**다
+   *   (저장 요청의 `removeFiles` — 회사 · 직원 · 계약 · 첨부 기록과 한 트랜잭션). 그때까지는 목록에서 뺀다.
+   */
+  removed: readonly string[];
+  onRemove: (fileId: string) => void;
+  /**
    * ★★ **이미 붙어 있는 서류 종류를 폼에 알린다.** 계약확정 게이트가 이 목록을 본다.
    *
    *    이 섹션이 스스로 판정하지 않는 이유 — 확정을 막는 것은 폼의 [계약확정] 이고,
@@ -129,6 +135,8 @@ export function SectionDocs({
   onBizReg,
   pending,
   onPending,
+  removed,
+  onRemove,
   onAttached,
   alert,
 }: Props) {
@@ -139,7 +147,9 @@ export function SectionDocs({
   const inputs = useRef<Partial<Record<string, HTMLInputElement | null>>>({});
 
   const shown = visibleDocs(memberType);
-  const byPurpose = new Map(files.map((f) => [f.purpose, f]));
+  /** 저장된 첨부 — [삭제]를 눌러 저장 때 지울 것은 뺀다 */
+  const kept = files.filter((f) => !removed.includes(f.fileId));
+  const byPurpose = new Map(kept.map((f) => [f.purpose, f]));
   // ★ **보이는 칸만** 센다. 법인등기부등본이 숨겨진 회사에 그 파일이 남아 있어도
   //   「1/3」이 「1/4」로 보이지 않는다. 아래 「규칙 밖」 칸도 이 수에 넣지 않는다 —
   //   채워야 할 서류가 아니라 **치워야 할 서류**다.
@@ -156,7 +166,7 @@ export function SectionDocs({
    *   취소할 칸이 사라지고, 저장할 때 서버가 거절해서 영문 모를 오류만 뜬다.
    */
   const offRule = offRuleDocs(memberType, [
-    ...files.map((f) => f.purpose),
+    ...kept.map((f) => f.purpose),
     ...Object.keys(pending),
   ]);
   /** 왜 규칙 밖인지 — 뱃지만 달면 이유를 알 수 없다. */
@@ -169,13 +179,11 @@ export function SectionDocs({
   ];
 
   /** 받은 목록을 화면과 폼에 함께 반영한다 — 두 곳이 갈리면 확정 게이트가 헛돈다. */
-  const take = useCallback(
-    (list: CompanyFile[]) => {
-      setFiles(list);
-      onAttached(list.map((f) => f.purpose).filter(isFilePurpose));
-    },
-    [onAttached],
-  );
+  const take = useCallback((list: CompanyFile[]) => setFiles(list), []);
+  // ★ 폼에는 저장 때 지울 것을 뺀 목록을 알린다 — 확정 게이트가 지울 서류를 「있는 것」으로 세지 않게.
+  useEffect(() => {
+    onAttached(files.filter((f) => !removed.includes(f.fileId)).map((f) => f.purpose).filter(isFilePurpose));
+  }, [files, removed, onAttached]);
 
   const load = useCallback(async () => {
     if (!companyId) return;
@@ -216,7 +224,12 @@ export function SectionDocs({
       return;
     }
 
-    if (!companyId) {
+    /*
+     * ★★ 2026-12-05 — 이미 있는 입주사도 **붙들어 둔다**(사용자 결정). 바로 올리면 그 순간 커밋되어,
+     *    계약 저장이 실패해도 첨부만 남는다. 파일은 [저장] · [계약확정] 때 계약과 한 트랜잭션으로 들어간다.
+     *    사업자등록증 판독은 첫 등록과 같은 판독 전용 요청이다(판독 방식은 그대로).
+     */
+    {
       onPending(purpose, file);
       if (purpose !== 'BIZ_REG') {
         onNotify('저장할 때 함께 첨부됩니다');
@@ -245,63 +258,12 @@ export function SectionDocs({
       }
       return;
     }
-
-    setBusy(purpose);
-    try {
-      const res = await fetch(`/api/companies/${companyId}/files?purpose=${purpose}`, {
-        method: 'POST',
-        headers: {
-          'content-type': file.type,
-          // ★ 한글 파일명이 헤더에 그대로 들어가면 규격 위반이라 프록시가 끊는다.
-          'x-file-name': encodeURIComponent(file.name),
-        },
-        body: file,
-      });
-      const body = (await res.json()) as {
-        replaced?: boolean;
-        message?: string;
-        /** 사업자등록증일 때만 온다. 판독이 안 됐으면 `null`. */
-        bizReg?: BizRegFields | null;
-      };
-
-      /*
-       * ★★ **판독 결과를 먼저 얹는다 — 첨부가 실패했더라도.**
-       *    둘은 한 번의 업로드로 같이 돌지만 서로의 실패에 끌려가지 않는다.
-       *    첨부가 실패했는데 판독은 끝난 경우, 그 값을 버리면 운영자가 같은 파일을
-       *    다시 올려 같은 판독을 또 시켜야 한다(`routes/files.ts` 와 같은 판단).
-       */
-      const applied = body.bizReg ? onBizReg(body.bizReg) : 0;
-
-      if (!res.ok) throw new Error(body.message ?? '파일을 올리지 못했습니다');
-
-      // 한 번의 동작이니 문구도 한 줄이다 — 토스트 두 개가 겹쳐 뜨면 뒤엣것만 읽힌다.
-      const attached = body.replaced ? '기존 파일을 교체했습니다' : '첨부했습니다';
-      onNotify(applied > 0 ? `${attached} · ${applied}개 항목을 불러왔습니다. 확인해 주세요` : attached);
-      await load();
-    } catch (err) {
-      onNotify((err as Error).message);
-    } finally {
-      setBusy(null);
-    }
   };
 
-  const remove = async (file: CompanyFile) => {
-    if (!companyId) return;
-    setBusy(file.purpose);
-    try {
-      const res = await fetch(`/api/companies/${companyId}/files/${file.fileId}`, { method: 'DELETE' });
-      // 204 에는 본문이 없다 — 파싱하려 들면 거기서 터진다.
-      if (!res.ok && res.status !== 204) {
-        const body = (await res.json().catch(() => ({}))) as { message?: string };
-        throw new Error(body.message ?? '파일을 지우지 못했습니다');
-      }
-      onNotify('첨부를 삭제했습니다');
-      await load();
-    } catch (err) {
-      onNotify((err as Error).message);
-    } finally {
-      setBusy(null);
-    }
+  /** [삭제] — 지우는 것은 [저장] 때다(`removed`). */
+  const remove = (file: CompanyFile) => {
+    onRemove(file.fileId);
+    onNotify('저장할 때 삭제됩니다');
   };
 
   /**
@@ -359,9 +321,10 @@ export function SectionDocs({
       <div className={styles.docList}>
         {cards.map(({ def, off }) => {
           const rule = docRuleFor(def.purpose, memberType);
-          const file = byPurpose.get(def.purpose);
-          /** 아직 회사가 없어 붙들고 있는 파일. 저장할 때 올라간다. */
+          /** 붙들고 있는 파일. 저장할 때 올라간다. */
           const waiting = pending[def.purpose];
+          // ★ 2026-12-05 — 이미 붙은 칸에 새 파일을 고르면 저장 전까지는 새 파일(「저장 시 첨부됨」)을 보인다. [취소]면 옛 파일로 돌아간다.
+          const file = waiting ? undefined : byPurpose.get(def.purpose);
           const working = busy === def.purpose;
           const locked = frozen || working;
 
