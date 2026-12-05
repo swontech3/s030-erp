@@ -108,7 +108,17 @@ export interface OrgLinkStore {
 }
 
 export type OrgLinkResult =
-  | { kind: 'linked'; orgId: number; orgCode: string }
+  | {
+      kind: 'linked';
+      orgId: number;
+      orgCode: string;
+      /**
+       * ★ 2026-12-05 등록 뒤 사업자 정보(사업자번호 · 법인번호 · 업태 · 종목)를 회사 수정(`erp-patch-org`)으로 한 번 보낸 결과.
+       * 등록(`erp-register-org`)은 이 넷을 받지 않는다(에스원 수정 방 답). null · 없음 = 보내지 않았다(실을 값이 없다).
+       * ★ 실패해도 등록 · 연동 상태는 그대로다 — 확정 응답의 `companySync` 로만 알린다(`companies/registerOrg.ts`).
+       */
+      companySync?: { kind: 'ok' } | { kind: 'failed'; reason: string } | null;
+    }
   /** 이미 연결돼 있었다. 아무것도 하지 않았다. */
   | { kind: 'already'; orgId: number }
   /** 계약은 확정됐고 연결만 아직이다. `reason` 이 화면에 뜬다. */
