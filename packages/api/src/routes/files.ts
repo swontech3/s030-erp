@@ -58,12 +58,14 @@ import {
   deleteFile,
   findFile,
   listFiles,
+  operatorIdForBuilding,
   operatorIdForCompany,
   replaceFile,
   type FileRow,
 } from '../db/files.ts';
 import { putObject, removeObject, signedUrl, StorageError } from '../lib/storage.ts';
 import { scanBizReg } from '../lib/bizRegScan.ts';
+import { openNewCompanyKey, openStaged, sealNewCompanyKey, sealStaged } from '../contracts/stagedFiles.ts';
 import type { BizRegFields } from '@swonbiz/shared/domain/biz-reg-ocr';
 
 /** 입주사 라우트와 같은 값이다. 첨부는 입주사 업무가 아니다. */
@@ -343,6 +345,134 @@ export function registerFileRoutes(app: FastifyInstance): void {
       return reply.code(204).send();
     },
   );
+
+  /* ══════════════════════════════════════════════════════════════════════════
+     ★★ 2026-12-05 계약 폼 저장의 첨부 — 저장소에만 먼저 올린다(가지 erp-contract-save-atomic)
+     ══════════════════════════════════════════════════════════════════════════
+     계약 폼은 위의 「바로 올리기 · 바로 지우기」를 더 쓰지 않는다. [저장] · [계약확정]을 누르면 붙인 파일을
+     여기로 먼저 올리고(DB 는 쓰지 않는다), 받은 표를 계약 저장 요청에 실어 보낸다 — 기록은 그 트랜잭션이 쓴다
+     (`contracts/stagedFiles.ts` 머리말). 판독(OCR)은 하지 않는다 — 고를 때 `POST /contracts/ocr-biz-reg` 가 했다. */
+  app.post<{
+    Querystring: { purpose?: string; companyId?: string; buildId?: string; newCompanyKey?: string; memberType?: string };
+  }>('/contracts/files', async (req, reply) => {
+    const blocked = assertOperator(req, reply);
+    if (blocked) return blocked;
+
+    const body = req.body;
+    if (!Buffer.isBuffer(body)) {
+      return reply
+        .code(415)
+        .send({ error: 'unsupported_media_type', message: 'JPG · PNG · PDF 만 올릴 수 있습니다' });
+    }
+    const purpose = req.query.purpose ?? '';
+    const mimeType = (req.headers['content-type'] ?? '').split(';')[0]?.trim() ?? '';
+    const originalName = readFileName(req.headers['x-file-name']);
+    if (!originalName) {
+      return reply.code(400).send({ error: 'invalid_request', message: '파일 이름이 없습니다' });
+    }
+    // ★ 화면의 지금 회원구분으로 먼저 거른다. 저장 트랜잭션이 **저장된** 회원구분으로 다시 거른다(`writeStagedFiles`).
+    const reason = rejectUpload({ purpose, mimeType, size: body.length, memberType: req.query.memberType ?? '' });
+    if (reason) return reply.code(400).send({ error: 'invalid_request', message: reason });
+
+    const session = requireSession(req);
+    const companyId = (req.query.companyId ?? '').trim();
+    const buildId = (req.query.buildId ?? '').trim();
+    const keyToken = (req.query.newCompanyKey ?? '').trim();
+
+    /*
+     * 어느 회사 자리에 올리나:
+     *   이미 있는 입주사  `companyId` — 그 회사의 운영사
+     *   첫 등록          `buildId` — 그 건물의 운영사. 회사번호는 **여기서 미리 정한다**(첫 파일).
+     *                    같은 [저장]의 다음 파일은 받은 `newCompanyKey` 를 다시 보낸다 — 같은 번호로 모인다.
+     */
+    let target: { companyId: string; operatorId: number; newCompany: boolean; key: string | null };
+    if (companyId) {
+      const prepared = await withCompanyScope(scopeOf(session), async (client) => {
+        const company = await findCompany(client, companyId);
+        if (!company) return null;
+        return { operatorId: await operatorIdForCompany(client, companyId) };
+      });
+      if (!prepared) return notFound(reply);
+      if (prepared.operatorId === null) {
+        return reply.code(400).send({ error: 'invalid_request', message: '이 입주사의 운영사를 확인할 수 없습니다' });
+      }
+      target = { companyId, operatorId: prepared.operatorId, newCompany: false, key: null };
+    } else if (keyToken) {
+      const key = openNewCompanyKey(keyToken);
+      if (!key) {
+        return reply.code(400).send({ error: 'invalid_request', message: '첨부 파일 정보가 오래됐습니다. 다시 저장해 주세요' });
+      }
+      target = { companyId: key.companyId, operatorId: key.operatorId, newCompany: true, key: keyToken };
+    } else if (buildId) {
+      const operatorId = await withCompanyScope(scopeOf(session), (client) => operatorIdForBuilding(client, buildId));
+      if (operatorId === null) {
+        return reply.code(400).send({ error: 'invalid_request', message: '건물의 운영사를 확인할 수 없습니다' });
+      }
+      const newId = randomUUID();
+      target = {
+        companyId: newId,
+        operatorId,
+        newCompany: true,
+        key: sealNewCompanyKey({ companyId: newId, operatorId, buildId, issuedAt: Date.now() }),
+      };
+    } else {
+      return reply.code(400).send({ error: 'invalid_request', message: '건물을 먼저 골라 주세요' });
+    }
+
+    const fileId = randomUUID();
+    const storagePath = storagePathFor({
+      operatorId: target.operatorId,
+      companyId: target.companyId,
+      purpose: purpose as FilePurpose,
+      fileId,
+      mimeType,
+    });
+    try {
+      await putObject({ path: storagePath, body, contentType: mimeType });
+    } catch (err) {
+      req.log.error({ err, storagePath }, '스토리지 업로드 실패 — 저장으로 넘어가지 않는다');
+      return storageFailed(reply, err, null);
+    }
+
+    return reply.code(201).send({
+      /** 저장 요청의 `files` 에 그대로 싣는 봉인된 표 */
+      token: sealStaged({
+        fileId,
+        purpose: purpose as FilePurpose,
+        companyId: target.companyId,
+        operatorId: target.operatorId,
+        newCompany: target.newCompany,
+        mimeType,
+        size: body.length,
+        originalName,
+        storagePath,
+        issuedAt: Date.now(),
+      }),
+      /** 첫 등록일 때만 — 다음 파일 · 저장 요청이 다시 보낸다 */
+      newCompanyKey: target.key,
+    });
+  });
+
+  /**
+   * 올려 둔 파일을 지운다 — 한 장이라도 못 올라가 저장으로 넘어가지 않을 때 화면이 부른다.
+   * ★ 표가 풀리는 것만 지운다(봉인이 경로를 지킨다). 지우기 실패는 고아 파일로 남긴다 — 기록이 없으니 아무도 못 본다.
+   */
+  app.post<{ Body: { files?: unknown[] } }>('/contracts/files/discard', async (req, reply) => {
+    const blocked = assertOperator(req, reply);
+    if (blocked) return blocked;
+    const tokens = Array.isArray(req.body?.files) ? req.body.files : [];
+    // ★ 200 + 본문으로 답한다 — 웹 홉(`forwardJson`)은 JSON 본문을 넘긴다(204 를 싣지 못한다).
+    let discarded = 0;
+    for (const t of tokens) {
+      const f = openStaged(t);
+      if (!f) continue;
+      discarded += 1;
+      await removeObject(f.storagePath).catch((err: unknown) => {
+        req.log.error({ err, storagePath: f.storagePath }, '★ 올려 둔 파일 지우기 실패 — 고아 파일이 남았다(기록은 없다)');
+      });
+    }
+    return reply.send({ discarded });
+  });
 }
 
 /**

@@ -71,7 +71,17 @@ import {
 } from '../companies/registerOrg.ts';
 import { listSpaces } from '../db/lookups.ts';
 import { companyTarget, listFiles } from '../db/files.ts';
-import { withCompanyScope, type CompanyScope } from '../db/withCompanyScope.ts';
+import { withCompanyScope, type CompanyScope, type ScopedClient } from '../db/withCompanyScope.ts';
+import { pushCompanyOrg } from '../companies/companyOrgSync.ts';
+import { removeObject } from '../lib/storage.ts';
+import { openAllStaged, openNewCompanyKey, runStagedSave } from '../contracts/stagedFiles.ts';
+import {
+  SaveRejected,
+  assertDocsForConfirm,
+  updateExistingTenant,
+  writeStagedFiles,
+} from '../contracts/tenantWrites.ts';
+import { operatorIdForBuilding } from '../db/files.ts';
 import {
   findContract,
   findSpaces,
@@ -119,7 +129,24 @@ interface ContractBody {
    */
   company?: CompanyBody;
   members?: MemberInput[];
+  /**
+   * ★ 2026-12-05 (erp-contract-save-atomic) — 계약 폼 저장 한 번 = 이 요청 하나 = 트랜잭션 하나.
+   *   이미 있는 입주사(`companyId`)도 `company`(섹션 1) · `members`(섹션 3)를 같이 받는다 — 실려 있을 때만 쓴다.
+   *   `files` 는 먼저 저장소에 올려 둔 첨부의 봉인된 표(`POST /contracts/files`), `removeFiles` 는 지울 첨부 기록 ID.
+   *   `newCompanyKey` 는 첫 등록에서 첨부를 올릴 때 서버가 미리 정한 회사번호(`contracts/stagedFiles.ts`).
+   */
+  files?: unknown[];
+  removeFiles?: unknown[];
+  newCompanyKey?: string | null;
+  /** `PATCH` 에서만 — 확정된 계약의 [저장]: 섹션 1 · 3 · 4 만 저장한다(섹션 2 는 잠겨 있다) */
+  tenantOnly?: boolean;
 }
+
+/** 지울 첨부 기록 ID — 글자만 받는다 */
+const idList = (v: unknown): string[] =>
+  Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x !== '') : [];
+
+const BAD_STAGED_MESSAGE = '첨부 파일 정보가 올바르지 않거나 오래됐습니다. 다시 저장해 주세요';
 
 interface StatusBody {
   to?: string;
@@ -273,6 +300,51 @@ async function missingDocs(
 
 const docsMissing = (reply: FastifyReply, message: string) =>
   reply.code(409).send({ error: 'docs_missing', message });
+
+/**
+ * ★ 2026-12-05 계약대기 → 확정을 **저장과 같은 트랜잭션에서**(`PATCH /contracts/:id` 의 `status: 'confirmed'`).
+ *   `POST /contracts/:id/status` 의 확정 길과 같은 일이다 — 상태 · 이력 · 청구서 · 예치금.
+ *   서류 검사는 부르는 쪽이 첨부 기록을 쓴 뒤 `assertDocsForConfirm` 으로 한다.
+ */
+async function confirmDraftInTxn(client: ScopedClient, contract: ContractRow, actor: string) {
+  await updateStatus(client, {
+    contractId: contract.contract_id,
+    toStatus: 'confirmed',
+    terminatedDate: null,
+    terminationReason: null,
+    actor,
+  });
+  await insertStatusHistory(client, {
+    historyId: randomUUID(),
+    contractId: contract.contract_id,
+    fromStatus: contract.status,
+    toStatus: 'confirmed',
+    actor,
+  });
+  const billed = await billOnConfirm(client, { contractId: contract.contract_id, actor, newId: randomUUID });
+  const deposit = (await depositOnConfirm(client, { contractId: contract.contract_id, actor, newId: randomUUID })).kind;
+  return {
+    invoiceCount: billed.kind === 'created' ? billed.invoiceCount : 0,
+    billing: billed.kind as string,
+    deposit: deposit as string,
+  };
+}
+
+/** 저장 한 번의 답 — `runStagedSave` 가 커밋 여부로 올려 둔 파일 · 옛 파일을 치운 뒤 보낸다 */
+interface SaveAnswer {
+  code: number;
+  body: unknown;
+}
+
+/** 트랜잭션이 던진 것을 답으로 — 어느 쪽이든 이미 ROLLBACK 됐다 */
+function rejectedAnswer(err: unknown, duplicateCheck: boolean): SaveAnswer {
+  if (err instanceof SaveRejected) return { code: err.status, body: err.body };
+  if (duplicateCheck && isUniqueViolation(err)) {
+    return { code: 409, body: { error: 'duplicate', message: DUPLICATE_BIZ_NUMBER_MESSAGE } };
+  }
+  if (err instanceof RangeError) return { code: 400, body: { error: 'invalid_request', message: err.message } };
+  throw err;
+}
 
 /**
  * 호실 줄을 받아도 되는지 — 통과면 `null`, 아니면 **사용자에게 보여줄 문구**.
@@ -472,33 +544,84 @@ export function registerContractRoutes(app: FastifyInstance): void {
     if (session.role !== WRITE_ROLE) {
       return reply.code(403).send({ error: 'forbidden', message: '계약 등록은 운영사만 할 수 있습니다' });
     }
+    const body = req.body ?? {};
     /*
-     * ★ 2026-12-03 첫 등록 — `companyId` 가 없고 `company` 가 오면 회사를 **이 트랜잭션 안에서** 만든다.
-     *   예전에는 화면이 회사(`POST /companies`) → 사용자(`PUT .../members`) → 첨부 → 계약을 따로 불러
-     *   요청마다 커밋됐고, 중간에 끊기면 회사만 남았다(마루기술 등록 시험).
+     * ★ 2026-12-05 (erp-contract-save-atomic) — 먼저 저장소에 올려 둔 첨부의 표.
+     *   풀리지 않으면(변조 · 오래됨) 아무것도 쓰지 않는다. 그 표가 가리키는 파일은 경로를 믿을 수 없어 지우지 못한다.
      */
-    const newCompany = !req.body?.companyId && req.body?.company ? req.body.company : null;
-    const companyId = newCompany ? randomUUID() : String(req.body?.companyId ?? '');
-    if (!companyId) {
-      return reply.code(400).send({ error: 'invalid_request', message: '입주사를 지정해야 합니다' });
+    const staged = openAllStaged(body.files);
+    if (!staged) return reply.code(400).send({ error: 'invalid_request', message: BAD_STAGED_MESSAGE });
+
+    const answer = await runStagedSave({
+      staged,
+      remove: removeObject,
+      onRemoveError: (path, err) =>
+        req.log.error({ err, storagePath: path }, '★ 첨부 실물 지우기 실패 — 고아 파일이 남았다(기록은 없다)'),
+      save: () => createContract(body, session, staged, req.log),
+    });
+    return answer(reply);
+  });
+
+  /**
+   * 계약 등록 — 저장 한 번 = 트랜잭션 하나. 돌려주는 `committed` 로 `runStagedSave` 가 뒷정리를 고른다.
+   *
+   * ★ 2026-12-03 첫 등록 — `companyId` 가 없고 `company` 가 오면 회사를 **이 트랜잭션 안에서** 만든다.
+   *   예전에는 화면이 회사(`POST /companies`) → 사용자(`PUT .../members`) → 첨부 → 계약을 따로 불러
+   *   요청마다 커밋됐고, 중간에 끊기면 회사만 남았다(마루기술 등록 시험).
+   * ★ 2026-12-05 — 이미 있는 입주사도 섹션 1 · 3 과 첨부 기록을 같은 트랜잭션에 쓴다. 확정이면 서류 검사도 그 안이다.
+   */
+  async function createContract(
+    body: ContractBody,
+    session: ReturnType<typeof requireSession>,
+    staged: ReturnType<typeof openAllStaged> & object,
+    log: { warn: (obj: object, msg: string) => void },
+  ): Promise<{ committed: boolean; value: (reply: FastifyReply) => FastifyReply; oldPaths?: string[] }> {
+    const fail = (fn: (reply: FastifyReply) => FastifyReply) => ({ committed: false, value: fn });
+    const bad = (message: string) =>
+      fail((reply) => reply.code(400).send({ error: 'invalid_request', message }));
+
+    const newCompany = !body.companyId && body.company ? body.company : null;
+    /*
+     * ★ 첫 등록의 회사번호 — 첨부를 올렸으면 그때 서버가 미리 정한 번호(`newCompanyKey`)다.
+     *   첨부 경로가 그 번호로 만들어져 있으므로 같은 번호로 회사를 만든다. 첨부가 없으면 지금 정한다.
+     */
+    let companyId: string;
+    let newKey: ReturnType<typeof openNewCompanyKey> = null;
+    if (newCompany) {
+      if (body.newCompanyKey) {
+        newKey = openNewCompanyKey(body.newCompanyKey);
+        if (!newKey) return bad(BAD_STAGED_MESSAGE);
+        companyId = newKey.companyId;
+      } else {
+        companyId = randomUUID();
+      }
+      if (staged.some((f) => !f.newCompany || f.companyId !== companyId)) return bad(BAD_STAGED_MESSAGE);
+    } else {
+      companyId = String(body.companyId ?? '');
+      if (staged.some((f) => f.newCompany)) return bad(BAD_STAGED_MESSAGE);
     }
+    if (!companyId) return bad('입주사를 지정해야 합니다');
 
     // ★ 첫 저장이 draft 일 수도 confirmed 일 수도 있다(04-status.md: create → 둘 다).
-    const status = req.body?.status ?? 'draft';
+    const status = body.status ?? 'draft';
     let write;
-    let memberWrites: ReturnType<typeof buildMemberWrites> = [];
+    let memberWrites: ReturnType<typeof buildMemberWrites> | null = null;
     try {
       assertTransition(null, status);
-      write = buildContractWrite(toContractInput(req.body ?? {}));
-      // ★ 상한 · 대표자 정규화는 `PUT /companies/:id/members` 와 같은 함수다
-      if (newCompany) memberWrites = buildMemberWrites(req.body?.members ?? []);
+      write = buildContractWrite(toContractInput(body));
+      // ★ 상한 · 대표자 정규화는 `PUT /companies/:id/members` 와 같은 함수다.
+      //   첫 등록은 늘 쓰고(빈 배열이면 빈 명부), 이미 있는 입주사는 실려 왔을 때만 쓴다.
+      if (newCompany) memberWrites = buildMemberWrites(body.members ?? []);
+      else if (Array.isArray(body.members)) memberWrites = buildMemberWrites(body.members);
     } catch (err) {
-      return asBadRequest(err, reply);
+      if (err instanceof RangeError) return bad(err.message);
+      throw err;
     }
+    const removeFileIds = idList(body.removeFiles);
 
     const contractId = randomUUID();
     const actor = String(session.s020MemberId);
-    const renewedFrom = (req.body?.renewedFromContractId ?? '').trim() || null;
+    const renewedFrom = (body.renewedFromContractId ?? '').trim() || null;
 
     const run = () => withCompanyScope(scopeOf(session), async (client) => {
       /*
@@ -554,29 +677,27 @@ export function registerContractRoutes(app: FastifyInstance): void {
       const spaceMessage = await spaceConflict(client, write.spaces, self, companyId);
       if (spaceMessage) return { kind: 'space_taken' as const, message: spaceMessage };
 
-      // ★ 첫 저장이 바로 확정일 수 있다(create → confirmed). 그 길도 서류를 본다.
-      if (status === 'confirmed') {
-        const message = await missingDocs(client, companyId);
-        if (message) return { kind: 'docs_missing' as const, message };
+      const existing = newCompany ? null : await findCompany(client, companyId);
+      if (!newCompany && !existing) return { kind: 'no_company' as const };
+      if (newCompany && !(await buildExists(client, write.contract.buildId))) return { kind: 'no_build' as const };
+      // ★ 미리 정한 회사번호는 그 건물의 운영사 것이어야 한다 — 첨부 경로의 운영사와 같다.
+      if (newKey && (newKey.buildId !== write.contract.buildId
+        || (await operatorIdForBuilding(client, write.contract.buildId)) !== newKey.operatorId)) {
+        return { kind: 'bad_staged' as const };
       }
 
       /* ══════════════════════════════════════════════════════════════════════
          여기부터 **쓰기**다. 위는 전부 검사였다.
          ══════════════════════════════════════════════════════════════════════
-         ★★★ 순서가 규칙이다. 서류 부족처럼 막히는 경우는 **쓰기 전에** 돌려보내므로
-              아무것도 저장되지 않는다. 쓰기 도중에 던지면 `withCompanyScope` 가
-              ROLLBACK 하므로 역시 둘 다 그대로다. 「하나만 바뀌고 멈추는」 상태가
-              만들어질 자리가 없다. */
+         ★★★ 위 검사들은 돌려준다(→ `withCompanyScope` 가 COMMIT — 아직 쓴 것이 없다).
+              여기부터 막히는 일은 **던진다**(`SaveRejected` · 23505 · RangeError) → ROLLBACK 이라
+              회사 · 직원 · 계약 · 첨부 기록 · 청구가 함께 사라진다. 「하나만 바뀌고 멈추는」 상태가
+              만들어질 자리가 없다. 올려 둔 첨부 실물은 `runStagedSave` 가 지운다. */
 
-      /*
-       * ★ 2026-12-03 첫 등록 — 회사 → 사용자를 **쓰기의 맨 앞**에 둔다. 위 검사들이 돌려보내면
-       *   (`room_taken` 등은 던지지 않고 돌려준다 → `withCompanyScope` 가 COMMIT 한다) 회사가 남으면 안 되므로
-       *   검사보다 앞에 두지 않는다. 여기부터는 던지면 회사 · 사용자 · 계약이 함께 ROLLBACK 된다.
-       */
-      let createdMembers: Awaited<ReturnType<typeof listMembers>> | null = null;
+      let savedMembers: Awaited<ReturnType<typeof listMembers>> | null = null;
       let membersChanged: Awaited<ReturnType<typeof replaceMembers>>['changed'] | null = null;
+      let org: Awaited<ReturnType<typeof updateExistingTenant>>['org'] = null;
       if (newCompany) {
-        if (!(await buildExists(client, write.contract.buildId))) return { kind: 'no_build' as const };
         await insertCompany(client, {
           companyId,
           buildId: write.contract.buildId,
@@ -586,13 +707,28 @@ export function registerContractRoutes(app: FastifyInstance): void {
         const counts = await replaceMembers(client, {
           companyId,
           buildId: write.contract.buildId,
-          members: memberWrites,
+          members: memberWrites ?? [],
           actor,
           newId: randomUUID,
         });
         membersChanged = counts.changed;
-        createdMembers = await listMembers(client, companyId);
+        savedMembers = await listMembers(client, companyId);
+      } else if (existing) {
+        const tenant = await updateExistingTenant(client, {
+          company: existing,
+          body: body.company ?? null,
+          members: memberWrites,
+          actor,
+        });
+        org = tenant.org;
+        savedMembers = tenant.members;
+        membersChanged = tenant.membersChanged;
       }
+
+      // ★ 첨부 기록 — 회사(회원구분)를 쓴 뒤다. 확정의 서류 검사가 방금 붙인 서류도 센다.
+      const oldPaths = await writeStagedFiles(client, { companyId, staged, removeFileIds, actor });
+      // ★ 첫 저장이 바로 확정일 수 있다(create → confirmed). 그 길도 서류를 본다.
+      if (status === 'confirmed') await assertDocsForConfirm(client, companyId);
 
       await insertContract(client, {
         contractId,
@@ -641,6 +777,7 @@ export function registerContractRoutes(app: FastifyInstance): void {
            이전 계약이 실제보다 짧았던 것으로 남고, 그 날짜가 정산에 쓰인다.
 
          ★ 상태 이력도 **두 계약 모두** 남는다. 새 계약은 위에서, 이전 계약은 여기서. */
+      let closedPrevious: string | null = null;
       if (status === 'confirmed' && previous && isPreviousLive(previous.status)) {
         await updateStatus(client, {
           contractId: previous.contract_id,
@@ -656,172 +793,331 @@ export function registerContractRoutes(app: FastifyInstance): void {
           toStatus: 'terminated',
           actor,
         });
-        return { kind: 'ok' as const, closedPrevious: previous.contract_id, invoiceCount, deposit, createdMembers, membersChanged };
+        closedPrevious = previous.contract_id;
       }
 
-      return { kind: 'ok' as const, closedPrevious: null, invoiceCount, deposit, createdMembers, membersChanged };
+      return {
+        kind: 'ok' as const, closedPrevious, invoiceCount, deposit, savedMembers, membersChanged, org, oldPaths,
+      };
     });
 
     /*
      * ★ 청구서 생성이 던진 `RangeError` 를 400 으로 바꾼다 — 모르는 납부방법,
      *   읽을 수 없는 시작일 같은 것들이다. 그 외의 예외는 그대로 올려 500 이 된다.
      *   어느 쪽이든 트랜잭션은 이미 ROLLBACK 됐다 — **계약도 안 만들어졌다.**
+     * ★ 2026-12-03 첫 등록 — `biz_number` 는 UNIQUE 다. 이미 있는 번호면 회사 · 사용자 · 계약 모두 ROLLBACK 됐다.
+     *   2026-12-05 부터 이미 있는 입주사의 섹션 1 도 여기서 쓰므로 같은 답을 한다(`PATCH /companies/:id` 와 같은 문구).
      */
     let created: Awaited<ReturnType<typeof run>>;
     try {
       created = await run();
     } catch (err) {
-      // ★ 2026-12-03 첫 등록 — `biz_number` 는 UNIQUE 다. 이미 있는 번호면 회사 · 사용자 · 계약 모두 ROLLBACK 됐다
-      if (newCompany && isUniqueViolation(err)) {
-        return reply.code(409).send({ error: 'duplicate', message: DUPLICATE_BIZ_NUMBER_MESSAGE });
-      }
-      return asBadRequest(err, reply);
+      const answer = rejectedAnswer(err, true);
+      return fail((reply) => reply.code(answer.code).send(answer.body));
     }
 
-    if (created.kind === 'no_build') {
-      return reply.code(400).send({ error: 'invalid_request', message: '없는 건물입니다' });
+    if (created.kind === 'no_build') return bad('없는 건물입니다');
+    if (created.kind === 'no_company') {
+      return fail((reply) => reply.code(404).send({ error: 'not_found', message: '입주사를 찾을 수 없습니다' }));
     }
-
+    if (created.kind === 'bad_staged') return bad(BAD_STAGED_MESSAGE);
     if (created.kind === 'bad_renewal') {
-      return reply.code(400).send({ error: 'invalid_renewal', message: created.message });
+      const message = created.message;
+      return fail((reply) => reply.code(400).send({ error: 'invalid_renewal', message }));
     }
-    if (created.kind === 'room_taken') return roomTaken(reply, created.conflict);
-    if (created.kind === 'docs_missing') return docsMissing(reply, created.message);
-    if (created.kind === 'space_taken') return spaceTaken(reply, created.message);
+    if (created.kind === 'room_taken') {
+      const conflict = created.conflict;
+      return fail((reply) => roomTaken(reply, conflict));
+    }
+    if (created.kind === 'space_taken') {
+      const message = created.message;
+      return fail((reply) => spaceTaken(reply, message));
+    }
 
     if (write.warnings.length > 0) {
       // ★ 끄지 말 것. 프런트가 Math.round 를 쓰는 동안 계속 뜬다 — 그게 이 경고의 목적이다.
-      req.log.warn({ contractId, mismatches: write.warnings }, '화면 금액이 서버 계산과 어긋났다 — 서버 값을 저장했다');
+      log.warn({ contractId, mismatches: write.warnings }, '화면 금액이 서버 계산과 어긋났다 — 서버 값을 저장했다');
     }
+
     /*
-     * ★★ 삐용 회사 등록(3-2) — **트랜잭션이 커밋된 뒤다.**
-     *    이유는 `companies/registerOrg.ts` 머리말에 있다. 실패해도 던지지 않으므로
-     *    확정 응답은 그대로 201 이고, 연동 상태만 `bbiyong` 으로 알려 준다.
+     * ══════════════════════════════════════════════════════════════════════
+     * ★★ 여기부터 에스원 — **트랜잭션이 커밋된 뒤다**(지금까지와 같다). 실패해도 던지지 않는다.
+     * ══════════════════════════════════════════════════════════════════════
+     * 순서도 예전 화면이 요청을 나눠 보내던 순서 그대로다:
+     *   이미 있는 입주사  회사 수정(`PATCH /companies/:id` 의 `pushCompanyOrg`) → 직원 → 확정(삐용 회사 등록)
+     *   첫 등록          확정(삐용 회사 등록) → 직원
+     */
+    const companySync = created.org ? await pushCompanyOrg(session, created.org.orgCode, created.org.values) : null;
+    const syncMembers = () =>
+      created.membersChanged
+        ? syncMembersForCompany({ companyId, session, actor, changed: created.membersChanged })
+        : Promise.resolve(null);
+
+    let memberSync: Awaited<ReturnType<typeof syncMembers>> = null;
+    if (!newCompany) memberSync = await syncMembers();
+    /*
+     * ★★ 삐용 회사 등록(3-2) — 이유는 `companies/registerOrg.ts` 머리말에 있다. 확정 응답은 그대로 201 이고,
+     *    연동 상태만 `bbiyong` 으로 알려 준다.
      */
     const bbiyong = status === 'confirmed'
       ? await onContractConfirmed({ companyId, session, actor, closedPrevious: created.closedPrevious })
       : null;
+    if (newCompany) memberSync = await syncMembers();
 
-    /*
-     * ★ 2026-12-03 첫 등록 — 삐용 직원정보도 `PUT /companies/:id/members` 처럼 **커밋 뒤**에 부른다.
-     *   연결 전 입주사(계약 확정 전)면 보내지 않는다(`syncMembers`). 결과는 같은 이름(`bbiyongPending`)으로 준다.
-     */
-    const memberSync = newCompany && created.membersChanged
-      ? await syncMembersForCompany({ companyId, session, actor, changed: created.membersChanged })
-      : null;
+    const ok = created;
+    return {
+      committed: true,
+      oldPaths: ok.oldPaths,
+      // ★ 이전 계약을 닫았는지 알려 준다. 화면이 「이전 계약이 종료됐습니다」를 말할
+      //   근거이고, 검증 스크립트가 보는 값이기도 하다.
+      value: (reply) => reply.code(201).send({
+        contractId,
+        status,
+        warnings: write.warnings,
+        closedPrevious: ok.closedPrevious,
+        // ★ 만든 청구서 장수. 화면은 아직 안 쓰지만 검증 스크립트가 이 값을 본다.
+        invoiceCount: ok.invoiceCount,
+        // ★ 예치금 장부에 무엇이 남았는지 — recorded / none / previous_unrecorded(재계약인데 이전 장부 없음).
+        deposit: ok.deposit,
+        /**
+         * 삐용 연동 결과 — linked / already / pending / not_found, 확정이 아니면 null.
+         * ★ `pending` 이면 화면이 배너를 띄운다. 계약은 **확정된 상태다.**
+         */
+        bbiyong: bbiyong?.kind ?? null,
+        bbiyongReason: bbiyong?.kind === 'pending' ? bbiyong.reason : null,
+        companyId,
+        /** 섹션 1 을 저장했을 때 삐용 회사 수정 결과(`PATCH /companies/:id` 와 같은 값). 아니면 null */
+        companySync,
+        /**
+         * ★ 직원을 저장했을 때만 — 저장 **직후의** 구성원 목록(화면이 보낸 순서 그대로)과 삐용 미반영 목록.
+         *   화면이 새 `memberId` 를 되돌려 넣는다(`PUT /companies/:id/members` 응답과 같은 모양).
+         */
+        ...(ok.savedMembers
+          ? { members: ok.savedMembers.map(toMember), bbiyongPending: memberSync?.pending ?? [] }
+          : {}),
+      }),
+    };
+  }
 
-    // ★ 이전 계약을 닫았는지 알려 준다. 화면이 「이전 계약이 종료됐습니다」를 말할
-    //   근거이고, 검증 스크립트가 보는 값이기도 하다.
-    return reply.code(201).send({
-      contractId,
-      status,
-      warnings: write.warnings,
-      closedPrevious: created.closedPrevious,
-      // ★ 만든 청구서 장수. 화면은 아직 안 쓰지만 검증 스크립트가 이 값을 본다.
-      invoiceCount: created.invoiceCount,
-      // ★ 예치금 장부에 무엇이 남았는지 — recorded / none / previous_unrecorded(재계약인데 이전 장부 없음).
-      deposit: created.deposit,
-      /**
-       * 삐용 연동 결과 — linked / already / pending / not_found, 확정이 아니면 null.
-       * ★ `pending` 이면 화면이 배너를 띄운다. 계약은 **확정된 상태다.**
-       */
-      bbiyong: bbiyong?.kind ?? null,
-      bbiyongReason: bbiyong?.kind === 'pending' ? bbiyong.reason : null,
-      /**
-       * ★ 2026-12-03 첫 등록일 때만 — 만든 입주사 ID 와 저장 **직후의** 구성원 목록(화면이 보낸 순서 그대로).
-       *   화면이 새 `memberId` 를 되돌려 넣는다(`PUT /companies/:id/members` 응답과 같은 모양).
-       */
-      ...(newCompany
-        ? {
-            companyId,
-            members: (created.createdMembers ?? []).map(toMember),
-            bbiyongPending: memberSync?.pending ?? [],
-          }
-        : {}),
-    });
-  });
-
-  // ── 섹션2 수정 ──────────────────────────────────────────────────────────
+  // ── 섹션2 수정 (+ 2026-12-05 섹션 1 · 3 · 4 · 확정을 같은 트랜잭션에) ──────────
   app.patch<{ Params: { id: string }; Body: ContractBody }>('/contracts/:id', async (req, reply) => {
     const session = requireSession(req);
     if (session.role !== WRITE_ROLE) {
       return reply.code(403).send({ error: 'forbidden', message: '계약 수정은 운영사만 할 수 있습니다' });
     }
-
-    let write;
-    try {
-      write = buildContractWrite(toContractInput(req.body ?? {}));
-    } catch (err) {
-      return asBadRequest(err, reply);
+    const body = req.body ?? {};
+    const staged = openAllStaged(body.files);
+    if (!staged || staged.some((f) => f.newCompany)) {
+      return reply.code(400).send({ error: 'invalid_request', message: BAD_STAGED_MESSAGE });
     }
+    const answer = await runStagedSave({
+      staged,
+      remove: removeObject,
+      onRemoveError: (path, err) =>
+        req.log.error({ err, storagePath: path }, '★ 첨부 실물 지우기 실패 — 고아 파일이 남았다(기록은 없다)'),
+      save: () => updateContractSave(req.params.id, body, session, staged),
+    });
+    return answer(reply);
+  });
+
+  /**
+   * 계약 수정 — 섹션 2(계약대기만) · 섹션 1 · 3(실려 왔을 때) · 첨부 기록 · 확정(`status: 'confirmed'`)을 한 트랜잭션에.
+   * ★ `tenantOnly` — 확정된 계약의 [저장]. 섹션 2 는 보지도 쓰지도 않는다(잠겨 있다).
+   */
+  async function updateContractSave(
+    id: string,
+    body: ContractBody,
+    session: ReturnType<typeof requireSession>,
+    staged: ReturnType<typeof openAllStaged> & object,
+  ): Promise<{ committed: boolean; value: (reply: FastifyReply) => FastifyReply; oldPaths?: string[] }> {
+    const fail = (fn: (reply: FastifyReply) => FastifyReply) => ({ committed: false, value: fn });
+    const bad = (message: string) =>
+      fail((reply) => reply.code(400).send({ error: 'invalid_request', message }));
+
+    const tenantOnly = body.tenantOnly === true;
+    const confirm = body.status === 'confirmed';
+    if (tenantOnly && confirm) return bad('확정과 섹션 저장을 함께 보낼 수 없습니다');
+
+    let write: ReturnType<typeof buildContractWrite> | null = null;
+    let memberWrites: ReturnType<typeof buildMemberWrites> | null = null;
+    try {
+      if (!tenantOnly) write = buildContractWrite(toContractInput(body));
+      if (Array.isArray(body.members)) memberWrites = buildMemberWrites(body.members);
+    } catch (err) {
+      if (err instanceof RangeError) return bad(err.message);
+      throw err;
+    }
+    const removeFileIds = idList(body.removeFiles);
 
     const actor = String(session.s020MemberId);
-    const result = await withCompanyScope(scopeOf(session), async (client) => {
-      const contract = await findContract(client, req.params.id);
+    const run = () => withCompanyScope(scopeOf(session), async (client) => {
+      const contract = await findContract(client, id);
       if (!contract) return { kind: 'not_found' as const };
 
       // ★★ CONT-09 — 여기가 잠금의 실제 지점이다. 화면 비활성화가 아니라 이 줄이다.
-      if (isContractLocked(contract.status)) return { kind: 'locked' as const };
-
-      /*
-       * ★ 자기 자신은 제외한다. 안 그러면 **아무도 자기 계약을 수정할 수 없다** —
-       *   열어서 그대로 저장해도 자기 번호가 걸린다.
-       *
-       * ★★ 재계약이면 **이전 계약도 자기다.** 저장된 값(`renewed_from_contract_id`)을
-       *    쓴다 — 본문이 보낸 값을 믿으면 아무 계약이나 자기라고 주장해 남의 계약호실
-       *    위에 덮어쓸 수 있다.
-       */
-      const self = selfContractIds({
-        contractId: contract.contract_id,
-        renewedFromContractId: contract.renewed_from_contract_id,
-      });
-
-      /*
-       * ★ 재계약이면 시작일 검사도 **여기서 다시** 한다. 등록에서만 보면 저장 뒤에
-       *   시작일을 이전 종료일 위로 끌어올려 하루 겹침을 만들 수 있다.
-       *
-       * ★ 저장된 `renewed_from_contract_id` 를 쓴다 — 본문이 보낸 값을 믿지 않는다.
-       */
-      if (contract.renewed_from_contract_id) {
-        const previous = await findContract(client, contract.renewed_from_contract_id);
-        const message = rejectRenewalStart({
-          startDate: toDay(write.contract.startDate),
-          previous: previous && { status: previous.status, endDate: toDay(previous.end_date) },
-        });
-        if (message) return { kind: 'bad_renewal' as const, message };
+      //    확정된 계약의 [저장](`tenantOnly`)은 섹션 2 를 쓰지 않으므로 확정까지 연다 — 종료 · 취소는 닫는다.
+      if (tenantOnly ? contract.status !== 'draft' && contract.status !== 'confirmed' : isContractLocked(contract.status)) {
+        return { kind: 'locked' as const };
       }
 
-      const conflict = await roomConflict(client, write.contract.contractRoom, self);
-      if (conflict) return { kind: 'room_taken' as const, conflict };
+      if (confirm) {
+        // ★★ CONT-08 — 화이트리스트(`POST /contracts/:id/status` 와 같은 함수).
+        try {
+          assertTransition(contract.status, 'confirmed');
+        } catch (err) {
+          return { kind: 'rejected' as const, message: (err as Error).message };
+        }
+      }
 
-      const spaceMessage = await spaceConflict(client, write.spaces, self, contract.company_id);
-      if (spaceMessage) return { kind: 'space_taken' as const, message: spaceMessage };
+      if (write) {
+        /*
+         * ★ 자기 자신은 제외한다. 안 그러면 **아무도 자기 계약을 수정할 수 없다** —
+         *   열어서 그대로 저장해도 자기 번호가 걸린다.
+         *
+         * ★★ 재계약이면 **이전 계약도 자기다.** 저장된 값(`renewed_from_contract_id`)을
+         *    쓴다 — 본문이 보낸 값을 믿으면 아무 계약이나 자기라고 주장해 남의 계약호실
+         *    위에 덮어쓸 수 있다.
+         */
+        const self = selfContractIds({
+          contractId: contract.contract_id,
+          renewedFromContractId: contract.renewed_from_contract_id,
+        });
 
-      await updateContract(client, { contractId: contract.contract_id, write: write.contract, actor });
-      await replaceSpaces(client, {
-        contractId: contract.contract_id,
-        companyId: contract.company_id,
-        spaces: write.spaces,
+        /*
+         * ★ 재계약이면 시작일 검사도 **여기서 다시** 한다. 등록에서만 보면 저장 뒤에
+         *   시작일을 이전 종료일 위로 끌어올려 하루 겹침을 만들 수 있다.
+         *
+         * ★ 저장된 `renewed_from_contract_id` 를 쓴다 — 본문이 보낸 값을 믿지 않는다.
+         */
+        if (contract.renewed_from_contract_id) {
+          const previous = await findContract(client, contract.renewed_from_contract_id);
+          const message = rejectRenewalStart({
+            startDate: toDay(write.contract.startDate),
+            previous: previous && { status: previous.status, endDate: toDay(previous.end_date) },
+          });
+          if (message) return { kind: 'bad_renewal' as const, message };
+        }
+
+        const conflict = await roomConflict(client, write.contract.contractRoom, self);
+        if (conflict) return { kind: 'room_taken' as const, conflict };
+
+        const spaceMessage = await spaceConflict(client, write.spaces, self, contract.company_id);
+        if (spaceMessage) return { kind: 'space_taken' as const, message: spaceMessage };
+      }
+
+      const company = await findCompany(client, contract.company_id);
+      if (!company) return { kind: 'not_found' as const };
+
+      /* ── 여기부터 쓰기. 막히는 일은 던진다 → 전부 ROLLBACK(`POST` 와 같은 규칙) ── */
+      const tenant = await updateExistingTenant(client, {
+        company,
+        body: body.company ?? null,
+        members: memberWrites,
         actor,
-        newId: randomUUID,
       });
-      return { kind: 'ok' as const };
+      const oldPaths = await writeStagedFiles(client, {
+        companyId: contract.company_id,
+        staged,
+        removeFileIds,
+        actor,
+      });
+
+      if (write) {
+        await updateContract(client, { contractId: contract.contract_id, write: write.contract, actor });
+        await replaceSpaces(client, {
+          contractId: contract.contract_id,
+          companyId: contract.company_id,
+          spaces: write.spaces,
+          actor,
+          newId: randomUUID,
+        });
+      }
+
+      let confirmed: Awaited<ReturnType<typeof confirmDraftInTxn>> | null = null;
+      if (confirm) {
+        // ★★ 서류 검사는 첨부 기록을 쓴 **뒤**다 — 방금 붙인 서류도 센다. 빠졌으면 던져 전부 되돌린다.
+        await assertDocsForConfirm(client, contract.company_id);
+        confirmed = await confirmDraftInTxn(client, contract, actor);
+      }
+
+      return { kind: 'ok' as const, companyId: contract.company_id, tenant, oldPaths, confirmed };
     });
 
+    let result: Awaited<ReturnType<typeof run>>;
+    try {
+      result = await run();
+    } catch (err) {
+      const answer = rejectedAnswer(err, true);
+      return fail((reply) => reply.code(answer.code).send(answer.body));
+    }
+
     if (result.kind === 'bad_renewal') {
-      return reply.code(400).send({ error: 'invalid_renewal', message: result.message });
+      const message = result.message;
+      return fail((reply) => reply.code(400).send({ error: 'invalid_renewal', message }));
     }
-    if (result.kind === 'room_taken') return roomTaken(reply, result.conflict);
-    if (result.kind === 'space_taken') return spaceTaken(reply, result.message);
-    if (result.kind === 'not_found') return notFound(reply);
+    if (result.kind === 'room_taken') {
+      const conflict = result.conflict;
+      return fail((reply) => roomTaken(reply, conflict));
+    }
+    if (result.kind === 'space_taken') {
+      const message = result.message;
+      return fail((reply) => spaceTaken(reply, message));
+    }
+    if (result.kind === 'not_found') return fail((reply) => notFound(reply));
+    if (result.kind === 'rejected') {
+      const message = result.message;
+      return fail((reply) => reply.code(400).send({ error: 'invalid_transition', message }));
+    }
     if (result.kind === 'locked') {
-      return reply.code(409).send({
-        error: 'contract_locked',
-        message: '확정된 계약의 조건은 변경할 수 없습니다. 종료 후 재계약해 주세요',
-      });
+      return fail((reply) =>
+        reply.code(409).send({
+          error: 'contract_locked',
+          message: '확정된 계약의 조건은 변경할 수 없습니다. 종료 후 재계약해 주세요',
+        }),
+      );
     }
-    return reply.send({ contractId: req.params.id, warnings: write.warnings });
-  });
+
+    /*
+     * ★★ 에스원 — **커밋 뒤**. 예전 화면이 나눠 보내던 순서 그대로:
+     *    회사 수정(`pushCompanyOrg`) → 직원(`syncMembersForCompany`) → 확정(삐용 회사 등록 · 재입주).
+     *    어느 쪽도 던지지 않는다.
+     */
+    const { tenant, companyId } = result;
+    const companySync = tenant.org ? await pushCompanyOrg(session, tenant.org.orgCode, tenant.org.values) : null;
+    const memberSync = tenant.membersChanged
+      ? await syncMembersForCompany({ companyId, session, actor, changed: tenant.membersChanged })
+      : null;
+    // 이 경로는 이전 계약을 닫지 않는다 — 재계약은 생성 경로에서만 일어난다(`POST /contracts/:id/status` 와 같다).
+    const bbiyong = result.confirmed
+      ? await onContractConfirmed({ companyId, session, actor, closedPrevious: null })
+      : null;
+
+    const confirmed = result.confirmed;
+    return {
+      committed: true,
+      oldPaths: result.oldPaths,
+      value: (reply) => reply.send({
+        contractId: id,
+        warnings: write?.warnings ?? [],
+        ...(confirmed
+          ? {
+              status: 'confirmed',
+              invoiceCount: confirmed.invoiceCount,
+              billing: confirmed.billing,
+              deposit: confirmed.deposit,
+            }
+          : {}),
+        /** 삐용 연동 결과. 확정이 아니면 null. `pending` 이면 화면이 배너를 띄운다. */
+        bbiyong: bbiyong?.kind ?? null,
+        bbiyongReason: bbiyong?.kind === 'pending' ? bbiyong.reason : null,
+        companyId,
+        companySync,
+        ...(tenant.members
+          ? { members: tenant.members.map(toMember), bbiyongPending: memberSync?.pending ?? [] }
+          : {}),
+      }),
+    };
+  }
 
   // ── 상태 전이 ───────────────────────────────────────────────────────────
   app.post<{ Params: { id: string }; Body: StatusBody }>('/contracts/:id/status', async (req, reply) => {

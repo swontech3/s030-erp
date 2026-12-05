@@ -53,6 +53,13 @@ import {
 import type { SpaceHolder } from '@swonbiz/shared/domain/space-occupancy';
 import { billingHref } from '@/features/billing/billing-model';
 import { SectionDocs, SECTION_DOCS_ID } from './SectionDocs';
+import {
+  RequestFailed,
+  SESSION_LOST_MESSAGE,
+  isSessionLost,
+  stageThenSave,
+  type StagedUpload,
+} from '@swonbiz/shared/domain/contract-save';
 import { SectionUsers } from './SectionUsers';
 import {
   DOMAIN_CUSTOM,
@@ -447,7 +454,7 @@ export function ContractForm({
         것으로 보인다. `'none'` 이 이 화면의 「아직 확인 안 함」이다.
 
      돌려주는 값은 **덮은 칸 수**다 — 섹션 4 가 「n개 항목을 불러왔습니다」를 말한다. */
-  /* ── 아직 입주사가 없을 때 고른 첨부 파일 ────────────────────────────────
+  /* ── 고른 첨부 파일 — [저장] 때 올린다(2026-12-05 부터 이미 있는 입주사도) ──────────
      첨부는 **회사에 붙는다**. 그래서 신규 폼에서는 지금 올릴 수 없다. 그렇다고
      파일 고르기까지 막으면 사업자등록증으로 섹션 1 을 채울 수가 없다 —
      판독이 가장 쓸모 있는 순간이 그 빈 화면이다.
@@ -474,8 +481,8 @@ export function ContractForm({
      ★ 임시저장은 이 값을 보지 않는다. 사업자등록 신청 중인 회사는 등록증이 아직
        없고, 그 상태로 자리를 잡아 두는 것이 계약대기의 쓸모다.
 
-     ★ **붙들고 있는 파일도 「있는 것」으로 센다.** 확정 흐름이 `flushPendingDocs()`
-       로 먼저 올리고 나서 확정하므로, 서버가 볼 때는 이미 붙어 있다. 안 세면
+     ★ **붙들고 있는 파일도 「있는 것」으로 센다.** 확정 요청이 같은 트랜잭션에서
+       첨부 기록을 먼저 쓰고 서류를 보므로(2026-12-05 `saveAll`), 서버가 볼 때는 이미 붙어 있다. 안 세면
        방금 고른 파일을 두고 「없습니다」라고 말하게 된다. */
   const [attachedDocs, setAttachedDocs] = useState<FilePurpose[]>([]);
   /** [계약확정] 을 눌러 막힌 적이 있는가. 누르기 전에는 빨간 안내를 띄우지 않는다. */
@@ -496,66 +503,16 @@ export function ContractForm({
     memberTypes.find((t) => t.code === companyState.memberType)?.name ?? '';
 
   /**
-   * ★ 2026-12-03 첫 등록이 만든 입주사 · 계약(회사 · 사용자 · 계약 한 트랜잭션 — `POST /contracts` 의 `company`).
-   *   첨부가 실패하면 화면을 옮기지 않으므로, 그 뒤의 [임시저장] · [계약확정] · [다시 올리기] 가
-   *   **이 회사 · 이 계약**을 쓴다 — 다시 눌러도 회사를 또 만들지 않는다.
+   * ★ 2026-12-05 (erp-contract-save-atomic) — 저장은 요청 하나다. 실패하면 아무것도 남지 않으므로
+   *   12-03 의 「첫 등록이 만든 회사 · 계약을 기억해 두기」(`created`) · 「첨부 N건 실패 · 다시 올리기」는 없앴다.
    */
-  const [created, setCreated] = useState<{ companyId: string; contractId: string } | null>(null);
-  const companyIdNow = companyId ?? created?.companyId ?? null;
-  const contractIdNow = contract?.contractId ?? created?.contractId ?? null;
-  /** 올리지 못한 첨부 수 — 0 이 아니면 「첨부 N건 실패 · 다시 올리기」를 보인다 */
-  const [docsFailed, setDocsFailed] = useState(0);
-  /** 섹션 4 를 다시 그려 첨부 목록을 새로 받게 한다(올린 뒤 — 섹션이 그 사실을 모른다) */
+  const companyIdNow = companyId ?? null;
+  const contractIdNow = contract?.contractId ?? null;
+  /** [삭제]를 누른 첨부 기록 — [저장] 때 `removeFiles` 로 같은 트랜잭션에서 지운다 */
+  const [removedDocs, setRemovedDocs] = useState<string[]>([]);
+  const removeDoc = useCallback((fileId: string) => setRemovedDocs((prev) => (prev.includes(fileId) ? prev : [...prev, fileId])), []);
+  /** 섹션 4 를 다시 그려 첨부 목록을 새로 받게 한다(저장한 뒤 — 섹션이 그 사실을 모른다) */
   const [docsReload, setDocsReload] = useState(0);
-
-  /**
-   * 붙들고 있던 파일을 올린다. **회사 · 계약을 저장한 뒤, 이동하기 전에** 부른다. 돌려주는 값은 실패한 장수다.
-   *
-   * ★ 한 장이 실패해도 나머지를 계속 올린다. 실패한 것은 붙들고 있던 자리에 그대로 남긴다.
-   * ★★ 2026-12-03 — 실패를 조용히 넘기지 않는다. 부르는 쪽이 0 이 아니면 **화면을 옮기지 않고**
-   *    「첨부 N건 실패 · 다시 올리기」를 보인다(옮기면 붙들고 있던 파일이 사라진다).
-   */
-  async function flushPendingDocs(forCompany: string): Promise<number> {
-    const entries = Object.entries(pendingDocs) as [FilePurpose, File][];
-    if (entries.length === 0) {
-      setDocsFailed(0);
-      return 0;
-    }
-
-    const failed: FilePurpose[] = [];
-    for (const [purpose, file] of entries) {
-      try {
-        const res = await fetch(`/api/companies/${forCompany}/files?purpose=${purpose}`, {
-          method: 'POST',
-          headers: {
-            'content-type': file.type,
-            // ★ 한글 파일명이 헤더에 그대로 들어가면 규격 위반이라 프록시가 끊는다.
-            'x-file-name': encodeURIComponent(file.name),
-          },
-          body: file,
-        });
-        if (!res.ok) failed.push(purpose);
-      } catch {
-        failed.push(purpose);
-      }
-    }
-    // 올라간 것만 손에서 놓는다.
-    setPendingDocs((prev) => {
-      const next: Partial<Record<FilePurpose, File>> = {};
-      for (const p of failed) if (prev[p]) next[p] = prev[p];
-      return next;
-    });
-    setDocsFailed(failed.length);
-    setDocsReload((n) => n + 1);
-    return failed.length;
-  }
-
-  /** [다시 올리기] — 실패한 파일만(붙들고 있는 것이 곧 실패한 것) 방금 만든 회사로 다시 올린다 */
-  const retryDocs = () =>
-    run(async () => {
-      if (!companyIdNow) return;
-      await flushPendingDocs(companyIdNow);
-    });
 
   const applyBizReg = (fields: BizRegFields): number => {
     const { patch, applied, resetBizCheck } = bizRegPatch(
@@ -587,7 +544,6 @@ export function ContractForm({
       //   비어 있으면 보내지 않는다: 빈 이름끼리 걸리면 전부 중복이 된다.
       if (companyState.company.trim()) query.set('companyName', companyState.company.trim());
       // ★ 자기 자신을 중복으로 보고하지 않게 지금 편집 중인 회사를 알려 준다.
-      // ★ 2026-12-03 — 첫 등록이 이미 만든 회사(`created`)도 자기다. 안 그러면 자기 번호가 중복으로 뜬다
       if (companyIdNow) query.set('selfCompanyId', companyIdNow);
       const res = await fetch(`/api/companies/biz-check?${query.toString()}`, { cache: 'no-store' });
       const body = (await res.json()) as BizCheckResult & { message?: string };
@@ -651,7 +607,8 @@ export function ContractForm({
        */
       companySync?: { kind: 'ok' } | { kind: 'failed'; reason: string } | null;
     };
-    if (!res.ok) throw new Error(data.message ?? '저장에 실패했습니다');
+    // ★ 상태 코드를 들고 던진다 — 저장 중 401(로그인 끊김)은 다른 말을 한다(`saveAll`).
+    if (!res.ok) throw new RequestFailed(res.status, data.message ?? '저장에 실패했습니다');
     return data;
   }
 
@@ -742,75 +699,106 @@ export function ContractForm({
     );
   }
 
-  /**
-   * 섹션 1·3 저장 — **이미 있는** 입주사(`tb_s080_companies`)와 구성원(`tb_s080_members`)이다.
-   *
-   * ★ 계약이 아니라 **회사**에 붙는 값이다. 그래서 계약 ID 가 아직 없어도 저장되고,
-   *   재계약을 해도 같은 명부를 계속 쓴다(3-4 작업 A-3).
-   *
-   * ★★ 2026-12-03 — 입주사가 없을 때(첫 등록) 여기서 회사를 만들던 길(`POST /companies`)은 뺐다.
-   *    첫 등록은 `saveFirst` 가 회사 · 사용자 · 계약을 한 트랜잭션으로 넣는다.
-   */
-  async function saveTenant(): Promise<string> {
-    if (!companyIdNow) throw new Error('입주사가 아직 저장되지 않았습니다');
-    const { ownerEmail, body } = tenantBody();
-    const id = companyIdNow;
-    const patched = await send(`/api/companies/${id}`, 'PATCH', body);
-    // ★ 저장할 때마다 다시 보낸다 — 성공 · 안 보냄이면 앞의 실패 배너를 지운다.
-    setCompanySyncWarning(patched.companySync?.kind === 'failed' ? patched.companySync.reason : null);
-
-    const kept = keptMembers(ownerEmail);
-    const saved = await send(`/api/companies/${id}/members`, 'PUT', {
-      members: kept.map((k) => k.payload),
+  /** 붙들고 있는 첨부 한 장을 저장소에만 올린다(`POST /api/contracts/files` — DB 는 쓰지 않는다). */
+  async function stageDoc(purpose: FilePurpose, file: File, newCompanyKey: string | null): Promise<StagedUpload> {
+    const query = new URLSearchParams({ purpose, memberType: companyState.memberType });
+    // ★ 이미 있는 입주사면 그 회사 자리, 첫 등록이면 건물(섹션 2)의 운영사 자리 — 회사번호는 서버가 미리 정한다.
+    if (companyIdNow) query.set('companyId', companyIdNow);
+    else if (newCompanyKey) query.set('newCompanyKey', newCompanyKey);
+    else query.set('buildId', terms.buildId);
+    const res = await fetch(`/api/contracts/files?${query.toString()}`, {
+      method: 'POST',
+      headers: {
+        'content-type': file.type,
+        // ★ 한글 파일명이 헤더에 그대로 들어가면 규격 위반이라 프록시가 끊는다.
+        'x-file-name': encodeURIComponent(file.name),
+      },
+      body: file,
     });
-    applySavedMembers(kept, saved);
-    return id;
+    const data = (await res.json().catch(() => ({}))) as { token?: string; newCompanyKey?: string | null; message?: string };
+    if (!res.ok || !data.token) throw new RequestFailed(res.status, data.message ?? '파일을 올리지 못했습니다');
+    return { token: data.token, newCompanyKey: data.newCompanyKey ?? null };
   }
 
   /**
-   * ★ 2026-12-03 첫 등록(입주사 없음) — 회사 · 사용자 · 계약(임시저장)을 **요청 하나 · 트랜잭션 하나**로 넣는다.
-   *   하나라도 실패하면 아무것도 남지 않는다(서버 `POST /contracts` 의 `company`).
-   *   확정은 이 뒤에 첨부를 올리고 기존 확정 요청(`POST /contracts/:id/status`)으로 한다 — 서버 서류 검사는 그대로다.
+   * ══════════════════════════════════════════════════════════════════════
+   * ★★ 저장 — 2026-12-05 (erp-contract-save-atomic · 대표 결정 (가))
+   * ══════════════════════════════════════════════════════════════════════
+   * ① 붙인 첨부를 저장소에 먼저 올린다. 하나라도 실패하면 저장 요청을 보내지 않고 올린 것을 지운다.
+   * ② 계약 저장 요청 **하나**에 섹션 1 · 2 · 3 과 첨부 표 · 지울 첨부를 싣는다 — 서버가 한 트랜잭션에 넣는다.
+   *    [계약확정]이면 확정(서류 검사 · 청구서 · 예치금)도 그 안이다. 실패하면 아무것도 남지 않는다.
+   *    에스원 연동은 지금처럼 서버가 커밋 뒤에 한다.
    *
-   * ★ 건물은 섹션 2 의 값이다(`NOT NULL` 인데 화면이 아는 값이 거기뿐 · 새 폼은 기본값이 채워져 있다 — `seedTerms`).
+   *   next  'draft'     [임시저장] — 새 계약은 POST, 있는 계약은 PATCH
+   *         'confirmed' [계약확정] — 새 계약은 POST(status confirmed), 계약대기는 PATCH(status confirmed)
+   *         'tenant'    확정된 계약의 [저장] — 섹션 1 · 3 · 4 만(PATCH tenantOnly)
+   *
+   * ★ 실패하면 화면을 옮기지 않는다 — 입력 · 붙인 파일이 그대로다. 401(로그인 끊김)은 `SESSION_LOST_MESSAGE`.
    */
-  async function saveFirst(): Promise<{ companyId: string; contractId: string }> {
-    const { ownerEmail, body } = tenantBody();
+  async function saveAll(next: 'draft' | 'confirmed' | 'tenant') {
+    const { ownerEmail, body: company } = tenantBody();
     const kept = keptMembers(ownerEmail);
-    const data = await send('/api/contracts', 'POST', {
-      ...payload(),
-      status: 'draft',
-      company: body,
-      members: kept.map((k) => k.payload),
-      renewedFromContractId: renewal?.contractId ?? null,
-    });
-    if (!data.companyId || !data.contractId) throw new Error('저장은 됐는데 입주사 · 계약 ID 가 오지 않았습니다');
-    applySavedMembers(kept, data);
-    return { companyId: data.companyId, contractId: data.contractId };
-  }
-
-  /** 계약을 만들거나(create) 고친다(draft). 돌려주는 값은 계약 ID 다. */
-  async function saveContract(nextStatus: 'draft' | 'confirmed', forCompany: string): Promise<string> {
-    // ★ 2026-12-03 — 첫 등록이 이미 만든 계약(`created`)도 고친다. 다시 눌러도 계약을 또 만들지 않는다.
-    if (contractIdNow) {
-      await send(`/api/contracts/${contractIdNow}`, 'PATCH', payload());
-      return contractIdNow;
+    const files = Object.entries(pendingDocs) as [FilePurpose, File][];
+    let data: Awaited<ReturnType<typeof send>>;
+    try {
+      data = await stageThenSave({
+        files,
+        stage: ([purpose, file], key) => stageDoc(purpose, file, key),
+        discard: async (tokens) => {
+          await fetch('/api/contracts/files/discard', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ files: tokens }),
+          });
+        },
+        save: ({ tokens, newCompanyKey }) => {
+          const tenant = {
+            company,
+            members: kept.map((k) => k.payload),
+            files: tokens,
+            removeFiles: removedDocs,
+          };
+          if (next === 'tenant') {
+            if (!contractIdNow) throw new Error('계약이 아직 저장되지 않았습니다');
+            return send(`/api/contracts/${contractIdNow}`, 'PATCH', { ...tenant, tenantOnly: true });
+          }
+          if (contractIdNow) {
+            return send(`/api/contracts/${contractIdNow}`, 'PATCH', {
+              ...payload(),
+              ...tenant,
+              ...(next === 'confirmed' ? { status: 'confirmed' } : {}),
+            });
+          }
+          return send('/api/contracts', 'POST', {
+            ...payload(),
+            ...tenant,
+            // ★ 첫 등록은 `companyId` 없이 `company` 로 회사를 만든다. 첨부를 올렸으면 서버가 미리 정한 회사번호 열쇠를 다시 보낸다.
+            ...(companyIdNow ? { companyId: companyIdNow } : { newCompanyKey }),
+            status: next,
+            /*
+             * ★ 재계약 이력(CSCH-04). 서버가 이 값이 **정말 이 회사 계약인지** 다시 본다
+             *   (`rejectRenewal`) — 주소창에서 온 값이라 화면을 믿지 않는다.
+             *
+             * ★ 이전 계약은 그대로 둔다. 자동 종료가 없다.
+             */
+            renewedFromContractId: renewal?.contractId ?? null,
+          });
+        },
+      });
+    } catch (err) {
+      if (isSessionLost(err)) throw new Error(SESSION_LOST_MESSAGE);
+      throw err;
     }
-    const data = await send('/api/contracts', 'POST', {
-      ...payload(),
-      companyId: forCompany,
-      status: nextStatus,
-      /*
-       * ★ 재계약 이력(CSCH-04). 서버가 이 값이 **정말 이 회사 계약인지** 다시 본다
-       *   (`rejectRenewal`) — 주소창에서 온 값이라 화면을 믿지 않는다.
-       *
-       * ★ 이전 계약은 그대로 둔다. 자동 종료가 없다.
-       */
-      renewedFromContractId: renewal?.contractId ?? null,
-    });
+    // ★ 저장할 때마다 다시 보낸다 — 성공 · 안 보냄이면 앞의 실패 배너를 지운다.
+    setCompanySyncWarning(data.companySync?.kind === 'failed' ? data.companySync.reason : null);
+    applySavedMembers(kept, data);
     applyLink(data);
-    if (!data.contractId) throw new Error('저장은 됐는데 계약 ID 가 오지 않았습니다');
-    return data.contractId;
+    setPendingDocs({});
+    setRemovedDocs([]);
+    setDocsReload((n) => n + 1);
+    const id = data.contractId ?? contractIdNow;
+    if (!id) throw new Error('저장은 됐는데 계약 ID 가 오지 않았습니다');
+    return id;
   }
 
   /**
@@ -929,22 +917,8 @@ export function ContractForm({
     if (blockOnMissing(missingForDraft(companyState))) return;
     if (blockOnFreeMonths()) return;
     return run(async () => {
-      // ★ 2026-12-03 첫 등록 — 회사 · 사용자 · 계약을 한 트랜잭션으로(`saveFirst`), 첨부는 그 뒤에.
-      //   첨부가 하나라도 실패하면 화면을 옮기지 않는다 — 「첨부 N건 실패 · 다시 올리기」.
-      if (!companyIdNow) {
-        const ids = await saveFirst();
-        const failed = await flushPendingDocs(ids.companyId);
-        setCreated(ids);
-        if (failed > 0) return;
-        notify('임시저장했습니다');
-        router.replace(`/contracts/${ids.contractId}`);
-        return;
-      }
-      const savedCompanyId = await saveTenant();
-      // ★ 첫 등록에서 실패해 붙들고 있던 첨부가 있으면 다시 올린다(이미 있는 회사는 붙들고 있는 것이 없다).
-      const failed = await flushPendingDocs(savedCompanyId);
-      const id = await saveContract('draft', savedCompanyId);
-      if (failed > 0) return;
+      // ★ 2026-12-05 — 첨부 먼저 저장소에, 그다음 회사 · 직원 · 계약 · 첨부 기록을 요청 하나 · 트랜잭션 하나로(`saveAll`).
+      const id = await saveAll('draft');
       notify('임시저장했습니다');
       if (!contract) router.replace(`/contracts/${id}`);
       else router.refresh();
@@ -982,41 +956,20 @@ export function ContractForm({
 
       if (kind === 'confirm') {
         /*
-         * ★ 2026-12-03 첫 등록 확정 — ① 회사 · 사용자 · 계약(임시저장) 한 트랜잭션 ② 첨부 올리기
-         *   ③ 모두 성공하면 기존 확정 요청(`POST /contracts/:id/status`)으로 확정. 서버 서류 검사는 그대로다.
-         *   첨부가 실패하면 확정하지 않고 화면에 남는다 — 「첨부 N건 실패 · 다시 올리기」 뒤 [계약확정] 다시.
+         * ★ 2026-12-05 — 첨부 먼저 저장소에, 그다음 회사 · 직원 · 계약 · 첨부 기록 · 확정(서류 검사 · 청구서 · 예치금)을
+         *   요청 하나 · 트랜잭션 하나로(`saveAll`). 실패하면 아무것도 남지 않고 화면에 그대로 남는다.
+         *   삐용 연동 결과는 그 응답이 들고 온다(`applyLink`).
          */
-        if (!companyIdNow) {
-          const ids = await saveFirst();
-          const failed = await flushPendingDocs(ids.companyId);
-          setCreated(ids);
-          if (failed > 0) {
-            setConfirmKind(null);
-            return;
-          }
-          applyLink(await send(`/api/contracts/${ids.contractId}/status`, 'POST', { to: 'confirmed' }));
+        try {
+          const id = await saveAll('confirmed');
           setConfirmKind(null);
           notify('확정 처리했습니다');
-          router.replace(`/contracts/${ids.contractId}`);
-          return;
-        }
-        // ★ 저장 전에 잡는다 — 첫 등록이 만든 임시저장 계약(`created`)도 「이미 있는 계약」이다.
-        const hadContract = contractIdNow !== null;
-        const savedCompanyId = await saveTenant();
-        const failed = await flushPendingDocs(savedCompanyId);
-        if (failed > 0) {
+          if (!contract) router.replace(`/contracts/${id}`);
+          else router.refresh();
+        } catch (err) {
           setConfirmKind(null);
-          return;
+          throw err;
         }
-        // create 는 한 번에 confirmed 로 만들고, draft 는 섹션 2 를 먼저 저장한 뒤 전이한다 —
-        // 저장하지 않고 전이하면 화면에 보이는 값과 확정된 값이 갈린다.
-        const id = await saveContract('confirmed', savedCompanyId);
-        // ★ draft → confirmed 는 이쪽 응답이 삐용 연동 결과를 들고 온다.
-        if (hadContract) applyLink(await send(`/api/contracts/${id}/status`, 'POST', { to: 'confirmed' }));
-        setConfirmKind(null);
-        notify('확정 처리했습니다');
-        if (!contract) router.replace(`/contracts/${id}`);
-        else router.refresh();
         return;
       }
 
@@ -1085,7 +1038,7 @@ export function ContractForm({
         // 확정 이후의 [저장]은 **섹션 1·3 만** 저장한다. 섹션 2 는 잠겨 있어
         // PATCH 를 보내면 서버가 409 로 거절한다 — 아예 보내지 않는다.
         void run(async () => {
-          await saveTenant();
+          await saveAll('tenant');
           notify('저장했습니다');
           router.refresh();
         });
@@ -1174,29 +1127,6 @@ export function ContractForm({
             <div className={styles.saveError} role="alert">
               <Icon name="circle-alert" size={16} />
               <span>{saveError}</span>
-            </div>
-          ) : null}
-
-          {/*
-            ★ 2026-12-03 첫 등록 — 회사 · 사용자 · 계약은 저장됐는데 첨부가 올라가지 않았다. 화면을 옮기지 않고
-              실패한 파일만 다시 올린다. 모양은 위 삐용 연동 대기 배너와 같은 것을 쓴다(.linkPending).
-          */}
-          {docsFailed > 0 && companyIdNow ? (
-            <div className={styles.linkPending} role="alert" data-docs-failed={docsFailed}>
-              <Icon name="circle-alert" size={16} />
-              <span>
-                <b>첨부 {docsFailed}건 실패</b>
-              </span>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                style={{ height: 32, padding: '0 12px', fontSize: 'var(--text-micro-size)', flex: '0 0 auto' }}
-                disabled={busy}
-                onClick={() => void retryDocs()}
-              >
-                다시 올리기
-              </Button>
             </div>
           ) : null}
 
@@ -1291,7 +1221,7 @@ export function ContractForm({
             ★ `companyId` 가 없으면(아직 저장 안 된 신규) 섹션이 스스로 그 사정을 말한다.
           */}
           <SectionDocs
-            // ★ 2026-12-03 — 첨부를 올린 뒤 다시 그려 목록을 새로 받는다(첫 등록이 만든 회사 · 다시 올리기)
+            // ★ 저장한 뒤 다시 그려 첨부 목록을 새로 받는다(2026-12-05 — 첨부도 저장 요청 하나에 들어간다)
             key={docsReload}
             companyId={companyIdNow}
             memberType={companyState.memberType}
@@ -1304,6 +1234,8 @@ export function ContractForm({
             onBizReg={applyBizReg}
             pending={pendingDocs}
             onPending={setPendingDoc}
+            removed={removedDocs}
+            onRemove={removeDoc}
             onAttached={setAttachedDocs}
             // ★ 누르기 전에는 띄우지 않는다. 폼을 열자마자 빨간 줄이 있으면 읽히지 않는다.
             alert={docsChecked ? docsMissingText : null}
