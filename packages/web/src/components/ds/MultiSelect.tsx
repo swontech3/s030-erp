@@ -22,7 +22,7 @@
  * ];
  * const [status, setStatus] = useState<string[]>(['ACTIVE', 'PENDING']);
  *
- * <MultiSelect options={STATUS} value={status} onChange={setStatus} placeholder="상태" width={180} />
+ * <MultiSelect options={STATUS} value={status} onChange={setStatus} placeholder="상태" width={180} ariaLabel="입주 상태" />
  * ```
  * - options     : 항목 목록 { value, label }[] — 이 순서대로 보이고, onChange 값도 이 순서다
  * - value       : 고른 값 목록(string[]) — 제어 부품이다
@@ -30,6 +30,8 @@
  * - placeholder : 하나도 안 골랐을 때 글. 기본 「선택」
  * - disabled    : 막기
  * - width       : 폭(number = px, 또는 '100%' 같은 글). 안 주면 최소 150px
+ * - ariaLabel   : 칸 이름(예 「입주 상태」). 닫힌 상자는 「이름, 지금 글」(예 「입주 상태, 2개 선택」)로,
+ *                 펼친 목록은 이 이름으로 읽힌다. 안 주면 닫힌 상자는 지금 글만 · 펼친 목록은 placeholder 로 읽힌다
  */
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { Checkbox } from './Checkbox';
@@ -49,6 +51,8 @@ export interface MultiSelectProps {
   disabled?: boolean;
   /** number = px */
   width?: number | string;
+  /** 칸 이름 — 닫힌 상자 · 펼친 목록이 이 이름으로 읽힌다(2026-12-05 정한 것 1) */
+  ariaLabel?: string;
 }
 
 export function MultiSelect({
@@ -58,6 +62,7 @@ export function MultiSelect({
   placeholder = '선택',
   disabled = false,
   width,
+  ariaLabel,
 }: MultiSelectProps) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -155,6 +160,7 @@ export function MultiSelect({
         type="button"
         className={`${styles.trigger} ${open ? styles.triggerOpen : ''}`}
         disabled={disabled}
+        aria-label={ariaLabel ? `${ariaLabel}, ${text}` : undefined}
         aria-haspopup="true"
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
@@ -178,7 +184,7 @@ export function MultiSelect({
           ref={panelRef}
           id={panelId}
           role="group"
-          aria-label={placeholder}
+          aria-label={ariaLabel ?? placeholder}
           tabIndex={-1}
           className={styles.panel}
           onKeyDown={onPanelKey}
