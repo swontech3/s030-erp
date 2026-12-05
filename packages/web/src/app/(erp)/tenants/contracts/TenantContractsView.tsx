@@ -100,9 +100,6 @@ const CHIPS: { key: TenantFilterKey; label: string }[] = [
   { key: 'ended', label: '종료' },
 ];
 
-/** ★ 2026-12-05 상태 고르기(ds MultiSelect) 항목 — 위 CHIPS 그대로 { value, label } 로. */
-const STATUS_OPTIONS = CHIPS.map((chip) => ({ value: chip.key, label: chip.label }));
-
 /**
  * ★★ 첫 화면은 **할 일이 있는 입주사**만 보여준다 — 「만기 임박」 + 「기간 만료」.
  *
@@ -197,6 +194,17 @@ export function TenantContractsView({ tenants, total, codeNames, soonDays }: Pro
     ceoKeyword === '' &&
     chips.length === DEFAULT_CHIPS.length &&
     DEFAULT_CHIPS.every((k) => chips.includes(k));
+
+  /**
+   * ★ 2026-12-05 상태 고르기(ds MultiSelect) 항목 — CHIPS 그대로 { value, label } 로, 이름 뒤에 건수(예 「만기 임박 2」).
+   *   건수는 예전 칩과 같은 계산 — 서버가 준 전체 입주사에서 상태별로 센다(검색 · 고른 상태와 상관없이).
+   */
+  const statusOptions = useMemo(() => {
+    const counts = new Map<TenantFilterKey, number>();
+    for (const chip of CHIPS) counts.set(chip.key, 0);
+    for (const t of tenants) for (const f of t.filters) counts.set(f, (counts.get(f) ?? 0) + 1);
+    return CHIPS.map((chip) => ({ value: chip.key, label: `${chip.label} ${counts.get(chip.key) ?? 0}` }));
+  }, [tenants]);
 
   const notify = useCallback((message: string) => {
     setToast(message);
@@ -371,7 +379,7 @@ export function TenantContractsView({ tenants, total, codeNames, soonDays }: Pro
             */}
             <div className={styles.chipRow}>
               <MultiSelect
-                options={STATUS_OPTIONS}
+                options={statusOptions}
                 value={chips}
                 onChange={(next) => patch({ chips: next as TenantFilterKey[] })}
                 ariaLabel="상태"
