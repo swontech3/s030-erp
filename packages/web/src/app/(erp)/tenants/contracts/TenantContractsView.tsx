@@ -398,7 +398,7 @@ export function TenantContractsView({ tenants, codeNames, soonDays }: Props) {
         <div className={styles.list}>
           {/*
             ★ 2026-12-05 [신규 입주사 등록] — 제목 줄에서 검색 줄 아래 · 목록 표 바로 위 왼쪽으로 옮겼다.
-              단추 줄(.listBar)은 오른쪽 계약 정보 제목 줄(.detailHead)과 같은 높이 — 표 위쪽 끝 = 계약 정보 본문 위쪽 끝.
+              단추 줄(.listBar)은 단추 높이만 — 검색 줄 아래 12px · 표까지 12px.
               입주사를 고르기 전에도 보인다. 모양(보통 단추 40px) · 하는 일은 그대로.
             ★ **계약 폼을 빈 값으로 연다**(`?companyId=` 없이). 새 원본이 계약 등록 모달
               3종을 없애고 폼 한 장으로 일원화했고(02-master-detail.md 최종 문단),
