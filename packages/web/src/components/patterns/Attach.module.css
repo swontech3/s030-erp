@@ -1,0 +1,82 @@
+/*
+ * 공통 첨부파일 단추(AttachButton) · popup(AttachDialog) — 머리 주석은 AttachDialog.tsx.
+ * ★ 2026-12-05 모양만(대표 지시). 색 · 간격은 토큰만.
+ */
+
+/* ── [첨부파일 (n)] 단추의 필수 빠짐 점 — n 옆 작은 붉은 점 ── */
+.dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--color-danger);
+  vertical-align: top;
+}
+
+/* ── popup 본문 ── */
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* 필수 줄과 기타 줄 사이 옅은 구분선 */
+.divider {
+  height: 1px;
+  margin: 16px 0;
+  background: var(--border);
+}
+
+/* 한 줄 = 서류 이름 | 파일 | 단추들. 필수 · 기타가 같은 칸 폭이라 세로로 맞는다 */
+.row {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 12px;
+  min-height: 40px;
+}
+
+.name {
+  font-size: var(--text-body-size);
+  font-weight: 600;
+  color: var(--text-heading);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.req {
+  margin-left: 2px;
+  color: var(--color-danger);
+}
+
+/* 고른 파일 이름 — 길면 말줄임(전체는 title) */
+.fileName {
+  min-width: 0;
+  font-size: var(--text-body-size);
+  color: var(--text-body);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fileSlot {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.hiddenFile {
+  display: none;
+}
+
+.addRow {
+  margin-top: 12px;
+}
