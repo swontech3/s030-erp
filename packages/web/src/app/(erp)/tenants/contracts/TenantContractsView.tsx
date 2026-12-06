@@ -34,6 +34,7 @@ import Link from 'next/link';
 import {
   parseTenantListParams,
   tenantListSearch,
+  withTenantListBack,
   type TenantListState,
 } from '@swonbiz/shared/domain/tenant-list-params';
 import { compareTenants, matchesChips, type TenantFilterKey } from '@swonbiz/shared/domain/tenant-status';
@@ -162,6 +163,11 @@ export function TenantContractsView({ tenants, codeNames, soonDays }: Props) {
     return { ...s, companyId: known ? s.companyId : null };
   });
   const { chips, keyword, companyId: selectedId } = state;
+  /**
+   * ★ 2026-12-06 (erp-contract-back-list2) 계약 상세 · 신규 등록 · 재계약으로 갈 때 실어 보낼 이 목록의 조건 —
+   *   주소에 적는 것(`tenantListSearch`)과 같은 값. 계약 폼 [이전] 이 이 조건으로 목록을 연다(브라우저 기록을 쓰지 않는다).
+   */
+  const listBack = tenantListSearch(state);
   /** ★ 2026-12-03 — 대표자명 검색(회사명 `keyword` 와 따로 거른다) */
   const ceoKeyword = state.ceoKeyword ?? '';
   /** 오른쪽 탭 — 「계약 | 청구」. 주소의 `?tab=billing` 이 청구다(없으면 계약). */
@@ -409,7 +415,7 @@ export function TenantContractsView({ tenants, codeNames, soonDays }: Props) {
             ★ 링크(`<Link>`)라 공통 Button 으로 감싸지 못한다 — 모양만 공통 보통(ghost · sm) 단추와 같게(.btn .btnGhost).
           */}
           <div className={styles.listBar}>
-            <Link className={`${styles.btn} ${styles.btnGhost}`} href={NEW_TENANT_HREF}>
+            <Link className={`${styles.btn} ${styles.btnGhost}`} href={withTenantListBack(NEW_TENANT_HREF, listBack)}>
               <Icon name="plus" size={16} />
               신규 입주사 등록
             </Link>
@@ -498,7 +504,7 @@ export function TenantContractsView({ tenants, codeNames, soonDays }: Props) {
                   {/* ★ 등록 = 보통 단추(2026-11-25 일관성). 링크라 모양만 공통 ghost · sm 과 같게 */}
                   <Link
                     className={`${styles.btn} ${styles.btnGhost}`}
-                    href={`/contracts/new?companyId=${encodeURIComponent(selected.companyId)}`}
+                    href={withTenantListBack(`/contracts/new?companyId=${encodeURIComponent(selected.companyId)}`, listBack)}
                   >
                     <Icon name="plus" size={16} />
                     신규 계약
@@ -554,7 +560,7 @@ export function TenantContractsView({ tenants, codeNames, soonDays }: Props) {
                             lead="등록된 계약이 없습니다"
                             action={{
                               label: '첫 계약 등록',
-                              href: `/contracts/new?companyId=${encodeURIComponent(selected.companyId)}`,
+                              href: withTenantListBack(`/contracts/new?companyId=${encodeURIComponent(selected.companyId)}`, listBack),
                             }}
                           />
                         </TableEmpty>
@@ -577,7 +583,7 @@ export function TenantContractsView({ tenants, codeNames, soonDays }: Props) {
                               className={`${styles.contractRow}${live ? ` ${styles.rowActive}` : ''}`}
                             >
                               <span className={styles.term}>
-                                <Link href={`/contracts/${c.contractId}`} className={styles.rowLink}>
+                                <Link href={withTenantListBack(`/contracts/${c.contractId}`, listBack)} className={styles.rowLink}>
                                   {c.periodMonths ? `${c.periodMonths}개월` : '—'}
                                 </Link>
                               </span>
@@ -610,7 +616,7 @@ export function TenantContractsView({ tenants, codeNames, soonDays }: Props) {
                                   onClick={(e) => {
                                     e.preventDefault();
                                     e.stopPropagation();
-                                    router.push(`/contracts/new?renewFrom=${encodeURIComponent(c.contractId)}`);
+                                    router.push(withTenantListBack(`/contracts/new?renewFrom=${encodeURIComponent(c.contractId)}`, listBack));
                                   }}
                                 >
                                   <Button variant="ghost" size="sm" iconLeft={<Icon name="copy-plus" size={14} />}>

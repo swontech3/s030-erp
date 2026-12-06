@@ -54,6 +54,11 @@ import type { SpaceHolder } from '@swonbiz/shared/domain/space-occupancy';
 import { billingHref } from '@/features/billing/billing-model';
 import { ContractAttach, type AttachDraft, type OtherDraft } from './ContractAttach';
 import {
+  TENANT_LIST_BACK_PARAM,
+  tenantListBackHref,
+  withTenantListBack,
+} from '@swonbiz/shared/domain/tenant-list-params';
+import {
   ACCEPT_PENDING_MESSAGE,
   RequestFailed,
   SESSION_LOST_MESSAGE,
@@ -187,18 +192,12 @@ export interface MemberResponse {
 
 type Mode = 'create' | 'draft' | 'confirmed' | 'terminated' | 'cancelled';
 
-/** [이전] 이 늘 가는 곳 — 입주사·계약 목록 */
-const TENANT_LIST_PATH = '/tenants/contracts';
-
 /**
- * Navigation API 중 [이전] 이 쓰는 부분만. `lib.dom` 에 아직 없어서 여기서 좁게 적는다.
- *
- * ★ 전부 물음표다 — 이 API 가 없는 브라우저면 [이전] 은 목록으로 간다. 그게 지금까지의
- *   동작이라 나빠지지 않는다.
+ * ★ 2026-12-06 (erp-contract-back-list2) 이 주소에 실려 온 목록 조건(`?list=`) — [이전] 이 쓰고,
+ *   신규 등록을 저장해 저장된 계약 주소로 옮길 때도 그대로 싣는다(옮긴 뒤에도 [이전] 이 같은 목록으로).
  */
-interface NavigationLike {
-  currentEntry?: { index: number };
-  entries?: () => { url?: string }[];
+function listBackNow(): string | null {
+  return new URLSearchParams(window.location.search).get(TENANT_LIST_BACK_PARAM);
 }
 
 interface Props {
@@ -949,7 +948,7 @@ export function ContractForm({
       // ★ 2026-12-05 — 첨부 먼저 저장소에, 그다음 회사 · 직원 · 계약 · 첨부 기록을 요청 하나 · 트랜잭션 하나로(`saveAll`).
       const { id } = await saveAll('draft');
       notify('임시저장했습니다');
-      if (!contract) router.replace(`/contracts/${id}`);
+      if (!contract) router.replace(withTenantListBack(`/contracts/${id}`, listBackNow()));
       else router.refresh();
     });
   };
@@ -991,7 +990,7 @@ export function ContractForm({
           setConfirmKind(null);
           notify('확정 처리했습니다');
           const go = () => {
-            if (!contract) router.replace(`/contracts/${id}`);
+            if (!contract) router.replace(withTenantListBack(`/contracts/${id}`, listBackNow()));
             else router.refresh();
           };
           // ★ 2026-12-06 수락 대기 · 반영 실패면 폼을 다시 그리기 전에 창으로 알린다 — [확인] 이면 go
@@ -1019,33 +1018,16 @@ export function ContractForm({
   /**
    * [이전] — **늘 입주사·계약 목록(`/tenants/contracts`)으로 간다.** 계약 상세 · 신규 등록 · 재계약 같은 단추다.
    *
-   * ★ 2026-12-06 (erp-contract-back-list) — 예전에는 히스토리를 한 칸 뒤로 가서(`router.back()`),
-   *   청구 · 수납 등에서 연 계약의 [이전] 이 그 화면으로 돌아갔다. 이제 어디서 왔든 목록이다.
-   *
-   * ★★ 바로 앞 화면이 그 목록이면 한 칸 뒤로 간다 — 목록은 검색 조건(`?chips=` · 회사명 · 대표자명)과
-   *    고른 회사를 자기 주소에 적어 두므로(`TenantContractsView` · replaceState) 넘어올 때 값 그대로 돌아간다.
-   *    그 밖(청구 · 수납 등 다른 화면에서 왔거나 주소를 직접 치거나 새 탭)은 **그 계약의 회사를 골라 둔** 목록으로
-   *    연다(목록의 `?companyId=` 그대로). 회사가 없으면(신규 등록) 목록 처음 상태다.
-   *
-   * ★ 판정은 Navigation API 다. `history.length` 로는 알 수 없다 — 새 탭에서도 1 이
-   *   아닐 수 있고, 앱 안에서 몇 번 움직였는지와 무관하다(실제로 확인했다).
-   *   `entries()[i-1].url` 은 **같은 출처일 때만** 문자열이라, 앞 화면이 남의 사이트면
-   *   저절로 거짓이 된다.
+   * ★ 2026-12-06 (erp-contract-back-list2) 브라우저 기록(뒤로 가기 · Navigation API)을 쓰지 않는다 — 에스원 틀 안에서는
+   *   틀의 기록만 보고 「바로 앞이 목록」이라 판정해도 뒤로 가기는 탭 전체 기록을 되돌려 청구 · 수납 · 문의상담관리 등으로 갔다.
+   *   대신 목록이 이 화면으로 올 때 자기 조건(칩 · 회사명 · 대표자명 · 고른 회사)을 `?list=` 한 칸에 실어 보낸다.
+   *   - 그 칸이 있으면 그 조건으로 목록
+   *   - 없으면 그 계약의 회사를 골라 둔 목록(`?companyId=`) · 회사가 없으면(신규 등록) 목록 처음 상태
+   *   ★ 그 칸에서는 목록 조건만 꺼낸다 — 다른 주소로 가지 않는다(`tenantListBackHref`).
    */
   const goBack = () => {
-    const nav = (window as unknown as { navigation?: NavigationLike }).navigation;
-    const here = nav?.currentEntry?.index ?? -1;
-    const prev = here > 0 ? nav?.entries?.()[here - 1] : undefined;
-    if (
-      typeof prev?.url === 'string' &&
-      prev.url.startsWith(window.location.origin) &&
-      new URL(prev.url).pathname === TENANT_LIST_PATH
-    ) {
-      router.back();
-      return;
-    }
     const target = contract?.companyId ?? renewal?.companyId ?? companyId ?? null;
-    router.push(target ? `${TENANT_LIST_PATH}?companyId=${encodeURIComponent(target)}` : TENANT_LIST_PATH);
+    router.push(tenantListBackHref(listBackNow(), target));
   };
 
   const onAction = (key: ActionKey) => {
