@@ -294,7 +294,7 @@ const ACTION_DEFS: Record<
   ActionKey,
   { label: string; variant: NonNullable<ButtonProps['variant']>; icon?: IconName; status?: string }
 > = {
-  back: { label: '이전', variant: 'ghost' },
+  back: { label: '입주사·계약', variant: 'ghost' },
   cancel: { label: '계약취소', variant: 'danger', status: 'cancelled' },
   draftSave: { label: '임시저장', variant: 'ghost', icon: 'save' },
   confirm: { label: '계약확정', variant: 'primary', icon: 'circle-check' },
