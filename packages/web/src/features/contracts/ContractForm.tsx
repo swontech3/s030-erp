@@ -1008,7 +1008,8 @@ export function ContractForm({
    *
    * ★★ 바로 앞 화면이 그 목록이면 한 칸 뒤로 간다 — 목록은 검색 조건(`?chips=` · 회사명 · 대표자명)과
    *    고른 회사를 자기 주소에 적어 두므로(`TenantContractsView` · replaceState) 넘어올 때 값 그대로 돌아간다.
-   *    그 밖(다른 화면에서 왔거나 주소를 직접 치거나 새 탭)은 목록 처음 상태로 연다.
+   *    그 밖(청구 · 수납 등 다른 화면에서 왔거나 주소를 직접 치거나 새 탭)은 **그 계약의 회사를 골라 둔** 목록으로
+   *    연다(목록의 `?companyId=` 그대로). 회사가 없으면(신규 등록) 목록 처음 상태다.
    *
    * ★ 판정은 Navigation API 다. `history.length` 로는 알 수 없다 — 새 탭에서도 1 이
    *   아닐 수 있고, 앱 안에서 몇 번 움직였는지와 무관하다(실제로 확인했다).
@@ -1027,7 +1028,8 @@ export function ContractForm({
       router.back();
       return;
     }
-    router.push(TENANT_LIST_PATH);
+    const target = contract?.companyId ?? renewal?.companyId ?? companyId ?? null;
+    router.push(target ? `${TENANT_LIST_PATH}?companyId=${encodeURIComponent(target)}` : TENANT_LIST_PATH);
   };
 
   const onAction = (key: ActionKey) => {
