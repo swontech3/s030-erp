@@ -220,7 +220,8 @@ export class MockBbiyongOrg implements BbiyongOrg {
     console.log(
       `[bbiyong] MOCK 회사 등록 — orgCode=${req.orgCode} orgId=${orgId} 대표회원=${repMemberId}`,
     );
-    return { kind: 'created', orgId, orgCode: req.orgCode, memberId: repMemberId };
+    // ★ 2026-12-06 수락 대기 — 모의는 늘 거짓(수락 메일을 보내지 않는다)
+    return { kind: 'created', orgId, orgCode: req.orgCode, memberId: repMemberId, acceptPending: false };
   }
 
   /** 퇴실 — 이미 꺼져 있으면 삐용처럼 거부한다. */

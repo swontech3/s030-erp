@@ -107,6 +107,14 @@ export function pushBizInfoAfterRegister(
  *   에스원 첫 등록(`linked`)이면 등록 뒤 사업자 정보 수정 결과(`registerOrg.ts`). 화면은 지금 배너 그대로 실패 사유를 띄운다.
  *   ★ 실패해도 등록 · 연동 상태는 그대로다(`bbiyong` 은 `linked`).
  */
+/**
+ * ★ 2026-12-06 확정 응답의 `acceptPending` — 이번 확정에서 에스원에 처음 등록했고 그 응답이 수락 대기라 했을 때만 true.
+ * 그 밖(등록 안 함 · 이미 연결 · 대기 · 칸 없음 · 거짓)은 false.
+ */
+export function afterRegisterAcceptPending(bbiyong: OrgLinkResult | null): boolean {
+  return bbiyong?.kind === 'linked' && bbiyong.acceptPending === true;
+}
+
 export function afterRegisterSync(
   pushed: CompanyOrgSyncResult | null,
   bbiyong: OrgLinkResult | null,

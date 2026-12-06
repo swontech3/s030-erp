@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import type { ErpSession } from '@swonbiz/shared';
 import type { BbiyongOrg, BbiyongOrgPatch, OrgOpOutcome } from '../bbiyong/types.ts';
 import {
+  afterRegisterAcceptPending,
   afterRegisterSync,
   companyOrgPatchOf,
   pushBizInfoAfterRegister,
@@ -107,6 +108,19 @@ describe('pushBizInfoAfterRegister', () => {
     });
     const thrown = via(new Error('connect ECONNREFUSED'));
     expect((await pushBizInfoAfterRegister(session, 'Z05', FULL, thrown.via))?.kind).toBe('failed');
+  });
+});
+
+describe('afterRegisterAcceptPending — 확정 응답의 acceptPending (2026-12-06)', () => {
+  it('★ 이번에 등록(linked)했고 참일 때만 true', () => {
+    expect(afterRegisterAcceptPending({ kind: 'linked', orgId: 1, orgCode: 'Z01', acceptPending: true })).toBe(true);
+  });
+  it('거짓 · 칸 없음 · 등록 아님이면 false', () => {
+    expect(afterRegisterAcceptPending({ kind: 'linked', orgId: 1, orgCode: 'Z01', acceptPending: false })).toBe(false);
+    expect(afterRegisterAcceptPending({ kind: 'linked', orgId: 1, orgCode: 'Z01' })).toBe(false);
+    expect(afterRegisterAcceptPending({ kind: 'already', orgId: 1 })).toBe(false);
+    expect(afterRegisterAcceptPending({ kind: 'pending', reason: 'x' })).toBe(false);
+    expect(afterRegisterAcceptPending(null)).toBe(false);
   });
 });
 

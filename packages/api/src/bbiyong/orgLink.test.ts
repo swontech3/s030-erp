@@ -76,7 +76,7 @@ function orgAdapter(duplicates: readonly string[] = []): BbiyongOrg & { requests
       if (duplicates.includes(req.orgCode)) return { kind: 'duplicate_code', orgCode: req.orgCode };
       nextId += 1;
       // ★ 대표 회원번호(규경 2026-10-05). 등록 응답만이 주는 값이다 — 여기서도 준다.
-      return { kind: 'created', orgId: nextId, orgCode: req.orgCode, memberId: 95_000 + nextId };
+      return { kind: 'created', orgId: nextId, orgCode: req.orgCode, memberId: 95_000 + nextId, acceptPending: false };
     },
   };
 }
@@ -137,6 +137,17 @@ describe('linkOrg — ① 채번', () => {
   });
 });
 
+describe('linkOrg — 수락 대기(2026-12-06)', () => {
+  it('★ 등록 응답의 acceptPending 을 linked 결과에 그대로 싣는다(참 · 거짓)', async () => {
+    for (const acceptPending of [true, false]) {
+      const s = store({ company: COMPANY, takenCodes: [] });
+      const org = createOnly(async (req) => ({ kind: 'created', orgId: 1, orgCode: req.orgCode, memberId: 95_001, acceptPending }));
+      const out = await linkOrg(s, org, 'token');
+      expect(out).toEqual({ kind: 'linked', orgId: 1, orgCode: 'Z01', acceptPending });
+    }
+  });
+});
+
 describe('linkOrg — ② 중복이면 다음 번호', () => {
   it('★ Z01 이 중복이면 Z02 로 다시 시도한다', async () => {
     const s = store({ company: COMPANY, takenCodes: [] });
@@ -144,7 +155,7 @@ describe('linkOrg — ② 중복이면 다음 번호', () => {
 
     const out = await linkOrg(s, org, 'token');
 
-    expect(out).toEqual({ kind: 'linked', orgId: 5001, orgCode: 'Z02' });
+    expect(out).toEqual({ kind: 'linked', orgId: 5001, orgCode: 'Z02', acceptPending: false });
     expect(org.requests.map((r) => r.orgCode)).toEqual(['Z01', 'Z02']);
     // ★ 저장되는 것은 **성공한** 코드다.
     expect(s.linked).toEqual([{ orgId: 5001, orgCode: 'Z02', repMemberId: 100_001 }]);
@@ -216,7 +227,7 @@ describe('linkOrg — ③ 요청 본문', () => {
     const org: BbiyongOrg = createOnly(
       async (req) => {
         captured.push({ ...req });
-        return { kind: 'created', orgId: 1, orgCode: req.orgCode, memberId: 95_001 };
+        return { kind: 'created', orgId: 1, orgCode: req.orgCode, memberId: 95_001, acceptPending: false };
       },
     );
 
@@ -338,7 +349,7 @@ describe('linkOrg — ⑥ 토큰 만료는 재발급으로 이어진다', () => 
       받은토큰.push(accessToken);
       // 첫 호출은 401 — 삐용이 만료된 토큰을 거부한 모양이다.
       if (받은토큰.length === 1) throw new BbiyongTokenExpiredError('삐용 회사 등록이 401');
-      return { kind: 'created', orgId: 7001, orgCode: req.orgCode, memberId: 95_001 };
+      return { kind: 'created', orgId: 7001, orgCode: req.orgCode, memberId: 95_001, acceptPending: false };
     });
 
     const result = await withFreshAccess(ts, { reIssue: async () => 'fresh-access' }, (token) =>
@@ -349,7 +360,7 @@ describe('linkOrg — ⑥ 토큰 만료는 재발급으로 이어진다', () => 
     expect(ts.saved).toEqual(['fresh-access']);
     expect(받은토큰).toEqual(['old-access', 'fresh-access']);
     // 결과는 성공이다 — 대기로 떨어지지 않는다.
-    expect(result).toEqual({ kind: 'linked', orgId: 7001, orgCode: 'Z01' });
+    expect(result).toEqual({ kind: 'linked', orgId: 7001, orgCode: 'Z01', acceptPending: false });
     expect(s.pending).toEqual([]);
   });
 

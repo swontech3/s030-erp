@@ -61,3 +61,28 @@ export async function stageThenSave<F, T>(args: {
   // ★ 저장이 실패하면 올린 파일은 **서버가** 지운다(트랜잭션 실패와 같은 자리). 여기서 또 지우지 않는다.
   return args.save({ tokens, newCompanyKey });
 }
+
+/**
+ * ★ 2026-12-06 (erp-accept-pending) 계약확정 응답 뒤 안내 창 — 폼을 다시 그리기 전에(확정이면 key 가 바뀌어 배너가 사라진다)
+ *   공통 Dialog 로 알리고 [확인] 이면 지금처럼 확정 화면으로 간다.
+ *   - 에스원 첫 등록 응답이 수락 대기(`acceptPending`)
+ *   - 에스원 회사 정보 반영 실패(`companySync.kind === 'failed'`) — 문구는 계약 폼 배너 그대로
+ *   둘 다 아니면 null(창 없음).
+ */
+export const ACCEPT_PENDING_MESSAGE =
+  '대표 이메일이 다른 회사에서 쓰이고 있어 그 이메일로 수락 메일을 보냈습니다. 수락 전에는 이 회사로 로그인할 수 없습니다.';
+
+export interface ConfirmNotices {
+  acceptPending: boolean;
+  /** 회사 정보 반영 실패 사유 — 없으면 null */
+  companySyncFailed: string | null;
+}
+
+export function confirmNoticesOf(res: {
+  acceptPending?: boolean | null;
+  companySync?: { kind: 'ok' } | { kind: 'failed'; reason: string } | null;
+}): ConfirmNotices | null {
+  const acceptPending = res.acceptPending === true;
+  const companySyncFailed = res.companySync?.kind === 'failed' ? res.companySync.reason : null;
+  return acceptPending || companySyncFailed !== null ? { acceptPending, companySyncFailed } : null;
+}
