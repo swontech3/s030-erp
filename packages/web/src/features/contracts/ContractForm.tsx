@@ -184,6 +184,9 @@ export interface MemberResponse {
 
 type Mode = 'create' | 'draft' | 'confirmed' | 'terminated' | 'cancelled';
 
+/** [이전] 이 늘 가는 곳 — 입주사·계약 목록 */
+const TENANT_LIST_PATH = '/tenants/contracts';
+
 /**
  * Navigation API 중 [이전] 이 쓰는 부분만. `lib.dom` 에 아직 없어서 여기서 좁게 적는다.
  *
@@ -998,15 +1001,15 @@ export function ContractForm({
     });
 
   /**
-   * [이전] — **온 곳으로 되돌아간다.**
+   * [이전] — **늘 입주사·계약 목록(`/tenants/contracts`)으로 간다.** 계약 상세 · 신규 등록 · 재계약 같은 단추다.
    *
-   * 늘 `/tenants/contracts` 로 밀어 넣으면 호실 현황이나 대시보드에서 계약을 연
-   * 운영자가 엉뚱한 화면에 떨어진다. 그래서 히스토리를 한 칸 뒤로 간다.
+   * ★ 2026-12-06 (erp-contract-back-list) — 예전에는 히스토리를 한 칸 뒤로 가서(`router.back()`),
+   *   청구 · 수납 등에서 연 계약의 [이전] 이 그 화면으로 돌아갔다. 이제 어디서 왔든 목록이다.
    *
-   * ★★ 다만 **되돌아갈 곳이 있을 때만**이다. 주소를 직접 치거나 새 탭으로 연 계약에서
-   *    `back()` 을 부르면 이 앱 바깥(빈 탭·다른 사이트)으로 나가 버린다. 그때는
-   *    입주사 목록으로 보내되 **그 입주사가 골라진 채로**(`?companyId=`) 연다 —
-   *    목록 맨 위로 떨어뜨리면 방금 보던 회사를 다시 찾아야 한다.
+   * ★★ 바로 앞 화면이 그 목록이면 한 칸 뒤로 간다 — 목록은 검색 조건(`?chips=` · 회사명 · 대표자명)과
+   *    고른 회사를 자기 주소에 적어 두므로(`TenantContractsView` · replaceState) 넘어올 때 값 그대로 돌아간다.
+   *    그 밖(청구 · 수납 등 다른 화면에서 왔거나 주소를 직접 치거나 새 탭)은 **그 계약의 회사를 골라 둔** 목록으로
+   *    연다(목록의 `?companyId=` 그대로). 회사가 없으면(신규 등록) 목록 처음 상태다.
    *
    * ★ 판정은 Navigation API 다. `history.length` 로는 알 수 없다 — 새 탭에서도 1 이
    *   아닐 수 있고, 앱 안에서 몇 번 움직였는지와 무관하다(실제로 확인했다).
@@ -1017,12 +1020,16 @@ export function ContractForm({
     const nav = (window as unknown as { navigation?: NavigationLike }).navigation;
     const here = nav?.currentEntry?.index ?? -1;
     const prev = here > 0 ? nav?.entries?.()[here - 1] : undefined;
-    if (typeof prev?.url === 'string' && prev.url.startsWith(window.location.origin)) {
+    if (
+      typeof prev?.url === 'string' &&
+      prev.url.startsWith(window.location.origin) &&
+      new URL(prev.url).pathname === TENANT_LIST_PATH
+    ) {
       router.back();
       return;
     }
     const target = contract?.companyId ?? renewal?.companyId ?? companyId ?? null;
-    router.push(target ? `/tenants/contracts?companyId=${encodeURIComponent(target)}` : '/tenants/contracts');
+    router.push(target ? `${TENANT_LIST_PATH}?companyId=${encodeURIComponent(target)}` : TENANT_LIST_PATH);
   };
 
   const onAction = (key: ActionKey) => {
