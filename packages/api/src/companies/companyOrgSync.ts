@@ -17,6 +17,7 @@
 import type { ErpSession } from '@swonbiz/shared';
 import { bbiyongOrg } from '../bbiyong/index.ts';
 import type { BbiyongOrg, BbiyongOrgPatch } from '../bbiyong/types.ts';
+import type { OrgLinkResult } from '../bbiyong/orgLink.ts';
 import { callBbiyong } from '../session/bbiyongToken.ts';
 
 /** 보내는 칸 — ERP 회사 표(`tb_s080_companies`)의 값 그대로(번호는 저장 모양). */
@@ -81,4 +82,35 @@ export async function pushCompanyOrg(
     console.error(`[bbiyong] 입주사 회사 수정 중 예기치 못한 실패 orgCode=${orgCode}: ${(err as Error).message}`);
     return { kind: 'failed', reason: UNREACHABLE };
   }
+}
+
+/**
+ * ★ 2026-12-05 첫 등록 뒤 사업자 정보 — 에스원 등록(`erp-register-org`)은 사업자번호 · 법인번호 · 업태 · 종목을
+ * 받지 않는다(보내도 버린다, 에스원 수정 방 답). 그래서 등록이 성공한 뒤 같은 흐름에서 회사 수정을 한 번 더 부른다.
+ *
+ *   · 칸 고르기 · 번호 모양은 `companyOrgPatchOf` 그대로다 — 값이 있는 칸만, 번호는 숫자만. 실을 칸이 없으면 부르지 않는다(null)
+ *   · 회사명은 싣지 않는다 — 방금 등록이 보냈다. 실으면 넷이 다 비어도 늘 부르게 된다
+ *   · 실패해도 던지지 않고 등록 · 연동 상태는 그대로다. 결과는 확정 응답의 `companySync` 로만 알리고,
+ *     다시 보내는 길은 지금처럼 계약 폼 [저장]이다(이 파일 머리말)
+ */
+export function pushBizInfoAfterRegister(
+  session: ErpSession,
+  orgCode: string,
+  company: CompanyOrgValues,
+  via?: Parameters<typeof pushCompanyOrg>[3],
+): Promise<CompanyOrgSyncResult | null> {
+  return pushCompanyOrg(session, orgCode, { ...company, companyName: null }, via);
+}
+
+/**
+ * ★ 2026-12-05 확정 응답의 `companySync` — 섹션 1 저장으로 보낸 회사 수정 결과가 있으면 그것, 없고 이번 확정이
+ *   에스원 첫 등록(`linked`)이면 등록 뒤 사업자 정보 수정 결과(`registerOrg.ts`). 화면은 지금 배너 그대로 실패 사유를 띄운다.
+ *   ★ 실패해도 등록 · 연동 상태는 그대로다(`bbiyong` 은 `linked`).
+ */
+export function afterRegisterSync(
+  pushed: CompanyOrgSyncResult | null,
+  bbiyong: OrgLinkResult | null,
+): CompanyOrgSyncResult | null {
+  if (pushed) return pushed;
+  return bbiyong?.kind === 'linked' ? (bbiyong.companySync ?? null) : null;
 }

@@ -30,7 +30,7 @@
  * ★ 잠금을 풀기 전에 **저장하고 새로고침해서 값이 남는지** 먼저 확인한다.
  *   "화면이 정상으로 보이는 것"과 "값이 남는 것"은 다른 문제다.
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { editableSections } from '@swonbiz/shared/domain/contract-status';
@@ -52,7 +52,7 @@ import {
 } from '@swonbiz/shared/domain/contract-renewal';
 import type { SpaceHolder } from '@swonbiz/shared/domain/space-occupancy';
 import { billingHref } from '@/features/billing/billing-model';
-import { SectionDocs, SECTION_DOCS_ID } from './SectionDocs';
+import { ContractAttach, type AttachDraft, type OtherDraft } from './ContractAttach';
 import {
   RequestFailed,
   SESSION_LOST_MESSAGE,
@@ -268,6 +268,9 @@ const ACTIONS: Record<Mode, readonly ActionKey[]> = {
 const RENEWAL_ACTIONS: readonly ActionKey[] = ['back', 'confirm'];
 
 type ActionKey = 'back' | 'cancel' | 'draftSave' | 'confirm' | 'docs' | 'terminate' | 'save';
+
+/** ★ 2026-12-05 저장 단추들 — [첨부파일 (n)] 이 이 중 첫 단추 바로 왼쪽에 선다 */
+const SAVE_KEYS: readonly ActionKey[] = ['draftSave', 'confirm', 'save'];
 
 /**
  * ★ `status` 가 있는 버튼은 **문구를 코드 테이블에서 가져온다**(`CONTRACT_ST`).
@@ -485,8 +488,8 @@ export function ContractForm({
        첨부 기록을 먼저 쓰고 서류를 보므로(2026-12-05 `saveAll`), 서버가 볼 때는 이미 붙어 있다. 안 세면
        방금 고른 파일을 두고 「없습니다」라고 말하게 된다. */
   const [attachedDocs, setAttachedDocs] = useState<FilePurpose[]>([]);
-  /** [계약확정] 을 눌러 막힌 적이 있는가. 누르기 전에는 빨간 안내를 띄우지 않는다. */
-  const [docsChecked, setDocsChecked] = useState(false);
+  /** ★ 2026-12-05 새로 더한 첨부 「기타」 줄(서류 이름 + 파일) — [저장] 때 올린다(공통 첨부 창 `ContractAttach`) */
+  const [otherDocs, setOtherDocs] = useState<OtherDraft[]>([]);
 
   const docsMissingText = missingDocsMessage(companyState.memberType, [
     ...attachedDocs,
@@ -700,8 +703,15 @@ export function ContractForm({
   }
 
   /** 붙들고 있는 첨부 한 장을 저장소에만 올린다(`POST /api/contracts/files` — DB 는 쓰지 않는다). */
-  async function stageDoc(purpose: FilePurpose, file: File, newCompanyKey: string | null): Promise<StagedUpload> {
+  async function stageDoc(
+    purpose: FilePurpose,
+    file: File,
+    newCompanyKey: string | null,
+    docName: string | null,
+  ): Promise<StagedUpload> {
     const query = new URLSearchParams({ purpose, memberType: companyState.memberType });
+    // ★ 2026-12-05 「기타」만 서류 이름을 싣는다 — 서버가 다시 본다(`rejectDocName`)
+    if (docName !== null) query.set('docName', docName);
     // ★ 이미 있는 입주사면 그 회사 자리, 첫 등록이면 건물(섹션 2)의 운영사 자리 — 회사번호는 서버가 미리 정한다.
     if (companyIdNow) query.set('companyId', companyIdNow);
     else if (newCompanyKey) query.set('newCompanyKey', newCompanyKey);
@@ -738,12 +748,16 @@ export function ContractForm({
   async function saveAll(next: 'draft' | 'confirmed' | 'tenant') {
     const { ownerEmail, body: company } = tenantBody();
     const kept = keptMembers(ownerEmail);
-    const files = Object.entries(pendingDocs) as [FilePurpose, File][];
+    const files: [FilePurpose, File, string | null][] = [
+      ...(Object.entries(pendingDocs) as [FilePurpose, File][]).map(([p, f]): [FilePurpose, File, string | null] => [p, f, null]),
+      // ★ 2026-12-05 새 「기타」 — 서류 이름과 함께(파일이 있는 줄만)
+      ...otherDocs.flatMap((o): [FilePurpose, File, string | null][] => (o.file ? [['OTHER', o.file, o.docName]] : [])),
+    ];
     let data: Awaited<ReturnType<typeof send>>;
     try {
       data = await stageThenSave({
         files,
-        stage: ([purpose, file], key) => stageDoc(purpose, file, key),
+        stage: ([purpose, file, docName], key) => stageDoc(purpose, file, key, docName),
         discard: async (tokens) => {
           await fetch('/api/contracts/files/discard', {
             method: 'POST',
@@ -794,6 +808,7 @@ export function ContractForm({
     applySavedMembers(kept, data);
     applyLink(data);
     setPendingDocs({});
+    setOtherDocs([]);
     setRemovedDocs([]);
     setDocsReload((n) => n + 1);
     const id = data.contractId ?? contractIdNow;
@@ -938,12 +953,9 @@ export function ContractForm({
     if (blockOnMissing(missing)) return;
     if (blockOnFreeMonths()) return;
     if (docsMissingText) {
-      setDocsChecked(true);
+      // ★ 2026-12-05 — 첨부 서류 섹션이 없어졌다. 빠진 서류는 머리말의 빨간 줄과 [첨부파일 (n)] 의 붉은 점이 알린다.
       setSaveError(docsMissingText);
       setInvalid([]);
-      requestAnimationFrame(() => {
-        document.getElementById(SECTION_DOCS_ID)?.scrollIntoView({ block: 'start' });
-      });
       return;
     }
     setConfirmKind('confirm');
@@ -1046,6 +1058,31 @@ export function ContractForm({
     }
   };
 
+  /** ★ 2026-12-05 [첨부파일 (n)] + 첨부파일 popup(공통 부품) — 예전 「첨부 서류」 섹션 자리 */
+  const attachDraft: AttachDraft = { pending: pendingDocs, others: otherDocs, removed: removedDocs };
+  const attachButton = (
+    <ContractAttach
+      // ★ 저장한 뒤 다시 그려 첨부 목록을 새로 받는다
+      key={docsReload}
+      companyId={companyIdNow}
+      memberType={companyState.memberType}
+      readOnly={frozen}
+      busy={busy}
+      value={attachDraft}
+      onCommit={(next, bizReg) => {
+        setPendingDocs(next.pending);
+        setOtherDocs(next.others);
+        setRemovedDocs(next.removed);
+        const applied = bizReg ? applyBizReg(bizReg) : 0;
+        if (applied > 0) notify(`${applied}개 항목을 불러왔습니다. 확인해 주세요 · 저장할 때 함께 첨부됩니다`);
+        else if (bizReg) notify('읽어 낸 항목이 없습니다. 저장할 때 함께 첨부됩니다');
+      }}
+      onAttached={setAttachedDocs}
+      missingRequired={docsMissingText !== null}
+      onNotify={notify}
+    />
+  );
+
   return (
     <div className={styles.page}>
       <div className={styles.pageHead}>
@@ -1101,9 +1138,13 @@ export function ContractForm({
             ) : null}
           </div>
           <div className={styles.headActions}>
-            {(renewal ? RENEWAL_ACTIONS : ACTIONS[mode]).map((key) => {
+            {(renewal ? RENEWAL_ACTIONS : ACTIONS[mode]).map((key, i, keys) => {
               const def = ACTION_DEFS[key];
               return (
+                <Fragment key={key}>
+                {/* ★ 2026-12-05 [첨부파일 (n)] — 저장 단추([임시저장] · [계약확정] · [저장]) 중 첫 단추 바로 왼쪽.
+                    저장 단추가 없는 화면(종료 · 취소)은 맨 끝 · 보기만 */}
+                {key === keys.find((k) => SAVE_KEYS.includes(k)) ? attachButton : null}
                 <Button
                   key={key}
                   type="button"
@@ -1115,6 +1156,8 @@ export function ContractForm({
                 >
                   {def.status ? contractStatusName(statusNames, def.status) : def.label}
                 </Button>
+                {i === keys.length - 1 && !keys.some((k) => SAVE_KEYS.includes(k)) ? attachButton : null}
+                </Fragment>
               );
             })}
           </div>
@@ -1206,40 +1249,6 @@ export function ContractForm({
             onStub={notify}
           />
 
-          {/*
-            ══════════════════════════════════════════════════════════════════
-            ★★ 첨부 서류가 **여기** 있다 — 시안은 맨 아래였다(§J-1)
-            ══════════════════════════════════════════════════════════════════
-            사업자등록증을 올리면 그 업로드가 판독까지 해서 **바로 위 섹션 1 을 채운다**
-            (`applyBizReg`). 맨 아래에 두면 올린 뒤 화면 끝에서 맨 위로 되돌아가
-            무엇이 채워졌는지 확인해야 한다. 첨부는 회사 서류이지 계약 서류도 아니다.
-
-            ★ **번호는 그대로 4 다.** 바뀐 것은 보이는 자리뿐이고,
-              `SECTION_SAVEABLE`·`editableSections`·계약서 출력은 손대지 않았다.
-            ★ 첨부는 제 저장 경로가 있다(CONT-17). 폼의 [저장] 과 무관하게 즉시 올라가므로
-              `SECTION_SAVEABLE[4]` 의 잠금 안내를 쓰지 않는다.
-            ★ `companyId` 가 없으면(아직 저장 안 된 신규) 섹션이 스스로 그 사정을 말한다.
-          */}
-          <SectionDocs
-            // ★ 저장한 뒤 다시 그려 첨부 목록을 새로 받는다(2026-12-05 — 첨부도 저장 요청 하나에 들어간다)
-            key={docsReload}
-            companyId={companyIdNow}
-            memberType={companyState.memberType}
-            // ★ 「규칙 밖」 서류의 이유 한 줄에 쓴다. 코드가 아니라 표시명이 필요하다.
-            memberTypeName={memberTypeName}
-            disabled={frozen}
-            // ★ 재계약에는 [임시저장] 이 없다 — 안내 문구가 그걸 따라간다.
-            draftable={!renewal}
-            onNotify={notify}
-            onBizReg={applyBizReg}
-            pending={pendingDocs}
-            onPending={setPendingDoc}
-            removed={removedDocs}
-            onRemove={removeDoc}
-            onAttached={setAttachedDocs}
-            // ★ 누르기 전에는 띄우지 않는다. 폼을 열자마자 빨간 줄이 있으면 읽히지 않는다.
-            alert={docsChecked ? docsMissingText : null}
-          />
 
           <SectionContract
             items={items}

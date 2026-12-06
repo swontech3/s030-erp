@@ -49,6 +49,8 @@ export interface FileRow {
   file_size: number | null;
   mime_type: string | null;
   created_at: Date;
+  /** ★ 2026-12-05 서류 이름 — 「기타」(OTHER)만 사람이 적은 이름, 다른 종류는 null(건물 · 층 응답은 이 칸을 쓰지 않는다) */
+  doc_name?: string | null;
 }
 
 /**
@@ -64,7 +66,7 @@ export interface FileTarget {
 export const companyTarget = (companyId: string): FileTarget => ({ type: 'COMPANY', id: companyId });
 
 const COLUMNS = `id, target_type, target_id, file_purpose, original_name,
-            storage_path, file_size, mime_type, created_at`;
+            storage_path, file_size, mime_type, created_at, doc_name`;
 
 /**
  * 한 대상의 첨부 전부.
@@ -78,7 +80,7 @@ export async function listFiles(client: ScopedClient, target: FileTarget): Promi
     `SELECT ${COLUMNS}
        FROM public.tb_cm_file
       WHERE target_type = $1 AND target_id = $2
-      ORDER BY file_purpose`,
+      ORDER BY file_purpose, created_at, id`,
     [target.type, target.id],
   );
   return rows;
@@ -151,6 +153,7 @@ export async function replaceFile(
     [input.target.type, input.target.id, input.purpose],
   );
 
+  // ★ 2026-12-05 — 이 INSERT 는 `doc_name` 을 쓰지 않는다(늘 null · 법무 정관 · 건물 · 층 첨부도 이 함수다). 「기타」는 `addFile`.
   await q(
     client,
     `INSERT INTO public.tb_cm_file
@@ -172,6 +175,48 @@ export async function replaceFile(
   );
 
   return { previous: removed[0] ?? null };
+}
+
+/**
+ * ★ 2026-12-05 「기타」 — **앞 파일을 지우지 않고 더한다**(한 회사에 여러 개 쌓인다).
+ *   유일 인덱스가 COMPANY+OTHER 를 빼 두었다(`scripts/oneoff/2026-12-05-cm-file-doc-name.mjs`).
+ *   서류 이름은 부르는 쪽이 검사해 넘긴다(shared `rejectDocName` · `docNameFor`).
+ */
+export async function addFile(
+  client: ScopedClient,
+  input: {
+    target: FileTarget;
+    purpose: string;
+    fileId: string;
+    originalName: string;
+    storagePath: string;
+    mimeType: string;
+    size: number;
+    operatorId: number;
+    createdBy: string | null;
+    docName: string | null;
+  },
+): Promise<void> {
+  await q(
+    client,
+    `INSERT INTO public.tb_cm_file
+       (id, target_type, target_id, file_purpose, original_name,
+        storage_path, file_size, mime_type, operator_id, created_by, doc_name)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+    [
+      input.fileId,
+      input.target.type,
+      input.target.id,
+      input.purpose,
+      input.originalName,
+      input.storagePath,
+      input.size,
+      input.mimeType,
+      input.operatorId,
+      input.createdBy,
+      input.docName,
+    ],
+  );
 }
 
 /** 지운다. 실제로 지워졌는지(1행) 돌려준다 — 0행이면 남의 것이거나 이미 없다. */

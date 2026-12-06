@@ -49,6 +49,8 @@ function store(
 interface Seen {
   orgCode: string;
   orgName: string;
+  memberName: string;
+  ceoName: string;
   hpNo: string;
   moduleCodes: readonly string[];
 }
@@ -66,6 +68,8 @@ function orgAdapter(duplicates: readonly string[] = []): BbiyongOrg & { requests
       requests.push({
         orgCode: req.orgCode,
         orgName: req.orgName,
+        memberName: req.memberName,
+        ceoName: req.ceoName,
         hpNo: req.hpNo,
         moduleCodes: req.moduleCodes,
       });
@@ -176,6 +180,26 @@ describe('linkOrg — ③ 요청 본문', () => {
     await linkOrg(s, org, 'token');
     // 2026-10-01 전까지는 빈 배열이었다(회신 2 — ERP 서비스 5종이 use_yn='N' 이었다).
     expect(org.requests[0]!.moduleCodes).toEqual(['OFFICE', 'AUTHZ']);
+  });
+
+  it('★ 2026-12-05 ERP 대표자명을 대표자(ceoName) · 운영자(memberName) 두 칸에 같이 싣는다 — 앞뒤 공백은 뗀다', async () => {
+    const s = store({ company: { ...COMPANY, ceoName: '  최현수 ' }, takenCodes: [] });
+    const org = orgAdapter();
+
+    await linkOrg(s, org, 'token');
+    expect(org.requests[0]!.ceoName).toBe('최현수');
+    expect(org.requests[0]!.memberName).toBe('최현수');
+  });
+
+  it('★ 2026-12-05 등록 뒤 ERP 에 남기는 것은 단체 번호 · 코드 · 대표 회원번호뿐이다 — ERP 대표자명을 덮지 않는다', async () => {
+    const company = { ...COMPANY, ceoName: '최현수' };
+    const s = store({ company, takenCodes: [] });
+    const org = orgAdapter();
+
+    await linkOrg(s, org, 'token');
+    expect(s.linked).toHaveLength(1);
+    expect(Object.keys(s.linked[0]!).sort()).toEqual(['orgCode', 'orgId', 'repMemberId']);
+    expect(company.ceoName).toBe('최현수');
   });
 
   it('★ 휴대전화는 숫자만 보낸다', async () => {

@@ -46,6 +46,9 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { randomUUID } from 'node:crypto';
 import {
+  docNameFor,
+  isStackedPurpose,
+  rejectDocName,
   rejectUpload,
   storagePathFor,
   type FilePurpose,
@@ -102,6 +105,8 @@ function toFile(row: FileRow, url: string | null) {
     fileSize: row.file_size,
     mimeType: row.mime_type,
     createdAt: row.created_at,
+    /** ★ 2026-12-05 서류 이름 — 「기타」(OTHER)만 사람이 적은 이름, 다른 종류는 null */
+    docName: row.doc_name ?? null,
     /**
      * ★ **만료된다.** 화면은 이 값을 저장하지 않고 그때그때 다시 받는다.
      *   DB 에도 없다(020 이 `storage_url` 컬럼을 지웠다).
@@ -157,6 +162,11 @@ export function registerFileRoutes(app: FastifyInstance): void {
       }
 
       const purpose = req.query.purpose ?? '';
+      // ★ 2026-12-05 — 「기타」는 여러 개 쌓이는 종류라 이 길(같은 종류를 바꿔치우는 바로 올리기)로 받지 않는다.
+      //   받으면 앞의 기타 전부가 지워진다(`replaceFile`). 계약 폼은 이 길을 쓰지 않는다 — `POST /contracts/files`.
+      if (isStackedPurpose(purpose)) {
+        return reply.code(400).send({ error: 'invalid_request', message: '기타 서류는 계약 폼 [저장] 때 함께 올립니다' });
+      }
       const mimeType = (req.headers['content-type'] ?? '').split(';')[0]?.trim() ?? '';
       const originalName = readFileName(req.headers['x-file-name']);
       if (!originalName) {
@@ -353,7 +363,15 @@ export function registerFileRoutes(app: FastifyInstance): void {
      여기로 먼저 올리고(DB 는 쓰지 않는다), 받은 표를 계약 저장 요청에 실어 보낸다 — 기록은 그 트랜잭션이 쓴다
      (`contracts/stagedFiles.ts` 머리말). 판독(OCR)은 하지 않는다 — 고를 때 `POST /contracts/ocr-biz-reg` 가 했다. */
   app.post<{
-    Querystring: { purpose?: string; companyId?: string; buildId?: string; newCompanyKey?: string; memberType?: string };
+    Querystring: {
+      purpose?: string;
+      companyId?: string;
+      buildId?: string;
+      newCompanyKey?: string;
+      memberType?: string;
+      /** ★ 2026-12-05 서류 이름 — 「기타」(OTHER)만 · 꼭 있어야 한다 */
+      docName?: string;
+    };
   }>('/contracts/files', async (req, reply) => {
     const blocked = assertOperator(req, reply);
     if (blocked) return blocked;
@@ -371,7 +389,9 @@ export function registerFileRoutes(app: FastifyInstance): void {
       return reply.code(400).send({ error: 'invalid_request', message: '파일 이름이 없습니다' });
     }
     // ★ 화면의 지금 회원구분으로 먼저 거른다. 저장 트랜잭션이 **저장된** 회원구분으로 다시 거른다(`writeStagedFiles`).
-    const reason = rejectUpload({ purpose, mimeType, size: body.length, memberType: req.query.memberType ?? '' });
+    const reason =
+      rejectUpload({ purpose, mimeType, size: body.length, memberType: req.query.memberType ?? '' }) ??
+      rejectDocName(purpose, req.query.docName);
     if (reason) return reply.code(400).send({ error: 'invalid_request', message: reason });
 
     const session = requireSession(req);
@@ -447,6 +467,7 @@ export function registerFileRoutes(app: FastifyInstance): void {
         originalName,
         storagePath,
         issuedAt: Date.now(),
+        docName: docNameFor(purpose, req.query.docName),
       }),
       /** 첫 등록일 때만 — 다음 파일 · 저장 요청이 다시 보낸다 */
       newCompanyKey: target.key,

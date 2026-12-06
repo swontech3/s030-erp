@@ -428,6 +428,7 @@ export class HttpBbiyongOrg implements BbiyongOrg {
         orgName: req.orgName,
         orgCode: req.orgCode,
         memberName: req.memberName,
+        ceoName: req.ceoName,
         hpNo: req.hpNo,
         email: req.email,
         countryCode: req.countryCode,

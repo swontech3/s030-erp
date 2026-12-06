@@ -213,7 +213,7 @@ describe('MockBbiyongOrg — 단체 조회', () => {
   it('이 프로세스가 등록한 회사는 등록 때 보낸 모듈로 거른다', async () => {
     const mock = new MockBbiyongOrg();
     await mock.createOrg(
-      { orgCode: 'Z04', orgName: '사무실회사', memberName: '김대표', hpNo: '01000000002', email: 'o@p.q',
+      { orgCode: 'Z04', orgName: '사무실회사', memberName: '김대표', ceoName: '김대표', hpNo: '01000000002', email: 'o@p.q',
         countryCode: 'KR', moduleCodes: ['OFFICE', 'AUTHZ'] },
       't',
     );
@@ -249,12 +249,14 @@ describe('MockBbiyongOrg — 단체 조회', () => {
   it('★ 이 프로세스가 만든 회사도 나온다 · 모의 계정 코드는 「이미 있음」', async () => {
     const mock = new MockBbiyongOrg();
     const req: Parameters<MockBbiyongOrg['createOrg']>[0] = {
-      orgCode: 'Z03', orgName: '새회사', memberName: '김대표', hpNo: '01000000000', email: 'a@b.c',
+      orgCode: 'Z03', orgName: '새회사', memberName: '김대표', ceoName: '김대표', hpNo: '01000000000', email: 'a@b.c',
       countryCode: 'KR', moduleCodes: ['OFFICE'],
     };
     await mock.createOrg(req, 't');
     const listed = await mock.listOrgs({ name: '새회사' }, 't');
     expect(listed.kind === 'ok' && listed.value.map((o) => o.orgCode)).toEqual(['Z03']);
+    // ★ 2026-12-05 대표자 = 등록 때 보낸 ceoName(실연동 명세 116 과 같게)
+    expect(listed.kind === 'ok' && listed.value[0]?.repName).toBe('김대표');
 
     const dup = await mock.createOrg({ ...req, orgCode: 'Z99' }, 't');
     expect(dup.kind).toBe('duplicate_code');
@@ -268,7 +270,7 @@ describe('MockBbiyongOrg — 단체 조회', () => {
   it('★ Z 아닌 단체는 삐용 화면에서 등록된다 — ERP 등록 주소는 Z 만(회신 2026-10-14)', async () => {
     const mock = new MockBbiyongOrg();
     const out = await mock.createOrg(
-      { orgCode: 'A05', orgName: '바깥회사', memberName: '박대표', hpNo: '01000000001', email: 'x@y.z',
+      { orgCode: 'A05', orgName: '바깥회사', memberName: '박대표', ceoName: '박대표', hpNo: '01000000001', email: 'x@y.z',
         countryCode: 'KR', moduleCodes: ['OFFICE'] },
       't',
     );
