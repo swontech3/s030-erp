@@ -16,7 +16,7 @@ import type { SettleStatusCode, SettleTypeCode } from '@swonbiz/shared/domain/se
 import { displayInvoiceStatus, type DisplayStatus } from '@swonbiz/shared/domain/invoice-status';
 import { localDayOf, summarizeInvoices, type InvoiceSummary } from '@swonbiz/shared/domain/invoice-summary';
 import { DISPLAY_STATUS_LABEL, invoiceItemLabel, payStCodeOf } from '@swonbiz/shared/domain/billing-list';
-import type { DepositEntryKind } from '@swonbiz/shared/domain/deposit-ledger';
+import { DEPOSIT_ENTRY_LABEL, type DepositEntryKind } from '@swonbiz/shared/domain/deposit-ledger';
 
 /** 청구 목록 한 줄 — `GET /billing/invoices` · `GET /companies/:id/billing` 이 같은 모양이다. */
 export interface BillingItem {
@@ -193,14 +193,16 @@ export function summarize(items: readonly BillingItem[], asOf: Date): BillingSum
  *   company  그 입주사로 거른다(월을 넘기지 않고 전 기간)
  *   tab      'settle' 이면 정산 탭
  *   contract 정산 탭에서 그 계약의 정산 상세를 연다
+ *   contractFilter 청구 · 수납 탭을 그 계약으로 거른다(2026-12-06 · 입주사·계약 계약 줄 [청구]). 정산 탭에는 쓰지 않는다
  *
  * ★ 한 업무는 한 화면에서(CLAUDE.md) — 입주사 청구 탭·계약 폼은 버튼 대신 이 링크를 둔다.
  */
-export function billingHref(p: { tab?: 'settle'; company?: string; contract?: string }): string {
+export function billingHref(p: { tab?: 'settle'; company?: string; contract?: string; contractFilter?: string }): string {
   const sp = new URLSearchParams();
   if (p.tab) sp.set('tab', p.tab);
   if (p.company) sp.set('company', p.company);
   if (p.contract) sp.set('contract', p.contract);
+  if (p.contractFilter) sp.set('contractFilter', p.contractFilter);
   const q = sp.toString();
   return q ? `/billing?${q}` : '/billing';
 }
@@ -297,6 +299,16 @@ export interface ContractDeposit {
   contractId: string;
   balance: number;
   entries: { kind: DepositEntryKind; amount: number; entryOn: string; memo: string }[];
+}
+
+/**
+ * 예치금을 들고 있게 된 날 — 「2026.09.26 받음」(마지막으로 들어온 기록 · 받음 · 이월). 보유액이 0 이면 null.
+ * ★ 2026-12-06 입주사·계약 청구 탭(지움)의 예치금 보유 줄에서 옮겼다 — 청구·수납 오른쪽 상세의 예치금 잔액 옆에 쓴다.
+ */
+export function depositHeldNote(d: ContractDeposit | null | undefined): string | null {
+  if (!d || d.balance <= 0) return null;
+  const lastIn = [...d.entries].reverse().find((e) => e.kind === 'receive' || e.kind === 'carry_in');
+  return lastIn ? `${dotDate(lastIn.entryOn)} ${DEPOSIT_ENTRY_LABEL[lastIn.kind]}` : null;
 }
 
 /** 정산 탭의 한 줄. `amount` 는 양수 = 돌려줄 돈 / 음수 = 받을 돈(순정산금과 같은 부호). */

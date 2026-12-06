@@ -38,7 +38,13 @@ interface Props {
    * 그 계약의 값 — 예치금(장부 잔액, 계약 없는 청구서는 null) · 이용 기간(2026-11-16 목록에서 옮김).
    * 목록 줄에서 넘겨받는다. 목록에 없으면(null) 「—」.
    */
-  contract: { deposit: number | null; usageStart: string | null; usageEnd: string | null } | null;
+  contract: {
+    deposit: number | null;
+    /** 예치금을 들고 있게 된 날 — 「2026.09.26 받음」(보유 중일 때만 · 2026-12-06 옛 입주사 청구 탭에서 옮김). */
+    depositNote?: string | null;
+    usageStart: string | null;
+    usageEnd: string | null;
+  } | null;
   /** 올리면 다시 받는다(버튼 줄 [수납] 뒤). */
   reloadKey: number;
   /** 수납이 바뀌었다 — 왼쪽 목록을 다시 받는다. */
@@ -178,6 +184,8 @@ export function InvoiceDetailPane({ invoiceId, companyName, roomNames, contract,
                 <div className={styles.factKey}>예치금</div>
                 <div className={styles.factValue}>
                   {contract && contract.deposit !== null ? won(contract.deposit) : '—'}
+                  {/* ★ 2026-12-06 받음 · 이월 날짜 — 옛 입주사 청구 탭 예치금 보유 줄의 뒤쪽 그대로(기존 .muted · 다듬기는 디자인 방) */}
+                  {contract?.depositNote ? <span className={styles.muted}> · {contract.depositNote}</span> : null}
                 </div>
               </div>
               <div className={`${styles.fact} ${styles.factRow2} ${styles.factSpan2}`}>
