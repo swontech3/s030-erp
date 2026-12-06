@@ -318,22 +318,25 @@
   color: var(--text-caption);
 }
 
-/* ★ 칸이 좁아(약 90px) 회사명은 줄을 넘긴다 — 잘라 숨기면 카드에 보이던 이름이 안 보인다 */
+/* ★ 2026-12-06 (design-tenant-table) 회사명 · 둘째 줄은 한 줄 — 넘치면 「…」, 전체는 title(대표 정함 · 종전 줄 넘김) */
 .cardName b {
   min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: var(--text-body-size);
   font-weight: 700;
   color: var(--text-heading);
-  word-break: keep-all;
-  overflow-wrap: anywhere;
 }
 
 .cardMeta {
   margin-top: 2px;
   display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: var(--text-micro-size);
   color: var(--text-muted);
-  word-break: keep-all;
 }
 
 /* ── 뱃지 ── */
@@ -447,6 +450,42 @@
   overflow-y: auto;
 }
 
+/*
+ * ★ 2026-12-06 (design-tenant-table) 계약 탭 — 표를 둥근 표 카드에 담는다(청구 탭은 .detailBody 그대로).
+ *   카드 값은 왼쪽 목록 .cards(= ListFrame .list)와 같은 토큰. 바깥 여백 8px · 스크롤은 카드 안 6px 막대 —
+ *   1440 · 사이드바 펼침에서 상세 칸 안 약 685px − 16 − 2 − 6 = 661px ≥ 계약 표 최소 660px(대표 정함).
+ */
+.contractBody {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 8px;
+}
+
+.contractCard {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+
+.contractCard::-webkit-scrollbar {
+  width: 6px;
+}
+
+.contractCard::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 3px;
+}
+
+.contractCard:hover::-webkit-scrollbar-thumb {
+  background: var(--text-caption);
+}
+
 /* ── 「계약 | 청구」 탭 ── 시안 입주사 상세 탭(15px · 선택 시 2px 밑줄)과 같은 모양 ── */
 .tabs {
   flex: 0 0 auto;
@@ -540,6 +579,11 @@
 
 .cell {
   min-width: 0;
+}
+
+/* ★ 2026-12-06 계약일자 · 플랜·호실 본문도 가운데(머리글과 같이 — 대표 정함) */
+.cellCenter {
+  text-align: center;
 }
 
 .term {
