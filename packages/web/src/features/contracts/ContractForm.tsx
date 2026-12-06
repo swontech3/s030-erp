@@ -1211,7 +1211,7 @@ export function ContractForm({
             <div className={styles.linkPending} role="status" data-bbiyong-company-sync="failed">
               <Icon name="circle-alert" size={16} />
               <span>
-                <b>삐용 회사 정보 반영 실패</b> — 입주사 정보는 저장했습니다. {companySyncWarning.replace(/\.\s*$/, '')}. 다시
+                <b>에스원 회사 정보 반영 실패</b> — 입주사 정보는 저장했습니다. {companySyncWarning.replace(/\.\s*$/, '')}. 다시
                 저장하면 다시 보냅니다.
               </span>
             </div>

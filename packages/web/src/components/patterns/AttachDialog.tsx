@@ -3,8 +3,7 @@
 /**
  * 첨부파일 popup — 공통. 여는 단추는 같은 폴더 AttachButton.
  *
- * ★ 2026-12-05 모양만(대표 지시 · 디자인 방). 어느 화면에도 아직 붙지 않았다 — ERP · 법무 방이 붙인다.
- *   계약 등록의 지금 첨부 서류(features/contracts/SectionDocs)는 그대로다.
+ * 계약 등록 화면에서 쓴다(연결은 ERP·법무 방). 서버 · API 는 부르지 않는다.
  *
  * =============================================================================
  * ★★ 서버 · API 를 부르지 않는다 — 값은 받고, 누름은 함수로 돌려준다
@@ -20,8 +19,15 @@
  *   - 옅은 구분선(--border 1px)
  *   - 기타 줄 : [서류 이름 입력칸 40px] [파일 선택 또는 파일 이름] [삭제](줄째 지움) · 아래 [+ 행 추가]
  *   - 줄 안 작은 단추 30px(features/billing BTN_XS 와 같은 값) · 삭제 = 공통 Button danger(회색 테두리 + 붉은 글자)
+ *
+ * ★ 2026-12-05 더함(feature/design-attach-dialog2) — 모두 선택 값, 안 넘기면 전과 똑같이 그린다
+ *   - onViewRequired · onViewOther : 넘기면 줄마다 [보기](30px). 파일 없으면 흐림. readOnly 에서도 눌린다.
+ *     부품은 함수만 부르고 파일을 열지 않는다
+ *   - notice : 본문 맨 위 작은 회색 글(12px). 없으면 자리도 없다
+ *   - required[].optional : true 면 붉은 * 없음(줄은 그대로 고정)
+ *   - others[].locked : true 면 서류 이름을 글자로 · 파일 고르기 없음 · [보기] · [삭제]만
  */
-import { useRef, type CSSProperties } from 'react';
+import { useRef, type CSSProperties, type ReactNode } from 'react';
 import { Button, Dialog, Icon, Input } from '@/components/ds';
 import styles from './Attach.module.css';
 
@@ -36,6 +42,8 @@ export interface AttachRequiredRow {
   name: string;
   /** 고른(또는 이미 붙은) 파일 이름. 없으면 null — [파일 선택] */
   fileName: string | null;
+  /** true 면 필수 아님 — 붉은 * 를 그리지 않는다(줄은 그대로 고정 · 삭제 없음) */
+  optional?: boolean;
 }
 
 /** 기타 서류 한 줄 — 이름은 사람이 적는다 */
@@ -44,6 +52,8 @@ export interface AttachOtherRow {
   /** 서류 이름 입력칸 값 */
   docName: string;
   fileName: string | null;
+  /** true 면 이름 고정 — 서류 이름을 입력칸 대신 글자로, 파일 고르기 없이 [보기] · [삭제]만 */
+  locked?: boolean;
 }
 
 export interface AttachDialogProps {
@@ -82,6 +92,13 @@ export interface AttachDialogProps {
   accept?: string;
   /** popup 폭. 기본 640 */
   width?: number;
+
+  /** 필수 줄 [보기] — 넘기면 줄마다 [보기]. 부품은 이 함수만 부르고 파일을 열지 않는다 */
+  onViewRequired?: (key: string) => void;
+  /** 기타 줄 [보기] — 넘기면 줄마다 [보기] */
+  onViewOther?: (key: string) => void;
+  /** 본문 맨 위 안내(작은 회색 글 12px). 없으면 자리도 없다 */
+  notice?: ReactNode;
 }
 
 export function AttachDialog({
@@ -101,6 +118,9 @@ export function AttachDialog({
   readOnly = false,
   accept,
   width = 640,
+  onViewRequired,
+  onViewOther,
+  notice,
 }: AttachDialogProps) {
   const locked = readOnly || saving;
 
@@ -122,13 +142,15 @@ export function AttachDialog({
         </>
       }
     >
+      {notice ? <div className={styles.notice}>{notice}</div> : null}
+
       {/* ── 필수 줄 — 고정 · 줄 삭제 없음 ── */}
       <div className={styles.group}>
         {required.map((row) => (
           <div key={row.key} className={styles.row}>
             <span className={styles.name} title={row.name}>
               {row.name}
-              <span className={styles.req}>*</span>
+              {row.optional ? null : <span className={styles.req}>*</span>}
             </span>
             <span className={styles.fileSlot}>
               {row.fileName ? (
@@ -145,6 +167,9 @@ export function AttachDialog({
               )}
             </span>
             <span className={styles.actions}>
+              {onViewRequired ? (
+                <ViewButton disabled={!row.fileName} onClick={() => onViewRequired(row.key)} />
+              ) : null}
               <FilePickButton
                 label="바꾸기"
                 accept={accept}
@@ -173,20 +198,26 @@ export function AttachDialog({
         <div className={styles.group}>
           {others.map((row) => (
             <div key={row.key} className={styles.row}>
-              <Input
-                size="sm"
-                aria-label="서류 이름"
-                placeholder="예) 등기부등본, 기존 이용계약서"
-                value={row.docName}
-                disabled={locked}
-                onChange={(e) => onOtherNameChange(row.key, e.target.value)}
-              />
+              {row.locked ? (
+                <span className={styles.name} title={row.docName}>
+                  {row.docName}
+                </span>
+              ) : (
+                <Input
+                  size="sm"
+                  aria-label="서류 이름"
+                  placeholder="예) 등기부등본, 기존 이용계약서"
+                  value={row.docName}
+                  disabled={locked}
+                  onChange={(e) => onOtherNameChange(row.key, e.target.value)}
+                />
+              )}
               <span className={styles.fileSlot}>
                 {row.fileName ? (
                   <span className={styles.fileName} title={row.fileName}>
                     {row.fileName}
                   </span>
-                ) : (
+                ) : row.locked ? null : (
                   <FilePickButton
                     label="파일 선택"
                     accept={accept}
@@ -196,6 +227,9 @@ export function AttachDialog({
                 )}
               </span>
               <span className={styles.actions}>
+                {onViewOther ? (
+                  <ViewButton disabled={!row.fileName} onClick={() => onViewOther(row.key)} />
+                ) : null}
                 <Button
                   type="button"
                   variant="danger"
@@ -226,6 +260,18 @@ export function AttachDialog({
         </Button>
       </div>
     </Dialog>
+  );
+}
+
+/**
+ * [보기] 단추(30px · 보통 단추) — 함수만 부른다(파일을 열지 않는다).
+ * ★ readOnly · 저장 중에도 막지 않는다 — 파일이 없을 때만 흐림
+ */
+function ViewButton({ disabled, onClick }: { disabled: boolean; onClick: () => void }) {
+  return (
+    <Button type="button" variant="ghost" size="sm" style={BTN_XS} disabled={disabled} onClick={onClick}>
+      보기
+    </Button>
   );
 }
 
