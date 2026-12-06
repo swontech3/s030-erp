@@ -72,7 +72,7 @@ import {
 import { listSpaces } from '../db/lookups.ts';
 import { companyTarget, listFiles } from '../db/files.ts';
 import { withCompanyScope, type CompanyScope, type ScopedClient } from '../db/withCompanyScope.ts';
-import { pushCompanyOrg } from '../companies/companyOrgSync.ts';
+import { afterRegisterSync, pushCompanyOrg } from '../companies/companyOrgSync.ts';
 import { removeObject } from '../lib/storage.ts';
 import { openAllStaged, openNewCompanyKey, runStagedSave } from '../contracts/stagedFiles.ts';
 import {
@@ -886,8 +886,9 @@ export function registerContractRoutes(app: FastifyInstance): void {
         bbiyong: bbiyong?.kind ?? null,
         bbiyongReason: bbiyong?.kind === 'pending' ? bbiyong.reason : null,
         companyId,
-        /** 섹션 1 을 저장했을 때 삐용 회사 수정 결과(`PATCH /companies/:id` 와 같은 값). 아니면 null */
-        companySync,
+        /** 섹션 1 을 저장했을 때 삐용 회사 수정 결과(`PATCH /companies/:id` 와 같은 값). 아니면 null
+         *  ★ 2026-12-05 첫 등록이면 등록 뒤 사업자 정보 수정 결과(`afterRegisterSync`) */
+        companySync: afterRegisterSync(companySync, bbiyong),
         /**
          * ★ 직원을 저장했을 때만 — 저장 **직후의** 구성원 목록(화면이 보낸 순서 그대로)과 삐용 미반영 목록.
          *   화면이 새 `memberId` 를 되돌려 넣는다(`PUT /companies/:id/members` 응답과 같은 모양).
@@ -1111,7 +1112,7 @@ export function registerContractRoutes(app: FastifyInstance): void {
         bbiyong: bbiyong?.kind ?? null,
         bbiyongReason: bbiyong?.kind === 'pending' ? bbiyong.reason : null,
         companyId,
-        companySync,
+        companySync: afterRegisterSync(companySync, bbiyong),
         ...(tenant.members
           ? { members: tenant.members.map(toMember), bbiyongPending: memberSync?.pending ?? [] }
           : {}),
@@ -1266,6 +1267,9 @@ export function registerContractRoutes(app: FastifyInstance): void {
       /** 삐용 연동 결과. 확정이 아니면 null. `pending` 이면 화면이 배너를 띄운다. */
       bbiyong: bbiyong?.kind ?? null,
       bbiyongReason: bbiyong?.kind === 'pending' ? bbiyong.reason : null,
+      /** ★ 2026-12-05 첫 등록이면 등록 뒤 사업자 정보 수정 결과(`afterRegisterSync`). 아니면 null */
+      companySync: afterRegisterSync(null, bbiyong),
     });
   });
 }
+

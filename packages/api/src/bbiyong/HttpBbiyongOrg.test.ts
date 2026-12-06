@@ -19,6 +19,7 @@ const REQ: BbiyongOrgRequest = {
   orgName: '한성무역',
   orgCode: 'Z01',
   memberName: '김대표',
+  ceoName: '김대표',
   hpNo: '01012345678',
   email: 'ceo@hanseong.co.kr',
   countryCode: 'KR',
@@ -160,6 +161,15 @@ describe('HttpBbiyongOrg — ④ 보내는 것', () => {
     const headers = calls[0]!.init.headers as Record<string, string>;
     expect(headers.authorization).toBe('Bearer tok-abc');
     expect(headers['content-type']).toBe('application/json');
+  });
+
+  it('★ 2026-12-05 대표자명을 대표자(ceoName) · 운영자(memberName) 두 칸에 싣는다', async () => {
+    const { org, calls } = adapter(OK);
+    await org.createOrg(REQ, 'tok');
+
+    const sent = JSON.parse(String(calls[0]!.init.body)) as Record<string, unknown>;
+    expect(sent.ceoName).toBe('김대표');
+    expect(sent.memberName).toBe('김대표');
   });
 
   it('★★ 주소·telNo 를 보내지 않는다 — 그 칸은 대표자 자택이다', async () => {

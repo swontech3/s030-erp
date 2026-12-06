@@ -5,7 +5,13 @@
 import { describe, expect, it } from 'vitest';
 import type { ErpSession } from '@swonbiz/shared';
 import type { BbiyongOrg, BbiyongOrgPatch, OrgOpOutcome } from '../bbiyong/types.ts';
-import { companyOrgPatchOf, pushCompanyOrg, type CompanyOrgValues } from './companyOrgSync.ts';
+import {
+  afterRegisterSync,
+  companyOrgPatchOf,
+  pushBizInfoAfterRegister,
+  pushCompanyOrg,
+  type CompanyOrgValues,
+} from './companyOrgSync.ts';
 
 const FULL: CompanyOrgValues = {
   companyName: '한성무역',
@@ -68,5 +74,53 @@ describe('pushCompanyOrg', () => {
       kind: 'failed',
       reason: '삐용 회사 수정이 끝나지 않았습니다. 잠시 후 다시 저장해 주세요',
     });
+  });
+});
+
+/*
+ * ★ 2026-12-05 첫 등록 뒤 사업자 정보 — 등록(erp-register-org)이 받지 않는 넷을 회사 수정으로 한 번 더.
+ *   회사명은 싣지 않는다(등록이 보냈다) · 값이 있는 칸만 · 없으면 부르지 않는다 · 실패해도 등록은 그대로.
+ */
+describe('pushBizInfoAfterRegister', () => {
+  it('★ 넷 다 있으면 넷 다 싣는다 — 번호는 숫자만 · 회사명은 싣지 않는다', async () => {
+    const v = via();
+    expect(await pushBizInfoAfterRegister(session, 'Z05', FULL, v.via)).toEqual({ kind: 'ok' });
+    expect(v.sent.map((s) => s.patch)).toEqual([
+      { orgCode: 'Z05', bizNumber: '1058768687', corpNumber: '1110002313123', businessType: '도매', businessItem: '무역' },
+    ]);
+  });
+  it('★ 일부만 있으면 그 칸만 — 빈 칸은 칸째 뺀다(빈 문자열은 에스원 값을 지운다)', async () => {
+    const v = via();
+    await pushBizInfoAfterRegister(session, 'Z05', { ...EMPTY, companyName: '한성무역', bizNumber: '105-87-68687', businessType: '도매' }, v.via);
+    expect(v.sent.map((s) => s.patch)).toEqual([{ orgCode: 'Z05', bizNumber: '1058768687', businessType: '도매' }]);
+  });
+  it('★ 하나도 없으면 부르지 않는다 — 회사명만 있어도 부르지 않는다', async () => {
+    const v = via();
+    expect(await pushBizInfoAfterRegister(session, 'Z05', { ...EMPTY, companyName: '한성무역' }, v.via)).toBeNull();
+    expect(v.sent).toEqual([]);
+  });
+  it('★ 수정이 실패(400 거부 · 연결 실패)해도 던지지 않고 실패 사유만 돌려준다', async () => {
+    const rejected = via({ kind: 'rejected', message: '사업자등록번호는 숫자 10자리입니다', retryable: false });
+    expect(await pushBizInfoAfterRegister(session, 'Z05', FULL, rejected.via)).toEqual({
+      kind: 'failed',
+      reason: '사업자등록번호는 숫자 10자리입니다',
+    });
+    const thrown = via(new Error('connect ECONNREFUSED'));
+    expect((await pushBizInfoAfterRegister(session, 'Z05', FULL, thrown.via))?.kind).toBe('failed');
+  });
+});
+
+describe('afterRegisterSync — 확정 응답의 companySync', () => {
+  const failed = { kind: 'failed', reason: '사업자등록번호는 숫자 10자리입니다' } as const;
+  it('★ 수정 실패여도 등록(linked)은 그대로이고 사유만 응답에 실린다', () => {
+    const bbiyong = { kind: 'linked', orgId: 9105, orgCode: 'Z05', companySync: failed } as const;
+    expect(afterRegisterSync(null, bbiyong)).toEqual(failed);
+    expect(bbiyong.kind).toBe('linked');
+  });
+  it('섹션 1 저장으로 보낸 결과가 있으면 그것 · 등록이 아니면 null', () => {
+    expect(afterRegisterSync({ kind: 'ok' }, { kind: 'linked', orgId: 1, orgCode: 'Z01', companySync: failed })).toEqual({ kind: 'ok' });
+    expect(afterRegisterSync(null, { kind: 'already', orgId: 1 })).toBeNull();
+    expect(afterRegisterSync(null, { kind: 'linked', orgId: 1, orgCode: 'Z01' })).toBeNull();
+    expect(afterRegisterSync(null, null)).toBeNull();
   });
 });

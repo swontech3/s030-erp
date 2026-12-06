@@ -26,6 +26,7 @@
 import type { ErpSession } from '@swonbiz/shared';
 import { withCompanyScope, type CompanyScope } from '../db/withCompanyScope.ts';
 import {
+  findCompany,
   listTakenOrgCodes,
   readOrgLinkTarget,
   saveOrgLinked,
@@ -33,6 +34,7 @@ import {
   saveRepMemberLink,
 } from '../db/companies.ts';
 import { syncMembersForCompany } from './syncMembers.ts';
+import { pushBizInfoAfterRegister, type CompanyOrgSyncResult } from './companyOrgSync.ts';
 import {
   bbiyongOrg,
   linkOrg,
@@ -153,12 +155,20 @@ export async function registerOrgForCompany(args: {
      *    계약 확정 화면에 「회사 연동 대기」가 뜨면 운영자가 엉뚱한 곳을 본다.
      */
     if (result.kind === 'linked') {
+      /*
+       * ★ 2026-12-05 사업자 정보 — 등록은 사업자번호 · 법인번호 · 업태 · 종목을 받지 않으므로 등록 뒤 회사 수정을
+       *   한 번 더 부른다(`pushBizInfoAfterRegister`). 실패해도 등록 · 연동 상태는 그대로이고 결과는 확정 응답의
+       *   `companySync` 로만 간다. ★ 회사를 다시 읽다 실패해도 던지지 않는다 — 던지면 아래 catch 가 멀쩡히 연결된
+       *   회사를 「대기」로 답한다.
+       */
+      const companySync = await bizInfoAfterRegister(companyId, result.orgCode, session);
       const members = await syncMembersForCompany({ companyId, session, actor });
       if (members.pending.length > 0) {
         console.warn(
           `[bbiyong] 회사 등록 뒤 직원 ${members.pending.length}명이 대기로 남았다 company=${companyId}`,
         );
       }
+      return { ...result, companySync };
     }
 
     return result;
@@ -176,6 +186,28 @@ export async function registerOrgForCompany(args: {
       kind: 'pending',
       reason: '삐용 회사 등록이 끝나지 않았습니다. 잠시 후 다시 시도해 주세요',
     };
+  }
+}
+
+/** 등록 뒤 사업자 정보 보내기 — 회사를 읽어 `pushBizInfoAfterRegister` 로. **던지지 않는다**(위 ★). */
+async function bizInfoAfterRegister(
+  companyId: string,
+  orgCode: string,
+  session: ErpSession,
+): Promise<CompanyOrgSyncResult | null> {
+  try {
+    const company = await withCompanyScope(OPERATOR_SCOPE, (client) => findCompany(client, companyId));
+    if (!company) return null;
+    return await pushBizInfoAfterRegister(session, orgCode, {
+      companyName: company.company_name,
+      bizNumber: company.biz_number,
+      corpNumber: company.corp_number,
+      businessType: company.business_type,
+      businessItem: company.business_item,
+    });
+  } catch (err) {
+    console.error(`[bbiyong] 등록 뒤 사업자 정보 보내기 실패(등록은 그대로) company=${companyId}: ${(err as Error).message}`);
+    return { kind: 'failed', reason: '삐용 회사 수정이 끝나지 않았습니다. 잠시 후 다시 저장해 주세요' };
   }
 }
 

@@ -285,8 +285,14 @@ export interface BbiyongOrgRequest {
   orgName: string;
   /** ★ `Z01`~`Z99`. 삐용이 이 Z 접두사로 「ERP 가 만든 회사」를 알아본다(회신 5). */
   orgCode: string;
-  /** 대표자명. 삐용 계정을 받는 사람이고 세금계산서에 찍는 이름이다(같은 사람으로 못 박았다). */
+  /** 대표자명. 삐용 계정을 받는 사람이고 세금계산서에 찍는 이름이다(같은 사람으로 못 박았다). 삐용의 「운영자」 칸이다. */
   memberName: string;
+  /**
+   * ★ 2026-12-05 대표자 — 삐용 단체의 「대표자」 칸(`RegisterOrgReqDto.ceoName` → org010.ceo_name, 삐용 명세 116 · 50자).
+   * **`memberName` 과 같은 값**(ERP 회사의 대표자명)을 싣는다 — 대표자와 운영자는 같은 사람으로 못 박았다(`tenant-registration` OWNER_FIELDS).
+   * ★ 등록(`erp-register-org`)에만 있다. 회사 수정(`erp-patch-org`)에는 이 칸이 아직 없어 보내지 않는다(에스원에 칸이 생긴 뒤 따로).
+   */
+  ceoName: string;
   /** 대표 휴대전화. **숫자만** 보낸다. */
   hpNo: string;
   /** 대표 이메일 = 로그인 아이디. */
