@@ -104,6 +104,8 @@ interface MyContractsBody {
   depositAccount: DepositAccount | null;
   members: MyMember[];
   files: MyFile[];
+  /** 입주 사용자 [수정] 단추를 보일지 — 에스원 「내 메뉴」 S030200100 의 F002(서버 판정 · 서버도 PATCH 를 막는다). */
+  canEditMembers: boolean;
   message?: string;
 }
 
@@ -207,7 +209,7 @@ export function MyContractView() {
       })
       .catch((e: Error) => {
         if (!alive) return;
-        setData({ company: null, contracts: [], depositAccount: null, members: [], files: [] });
+        setData({ company: null, contracts: [], depositAccount: null, members: [], files: [], canEditMembers: false });
         setError(e.message || '계약을 불러오지 못했습니다');
       });
     return () => {
@@ -386,8 +388,9 @@ export function MyContractView() {
                 <span className={tableCell.center}>{m.isRepresentative ? '대표자' : ''}</span>
                 <span className={tableCell.ellipsis}>{m.memo ?? ''}</span>
                 <span className={tableCell.center}>
-                  {/* ★ 대표자 줄은 고칠 수 없다 — 대표자는 운영사 몫이다(서버도 거절한다) */}
-                  {m.isRepresentative ? null : (
+                  {/* ★ 대표자 줄은 고칠 수 없다 — 대표자는 운영사 몫이다(서버도 거절한다)
+                      ★ 수정 키(F002)가 없으면 [수정] 을 보이지 않는다 — 보기는 그대로(서버도 403) */}
+                  {m.isRepresentative || !data?.canEditMembers ? null : (
                     <Button
                       type="button"
                       variant="ghost"

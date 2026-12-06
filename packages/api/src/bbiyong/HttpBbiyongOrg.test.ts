@@ -514,6 +514,28 @@ describe('parseMemberOp — 성공 게이트', () => {
     if (out.kind === 'rejected') expect(out.message).toContain('단체관리');
   });
 
+  it('★★ 입주사가 요청한 U 의 403 만 입주사 거절 문구(2026-12-06)', () => {
+    const out = parseMemberOp({ result: 'fail', status: 403, error: ['AUTHZ_DENY'] }, 'U', 'tenant');
+    expect(out).toEqual({
+      kind: 'rejected',
+      message: '이 사용자 정보를 고칠 권한이 없습니다. 회사 관리자에게 문의해 주세요.',
+      retryable: false,
+    });
+  });
+
+  it('★ 운영사 문구 · 다른 거절은 그대로 — 운영사 U · 입주사의 I/D · 입주사의 400', () => {
+    const deny = { result: 'fail', status: 403, error: ['AUTHZ_DENY'] };
+    const op = parseMemberOp(deny, 'U', 'operator');
+    expect(op.kind === 'rejected' && op.message).toContain('단체관리');
+    expect(parseMemberOp(deny, 'U')).toEqual(op);
+    for (const regTp of ['I', 'D'] as const) {
+      const out = parseMemberOp(deny, regTp, 'tenant');
+      expect(out.kind === 'rejected' && out.message).toContain('단체관리');
+    }
+    const dup = parseMemberOp({ result: 'fail', status: 400, massage: '이메일이 이미 사용 중입니다' }, 'U', 'tenant');
+    expect(dup.kind === 'rejected' && dup.message).toBe('이메일이 이미 사용 중입니다');
+  });
+
   it('★ 깨진 응답도 던지지 않는다 — rejected 다', () => {
     expect(parseMemberOp(null, 'I').kind).toBe('rejected');
     expect(parseMemberOp({ result: 'success', status: '200', data: { memberId: 1 } }, 'I').kind).toBe('rejected');

@@ -1,5 +1,27 @@
 import { describe, expect, it } from 'vitest';
-import { MY_CONTRACT_STATUSES, MY_MEMBER_REP_REFUSED, changedSyncFields, parseMyMemberPatch } from './my-contract';
+import {
+  MY_CONTRACT_STATUSES,
+  MY_MEMBER_EDIT_DENIED,
+  MY_MEMBER_REP_REFUSED,
+  canEditMyMembers,
+  changedSyncFields,
+  parseMyMemberPatch,
+} from './my-contract';
+
+describe('canEditMyMembers — 「내 계약」 S030200100 의 F002 만', () => {
+  it('F002 가 있으면 고칠 수 있다', () => {
+    expect(canEditMyMembers({ S030200100: ['F001', 'F002'] })).toBe(true);
+  });
+  it('F002 가 없거나 화면이 없거나 키가 없으면 못 고친다', () => {
+    expect(canEditMyMembers({ S030200100: ['F001'] })).toBe(false);
+    expect(canEditMyMembers({ S021100021: ['F002'] })).toBe(false);
+    expect(canEditMyMembers({})).toBe(false);
+    expect(canEditMyMembers(undefined)).toBe(false);
+  });
+  it('거절 문구는 주신 그대로', () => {
+    expect(MY_MEMBER_EDIT_DENIED).toBe('이 사용자 정보를 고칠 권한이 없습니다. 회사 관리자에게 문의해 주세요.');
+  });
+});
 
 describe('MY_CONTRACT_STATUSES — 확정 · 종료만', () => {
   it('임시저장(draft) · 취소(cancelled)는 싣지 않는다', () => {

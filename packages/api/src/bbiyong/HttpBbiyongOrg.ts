@@ -34,6 +34,7 @@
  *   삐용 회신으로 규격이 온 순서대로 붙었다(2026-10-02 · 2026-10-05).
  */
 import { BBIYONG } from '@swonbiz/shared';
+import { MY_MEMBER_EDIT_DENIED } from '@swonbiz/shared/domain/my-contract';
 import {
   BbiyongTokenExpiredError,
   BbiyongUnavailableError,
@@ -281,8 +282,15 @@ export function parseOrgOp(body: unknown, label: string): OrgOpOutcome {
  *    판단이다). 대표 번호만 반대로 다룬다 — 그쪽은 대신 만들어진 것이 있다.
  *
  * ★ 어떤 입력이 와도 **던지지 않는다.** 깨진 응답은 `rejected` 다.
+ *
+ * ★ `requester` (2026-12-06 · erp-my-contract-perm) — `U` 를 에스원이 권한으로 거절(403)했고 요청자가 **입주사**일 때만
+ *   입주사 거절 문구(`MY_MEMBER_EDIT_DENIED` · 「내 계약」 사용자 수정)를 준다. 운영사 문구(`DENY_MESSAGE`) · 다른 거절은 그대로다.
  */
-export function parseMemberOp(body: unknown, regTp: 'I' | 'U' | 'D'): MemberOpOutcome {
+export function parseMemberOp(
+  body: unknown,
+  regTp: 'I' | 'U' | 'D',
+  requester: 'operator' | 'tenant' = 'operator',
+): MemberOpOutcome {
   const root = asRecord(body);
   if (!root) {
     return { kind: 'rejected', message: '삐용 응답을 읽을 수 없습니다. 잠시 후 다시 시도해 주세요', retryable: true };
@@ -305,7 +313,10 @@ export function parseMemberOp(body: unknown, regTp: 'I' | 'U' | 'D'): MemberOpOu
     return { kind: 'created', memberId };
   }
 
-  if (status === 403) return { kind: 'rejected', message: DENY_MESSAGE, retryable: false };
+  if (status === 403) {
+    if (regTp === 'U' && requester === 'tenant') return { kind: 'rejected', message: MY_MEMBER_EDIT_DENIED, retryable: false };
+    return { kind: 'rejected', message: DENY_MESSAGE, retryable: false };
+  }
   if (status === 409) return { kind: 'rejected', message: SEED_MESSAGE, retryable: false };
 
   /*
@@ -599,7 +610,7 @@ export class HttpBbiyongOrg implements BbiyongOrg {
     const label = { I: '직원 등록', U: '직원 수정', D: '직원 삭제' }[req.regTp];
     const parsed = await this.#post(BBIYONG.MEMBER_PATH, body, accessToken, label);
 
-    const outcome = parseMemberOp(parsed, req.regTp);
+    const outcome = parseMemberOp(parsed, req.regTp, req.requester);
     // ★ 평문 로그에 이름·이메일·전화를 남기지 않는다. 남는 것은 코드와 번호와 결과뿐이다.
     console.log(
       `[bbiyong] ${label} — orgCode=${req.orgCode} memberId=${req.memberId ?? '-'} → ${outcome.kind}` +

@@ -228,6 +228,15 @@ describe('syncMembers — ⑦ U 는 바뀐 칸만 · 빈 칸은 보내지 않는
     expect(org.seen).toEqual([{ regTp: 'U', orgCode: 'Z04', memberId: 902, hpNo: '01099998888' }]);
   });
 
+  it('★ 요청자를 주면 U 요청에 싣는다(거절 문구만 가른다 · 2026-12-06)', async () => {
+    const s = store({ orgCode: 'Z04', active: [linked] });
+    const org = memberAdapter();
+
+    await syncMembers(s, org, 'token', new Map([['M-staff', new Set<MemberSyncField>(['phone'])]]), { requester: 'tenant' });
+
+    expect(org.seen).toEqual([{ regTp: 'U', orgCode: 'Z04', memberId: 902, hpNo: '01099998888', requester: 'tenant' }]);
+  });
+
   it('★★ 바뀐 칸이 비었으면 그 칸은 싣지 않는다 — 이메일을 비워도 거절하지 않는다', async () => {
     const s = store({ orgCode: 'Z04', active: [{ ...linked, email: null, phone: null }] });
     const org = memberAdapter();
