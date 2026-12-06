@@ -1,7 +1,7 @@
 import 'server-only';
 import { cookies, headers } from 'next/headers';
 import { redirect } from 'next/navigation';
-import { ERP_PATH_HEADER, SESSION_COOKIE, loginHrefFor, type ScreenId } from '@swonbiz/shared';
+import { ERP_PATH_HEADER, SESSION_COOKIE, embedPersonOf, loginHrefFor, type ScreenId } from '@swonbiz/shared';
 import { callApi } from './api';
 
 /**
@@ -46,8 +46,25 @@ export interface MeResponse {
 export async function getMe(): Promise<MeResponse | null> {
   const sid = await readSid();
   if (!sid) return null;
-  const res = await callApi<MeResponse & { message?: string }>('/auth/me', { erpSid: sid });
+  /*
+   * ★ 2026-12-06 (erp-embed-user-switch) 화면 주소(proxy 가 실어 둔 원래 주소)의 s1m · s1o — 에스원 웹 틀이 붙인 지금 회원 · 단체.
+   *   숫자인 칸만 실어 보낸다. 비교는 api 가 한다(`GET /auth/me`). 둘 다 없으면 지금과 같은 요청이다.
+   */
+  const from = (await headers()).get(ERP_PATH_HEADER);
+  const person = embedPersonOf(from);
+  const q = new URLSearchParams();
+  if (person.member !== null) q.set('s1m', String(person.member));
+  if (person.org !== null) q.set('s1o', String(person.org));
+  const res = await callApi<MeResponse & { message?: string; error?: string }>(
+    q.size > 0 ? `/auth/me?${q.toString()}` : '/auth/me',
+    { erpSid: sid },
+  );
   if (res.ok) return res.body;
+  // ★ 사람이 바뀌어 api 가 세션 기록을 버렸다 — 쿠키도 지우고(로그아웃과 같은 방식) 원래 주소를 실은 로그인으로.
+  //   쿠키는 서버 화면에서 지울 수 없어 route(`/api/auth/switch`)가 지운다.
+  if (res.status === 401 && res.body?.error === 'session_switched') {
+    redirect(`/api/auth/switch?${new URLSearchParams({ redirect: from ?? '' }).toString()}`);
+  }
   if (res.status === 401) return null;
   throw new Error(`세션 조회 실패(${res.status}): ${res.body?.message ?? ''}`);
 }

@@ -14,6 +14,8 @@ import {
   EMBED_READY,
   acceptLogin,
   embedLoginTarget,
+  embedPersonDiffers,
+  embedPersonOf,
   loginHrefFor,
   isEmbedded,
   parseAllowedOrigins,
@@ -206,5 +208,31 @@ describe('loginHrefFor — 세션이 죽어 로그인으로 보낼 때도 원래
   it('바깥 주소는 싣지 않는다', () => {
     expect(loginHrefFor('//evil.example/x')).toBe('/login');
     expect(loginHrefFor('https://evil.example/x')).toBe('/login');
+  });
+});
+
+describe('embedPersonOf · embedPersonDiffers — 틀 안 사람 바뀜(s1m · s1o, 2026-12-06)', () => {
+  const session = { s020MemberId: 1, s020OrgId: 1 };
+  it('같은 사람이면 그대로', () => {
+    expect(embedPersonDiffers(embedPersonOf('/contracts/mine?s1m=1&s1o=1'), session)).toBe(false);
+  });
+  it('다른 회원 · 다른 단체면 다르다', () => {
+    expect(embedPersonDiffers(embedPersonOf('/contracts/mine?s1m=2&s1o=1'), session)).toBe(true);
+    expect(embedPersonDiffers(embedPersonOf('/contracts/mine?s1m=1&s1o=2'), session)).toBe(true);
+    expect(embedPersonDiffers(embedPersonOf('?s1m=2&s1o=2'), session)).toBe(true);
+  });
+  it('번호가 없으면 지금처럼(다르지 않다)', () => {
+    expect(embedPersonOf('/contracts/mine')).toEqual({ member: null, org: null });
+    expect(embedPersonDiffers(embedPersonOf('/contracts/mine'), session)).toBe(false);
+    expect(embedPersonDiffers(embedPersonOf(null), session)).toBe(false);
+  });
+  it('숫자가 아니면 그 칸은 무시', () => {
+    expect(embedPersonOf('?s1m=abc&s1o=-1')).toEqual({ member: null, org: null });
+    expect(embedPersonOf('?s1m=2x&s1o=1.5')).toEqual({ member: null, org: null });
+    expect(embedPersonDiffers(embedPersonOf('?s1m=abc&s1o=1'), session)).toBe(false);
+    expect(embedPersonDiffers(embedPersonOf('?s1m=abc&s1o=9'), session)).toBe(true);
+  });
+  it('다시 로그인 뒤 같으면 그대로 — 새 세션이 회원 2', () => {
+    expect(embedPersonDiffers(embedPersonOf('/contracts/mine?s1m=2&s1o=2'), { s020MemberId: 2, s020OrgId: 2 })).toBe(false);
   });
 });

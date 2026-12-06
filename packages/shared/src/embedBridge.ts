@@ -202,3 +202,41 @@ export function startEmbedOuter(opts: {
   win.addEventListener('message', onMessage);
   return () => win.removeEventListener('message', onMessage);
 }
+
+/* ══════════════════════════════════════════════════════════════════════════
+   ★ 2026-12-06 (erp-embed-user-switch) 틀 안 사람 바뀜 — 주소의 s1m · s1o
+   ══════════════════════════════════════════════════════════════════════════
+   에스원 웹 틀이 ERP 주소 끝에 지금 회원 번호(s1m) · 단체 번호(s1o)를 붙인다(수정방 2026-12-06).
+   같은 브라우저에 옛 사람의 erp_sid 가 남아 있으면 그 세션으로 열려 엉뚱한 사람으로 판정되므로,
+   세션 확인 자리(api `GET /auth/me`)가 이 번호를 세션의 에스원 회원 · 단체와 비교해 다르면 세션을 버린다.
+   ★ 번호는 **다시 로그인 신호로만** 쓴다 — 권한 판정 · 회사 범위에 쓰지 않는다. 숫자가 아니면 그 칸은 없는 것으로 본다. */
+
+/** 주소 칸 이름 — 에스원 웹 틀이 붙인다. */
+export const EMBED_MEMBER_PARAM = 's1m';
+export const EMBED_ORG_PARAM = 's1o';
+
+/** 칸 값 → 번호. 숫자(0 이상 정수)만 — 아니면 null(무시). */
+function embedNumber(raw: string | null | undefined): number | null {
+  if (typeof raw !== 'string' || !/^\d{1,15}$/.test(raw)) return null;
+  return Number(raw);
+}
+
+/** 주소의 검색 부분(`?s1m=2&s1o=2` 또는 경로째 `/x?s1m=2`) → 회원 · 단체 번호(없거나 숫자가 아니면 null). */
+export function embedPersonOf(pathOrSearch: string | null | undefined): { member: number | null; org: number | null } {
+  const text = pathOrSearch ?? '';
+  const q = text.indexOf('?');
+  const sp = new URLSearchParams(q >= 0 ? text.slice(q + 1) : '');
+  return { member: embedNumber(sp.get(EMBED_MEMBER_PARAM)), org: embedNumber(sp.get(EMBED_ORG_PARAM)) };
+}
+
+/**
+ * 주소가 말하는 사람과 세션의 사람이 다른가 — 있는 칸만 비교한다. 둘 다 없으면(틀 밖 · 아직 안 붙인 웹뷰) false(지금처럼).
+ */
+export function embedPersonDiffers(
+  person: { member: number | null; org: number | null },
+  session: { s020MemberId: number; s020OrgId: number },
+): boolean {
+  if (person.member !== null && person.member !== session.s020MemberId) return true;
+  if (person.org !== null && person.org !== session.s020OrgId) return true;
+  return false;
+}
