@@ -134,7 +134,7 @@ export function AttachDialog({
       footer={
         <>
           <Button type="button" variant="primary" size="sm" disabled={saving || saveDisabled || readOnly} onClick={onSave}>
-            저장
+            첨부
           </Button>
           <Button type="button" variant="ghost" size="sm" disabled={saving} onClick={onCancel}>
             취소
