@@ -134,3 +134,55 @@ export async function syncMembersForCompany(args: {
     return nothing('삐용 직원정보 연동을 끝내지 못했다 — 다음 저장에서 다시 보낸다');
   }
 }
+
+/* ══════════════════════════════════════════════════════════════════════════
+   ★ 2026-12-06 (erp-my-contract) 입주사가 고친 **기존 사용자 한 줄** — `U` 하나만 보낸다
+   ══════════════════════════════════════════════════════════════════════════
+   「내 계약」(s030200100)의 사용자 수정 뒤에 부른다. 위 `syncMembersForCompany` 와 같은 `syncMembers` ·
+   같은 토큰(로그인한 사람 것 — 여기서는 입주사 토큰) · 같은 대기 기록을 쓰되, **그 한 사람만** 보이게 좁힌다:
+     · 명부에서 빠진 사람(`D`) · 번호 없는 사람(`I`)은 보지 않는다 — 입주사 토큰으로 회사의 다른 줄을 건드리지 않는다
+     · 에스원 번호가 없는 사람이면 보내지 않는다(`I` 는 운영사 저장이 따라붙인다)
+   ★ 던지지 않는다. ERP 저장은 이미 커밋됐다 — 실패(에스원 403 포함)는 `failed` 로 돌려주고 화면이 안내만 한다. */
+
+/**
+ * 명부 읽기 결과를 **그 한 사람만** 남기게 좁힌다 — 에스원 번호가 있는 직원(대표 아님)일 때만 남고,
+ * 명부에서 빠진 사람(`D` 대상)과 다른 사람은 모두 뺀다. 그래서 `syncMembers` 가 `U` 하나 말고는 보낼 것이 없다.
+ */
+export function oneMemberTargets(
+  found: Awaited<ReturnType<MemberSyncStore['read']>>,
+  memberId: string,
+): Awaited<ReturnType<MemberSyncStore['read']>> {
+  if (!found) return null;
+  const row = found.active.find((r) => r.memberId === memberId && r.linkMemberId !== null && !r.isRep);
+  return { orgCode: found.orgCode, active: row ? [row] : [], orphans: [] };
+}
+
+/** 한 줄 반영 결과 — 회사 정보 반영(`companySync`)과 같은 모양. 보낼 것이 없었으면 `null`. */
+export type OneMemberSync = { kind: 'ok' } | { kind: 'failed'; reason: string } | null;
+
+export async function syncOneMemberUpdate(args: {
+  companyId: string;
+  memberId: string;
+  session: ErpSession;
+  actor: string;
+  fields: ReadonlySet<'name' | 'phone' | 'email'>;
+}): Promise<OneMemberSync> {
+  const { companyId, memberId, session, actor, fields } = args;
+  if (fields.size === 0) return null;
+  const base = dbStore(companyId, actor);
+  const store: MemberSyncStore = {
+    ...base,
+    read: async () => oneMemberTargets(await base.read(), memberId),
+  };
+  try {
+    const result = await callBbiyong(session.erpSid, (accessToken) =>
+      syncMembers(store, bbiyongOrg, accessToken, new Map([[memberId, fields]])),
+    );
+    const first = result.pending[0];
+    if (first) return { kind: 'failed', reason: first.reason };
+    return result.updated > 0 ? { kind: 'ok' } : null;
+  } catch (err) {
+    console.error(`[bbiyong] 입주사 사용자 수정 반영 실패 company=${companyId}: ${(err as Error).message}`);
+    return { kind: 'failed', reason: '삐용에 연결할 수 없어 직원정보가 반영되지 않았습니다. 잠시 후 다시 저장해 주세요' };
+  }
+}
