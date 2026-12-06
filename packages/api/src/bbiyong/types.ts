@@ -550,6 +550,11 @@ export interface BbiyongMemberRequest {
   hpNo?: string;
   /** 운영자여부. ★ `I` 에서만 쓴다. ERP 가 보내는 `I` 는 직원뿐이라 늘 `'N'` 이다. */
   repYn?: 'Y' | 'N';
+  /**
+   * 요청한 사람 — ★ 에스원에 **보내지 않는다.** `U` 거절(403)의 문구만 가른다(2026-12-06 · erp-my-contract-perm):
+   * 입주사면 입주사 거절 문구, 그 밖(없음 · 운영사)은 지금 운영사 문구(`DENY_MESSAGE`) 그대로.
+   */
+  requester?: 'operator' | 'tenant';
 }
 
 /**

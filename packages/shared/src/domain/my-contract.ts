@@ -28,6 +28,22 @@ export interface MyMemberPatch {
 /** 대표자 줄 · 대표자 표시를 고치려 할 때의 답. */
 export const MY_MEMBER_REP_REFUSED = '대표자 정보는 여기서 고칠 수 없습니다';
 
+/**
+ * 입주 사용자 수정 권한 — 에스원 「내 메뉴」가 주는 「내 계약」 화면의 기능 키에 수정(F002)이 있는 사람만(대표 결정 2026-12-06).
+ * ★ 화면코드는 에스원 어휘(대문자)다 — 「내 메뉴」의 `keys` 가 이 글자로 온다(ERP 화면 목록 `s030200100` 의 대문자).
+ * ★ 서버(`PATCH /my/members/:memberId` 403)와 화면([수정] 단추 숨김)이 같은 판정을 쓴다.
+ */
+export const MY_CONTRACT_BBIYONG_SCREEN = 'S030200100';
+export const MY_MEMBER_EDIT_KEY = 'F002';
+
+/** 수정 권한이 없는 입주사에게 주는 답 — 에스원 직원 정보 수정(`erp-member` U)의 입주사 거절 문구도 같은 글이다. */
+export const MY_MEMBER_EDIT_DENIED = '이 사용자 정보를 고칠 권한이 없습니다. 회사 관리자에게 문의해 주세요.';
+
+/** 「내 메뉴」의 화면별 기능 키 → 입주 사용자를 고칠 수 있는가. 화면이 없거나 키가 없으면 `false`. */
+export function canEditMyMembers(keys: Readonly<Record<string, readonly string[]>> | undefined): boolean {
+  return (keys?.[MY_CONTRACT_BBIYONG_SCREEN] ?? []).includes(MY_MEMBER_EDIT_KEY);
+}
+
 function optionalText(value: unknown): string | null {
   if (typeof value !== 'string') return null;
   const text = value.trim();

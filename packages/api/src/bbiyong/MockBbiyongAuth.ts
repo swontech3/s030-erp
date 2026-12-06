@@ -125,6 +125,9 @@ export const MOCK_ACCOUNTS: readonly MockAccount[] = [
     screens: ['s030000050', 's030200090', 's030200100', 's030600010', 's050100010', 's050100020', 's050200010', 's050300010', 's050300040', 's050300050', 's050300060', 's050400010', 's050400020', 's050500010'],
     orgCode: 'Z97',
     ceoName: '최비앤',
+    // ★ 「내 계약」 입주 사용자 수정 키(2026-12-06 · erp-my-contract-perm) — 있어야 [수정] 이 보이고 PATCH 가 열린다.
+    bbiyongMenus: ['S030200100'],
+    bbiyongMenuKeys: { S030200100: ['F002'] },
   },
   {
     email: 'noaccess@test.com',

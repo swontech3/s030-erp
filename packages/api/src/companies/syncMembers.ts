@@ -176,7 +176,8 @@ export async function syncOneMemberUpdate(args: {
   };
   try {
     const result = await callBbiyong(session.erpSid, (accessToken) =>
-      syncMembers(store, bbiyongOrg, accessToken, new Map([[memberId, fields]])),
+      // ★ 요청자(세션 역할)를 실어 에스원 `U` 거절(403) 문구를 가른다 — 입주사면 입주사 거절 문구(`parseMemberOp`).
+      syncMembers(store, bbiyongOrg, accessToken, new Map([[memberId, fields]]), { requester: session.role }),
     );
     const first = result.pending[0];
     if (first) return { kind: 'failed', reason: first.reason };

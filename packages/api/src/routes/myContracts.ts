@@ -18,10 +18,21 @@
  * ★ 사용자 수정: 성명 · 연락처 · 이메일 · 비고만, 대표자 줄 · 대표자 표시 거절, 번호가 없거나 남의 회사면 404,
  *   추가 · 삭제 없음. 저장 뒤 에스원 직원 정보 수정(`erp-member` U)으로 성명 · 연락처 · 이메일만 보낸다 — 실패(에스원 403
  *   포함)해도 ERP 저장은 그대로이고 응답의 `bbiyongSync` 로 알린다(회사 정보 반영 `companySync` 와 같은 모양).
+ * ★★ 수정 권한(2026-12-06 · erp-my-contract-perm) — 에스원 「내 메뉴」의 `keys` 에서 「내 계약」(S030200100)에 수정 키(F002)가
+ *    있는 사람만 고친다. 없으면 `PATCH` 가 403 이다(화면에서 숨기는 것만으로 두지 않는다). `GET` 은 같은 판정을
+ *    `canEditMembers` 로 실어 화면이 [수정] 단추를 숨긴다. 에스원에 붙지 못하면 닫힌 쪽(못 고침)이다 —
+ *    법무 회사 정보 수정(`legal/companyEditGrant.ts` `canEditLegalCompany`)과 같은 규칙.
  */
 import type { FastifyInstance } from 'fastify';
 import type { ErpSession } from '@swonbiz/shared';
-import { MY_CONTRACT_STATUSES, MY_MEMBER_REP_REFUSED, changedSyncFields, parseMyMemberPatch } from '@swonbiz/shared/domain/my-contract';
+import {
+  MY_CONTRACT_STATUSES,
+  MY_MEMBER_EDIT_DENIED,
+  MY_MEMBER_REP_REFUSED,
+  canEditMyMembers,
+  changedSyncFields,
+  parseMyMemberPatch,
+} from '@swonbiz/shared/domain/my-contract';
 import {
   DEPOSIT_ACCOUNT_CATEGORY,
   DEPOSIT_ACCOUNT_USE_TP,
@@ -46,6 +57,9 @@ import { listCodes, type CodeRow } from '../db/lookups.ts';
 import { companyTarget, listFiles, type FileRow } from '../db/files.ts';
 import { signedUrl } from '../lib/storage.ts';
 import { syncOneMemberUpdate, type OneMemberSync } from '../companies/syncMembers.ts';
+import { bbiyongAuth } from '../bbiyong/index.ts';
+import { BbiyongUnavailableError } from '../bbiyong/types.ts';
+import { callBbiyong } from '../session/bbiyongToken.ts';
 
 /** 계약서가 이름으로 찍는 코드 — 계약구분 · 회원구분 · 납부방법 · 입금 계좌. */
 const MY_CONTRACT_CODES = [
@@ -84,6 +98,8 @@ export interface MyContractsDeps {
     memberId: string;
     fields: ReadonlySet<'name' | 'phone' | 'email'>;
   }): Promise<OneMemberSync>;
+  /** 이 세션이 입주 사용자를 고칠 수 있는가 — 「내 메뉴」 S030200100 의 F002. ★ DB 트랜잭션 밖에서 부른다(에스원 호출). */
+  canEditMembers(session: ErpSession): Promise<boolean>;
 }
 
 /**
@@ -128,6 +144,17 @@ const defaultDeps: MyContractsDeps = {
     ),
   syncMember: ({ session, companyId, memberId, fields }) =>
     syncOneMemberUpdate({ session, companyId, memberId, fields, actor: String(session.s020MemberId) }),
+  canEditMembers: async (session) => {
+    try {
+      const menus = await callBbiyong(session.erpSid, (token) => bbiyongAuth.myMenus(token));
+      return menus.kind === 'ok' && canEditMyMembers(menus.keys);
+    } catch (err) {
+      // ★ 닫힌 쪽 — 에스원에 붙지 못하면 못 고친다. 재로그인이 필요하면 그대로 던진다(401).
+      if (!(err instanceof BbiyongUnavailableError)) throw err;
+      console.error(`[bbiyong] 내 계약 사용자 수정 권한 확인 실패: ${err.message}`);
+      return false;
+    }
+  },
 };
 
 const FORBIDDEN = {
@@ -148,6 +175,7 @@ export function toMyContractsResponse(
   data: MyContractData,
   files: { row: FileRow; url: string | null }[],
   depositAccount: DepositAccount | null,
+  canEditMembers: boolean,
 ) {
   const nameOf = (category: string, code: string | null) =>
     code === null ? '' : (data.codes.find((c) => c.category === category && c.code === code)?.name ?? '');
@@ -192,6 +220,8 @@ export function toMyContractsResponse(
     })),
     depositAccount,
     members: data.members.map(toMyMember),
+    /** 입주 사용자 [수정] 단추를 보일지 — 「내 메뉴」 S030200100 의 F002. 서버도 같은 판정으로 `PATCH` 를 막는다. */
+    canEditMembers,
     files: files.map(({ row, url }) => ({
       fileId: row.id,
       purpose: row.file_purpose,
@@ -224,18 +254,25 @@ export function registerMyContractsRoutes(app: FastifyInstance, deps: MyContract
       // ★ 에스원 회사 연결이 없다 — 「계약 없음」. 예외가 아니라 빈 응답이다(내 청구서와 같다).
       return reply
         .header('cache-control', 'no-store')
-        .send({ company: null, contracts: [], depositAccount, members: [], files: [] });
+        .send({ company: null, contracts: [], depositAccount, members: [], files: [], canEditMembers: false });
     }
 
     const data = await deps.readMyContract(session, companyId);
     // ★ 첨부는 회사가 확인된 뒤에만 읽는다(세션 회사가 회사 표에 있을 때).
     const files = data.company ? await deps.listMyFiles(companyId) : [];
-    return reply.header('cache-control', 'no-store').send(toMyContractsResponse(data, files, depositAccount));
+    const canEditMembers = await deps.canEditMembers(session);
+    return reply
+      .header('cache-control', 'no-store')
+      .send(toMyContractsResponse(data, files, depositAccount, canEditMembers));
   });
 
   app.patch<{ Params: { memberId: string } }>('/my/members/:memberId', async (req, reply) => {
     const session = requireSession(req);
     if (session.role !== 'tenant') return reply.code(403).send(FORBIDDEN);
+    // ★★ 수정 키(F002)가 없으면 403 — 본문을 읽기 전에, 저장도 에스원 호출도 하지 않는다.
+    if (!(await deps.canEditMembers(session))) {
+      return reply.code(403).send({ error: 'forbidden', message: MY_MEMBER_EDIT_DENIED });
+    }
 
     let patch: ReturnType<typeof parseMyMemberPatch>;
     try {

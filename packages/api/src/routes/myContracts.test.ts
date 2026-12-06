@@ -7,7 +7,7 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { ErpSession, ScopeRole } from '@swonbiz/shared';
-import { MY_MEMBER_REP_REFUSED } from '@swonbiz/shared/domain/my-contract';
+import { MY_MEMBER_EDIT_DENIED, MY_MEMBER_REP_REFUSED } from '@swonbiz/shared/domain/my-contract';
 import type { FileRow } from '../db/files.ts';
 import type { MyMemberRow, UpdateMyMemberResult } from '../db/myContracts.ts';
 import { registerMyContractsRoutes, type MyContractData, type MyContractsDeps } from './myContracts.ts';
@@ -132,6 +132,7 @@ function fakeDeps(over: Partial<MyContractsDeps> = {}) {
       calls.sync.push({ companyId, memberId, fields: [...fields] });
       return { kind: 'ok' };
     },
+    canEditMembers: async () => true,
     ...over,
   };
   return { deps, calls };
@@ -179,7 +180,7 @@ describe('GET /my/contracts — 권한 · 회사', () => {
     const a = await build(session('tenant', null), deps);
     const res = await a.inject({ method: 'GET', url: '/my/contracts' });
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({ company: null, contracts: [], depositAccount: ACCOUNT, members: [], files: [] });
+    expect(res.json()).toEqual({ company: null, contracts: [], depositAccount: ACCOUNT, members: [], files: [], canEditMembers: false });
     expect(calls.read).toEqual([]);
     expect(calls.files).toEqual([]);
   });
@@ -266,6 +267,40 @@ describe('GET /my/contracts — 응답 칸(계약서 출력 내용만)', () => {
     ]) {
       expect(text, hidden).not.toContain(hidden);
     }
+  });
+});
+
+describe('수정 키(F002) — 「내 메뉴」 S030200100 (2026-12-06 · erp-my-contract-perm)', () => {
+  it('★ GET 은 판정을 canEditMembers 로 싣는다 — 있음 true · 없음 false(화면이 [수정] 을 숨긴다)', async () => {
+    for (const can of [true, false]) {
+      const { deps } = fakeDeps({ canEditMembers: async () => can });
+      const a = await build(session('tenant', OWN), deps);
+      const res = await a.inject({ method: 'GET', url: '/my/contracts' });
+      expect(res.statusCode).toBe(200);
+      expect(res.json().canEditMembers).toBe(can);
+      // 보기는 그대로 — 사용자 목록은 늘 싣는다
+      expect(res.json().members).toHaveLength(2);
+      await a.close();
+      app = null;
+    }
+  });
+
+  it('★★ F002 가 없으면 PATCH 403 — 저장도 에스원 호출도 하지 않는다', async () => {
+    const { deps, calls } = fakeDeps({ canEditMembers: async () => false });
+    const a = await build(session('tenant', OWN), deps);
+    const res = await a.inject({ method: 'PATCH', url: '/my/members/m-2', payload: PATCH_BODY });
+    expect(res.statusCode).toBe(403);
+    expect(res.json()).toEqual({ error: 'forbidden', message: MY_MEMBER_EDIT_DENIED });
+    expect(calls.update).toEqual([]);
+    expect(calls.sync).toEqual([]);
+  });
+
+  it('F002 가 있으면 PATCH 가 저장한다', async () => {
+    const { deps, calls } = fakeDeps({ canEditMembers: async () => true });
+    const a = await build(session('tenant', OWN), deps);
+    const res = await a.inject({ method: 'PATCH', url: '/my/members/m-2', payload: PATCH_BODY });
+    expect(res.statusCode).toBe(200);
+    expect(calls.update).toHaveLength(1);
   });
 });
 

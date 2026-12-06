@@ -170,12 +170,15 @@ interface Plan {
  *   「바뀐 것은 없다」 — 번호 없는 직원을 따라붙이는 용도(회사 등록 직후)로 그렇게 부른다.
  *   ★ 이 집합이 없으면 `U` 를 매 저장마다 전원에게 보내야 한다. 그건 20명이면 20번이고,
  *     아무것도 안 바꾼 저장에도 삐용을 두드리는 모양이다.
+ * @param opts.requester 요청한 사람 — `U` 요청에 실어 거절 문구만 가른다(에스원에 보내지 않는다 · `BbiyongMemberRequest.requester`).
+ *   없으면 지금처럼 운영사 문구다.
  */
 export async function syncMembers(
   store: MemberSyncStore,
   org: BbiyongOrg,
   accessToken: string,
   changed: MemberChanges = new Map(),
+  opts: { requester?: 'operator' | 'tenant' } = {},
 ): Promise<MemberSyncResult> {
   const result: MemberSyncResult = { sent: 0, created: 0, updated: 0, deleted: 0, pending: [], skipped: [] };
 
@@ -250,6 +253,7 @@ export async function syncMembers(
        *    삐용 값을 지운다. 그래서 이메일을 비운 저장도 거절하지 않고 그 칸만 뺀다.
        */
       const req: BbiyongMemberRequest = { regTp: 'U', orgCode, memberId: row.linkMemberId };
+      if (opts.requester) req.requester = opts.requester;
       if (fields.has('name') && base.memberName !== '') req.memberName = base.memberName;
       if (fields.has('email') && base.email !== '') req.email = base.email;
       if (fields.has('phone') && base.hpNo !== '') req.hpNo = base.hpNo;
