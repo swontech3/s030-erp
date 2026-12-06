@@ -34,7 +34,7 @@ import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { editableSections } from '@swonbiz/shared/domain/contract-status';
-import { Button, Icon, type ButtonProps, type IconName } from '@/components/ds';
+import { Button, Dialog, Icon, type ButtonProps, type IconName } from '@/components/ds';
 import styles from './contract-form.module.css';
 import { ConfirmDialog, localToday, type ConfirmKind, type ConfirmResult } from './ConfirmDialog';
 import { contractStatusName, contractStatusNamesOf } from './contract-status-name';
@@ -54,10 +54,13 @@ import type { SpaceHolder } from '@swonbiz/shared/domain/space-occupancy';
 import { billingHref } from '@/features/billing/billing-model';
 import { ContractAttach, type AttachDraft, type OtherDraft } from './ContractAttach';
 import {
+  ACCEPT_PENDING_MESSAGE,
   RequestFailed,
   SESSION_LOST_MESSAGE,
+  confirmNoticesOf,
   isSessionLost,
   stageThenSave,
+  type ConfirmNotices,
   type StagedUpload,
 } from '@swonbiz/shared/domain/contract-save';
 import { SectionUsers } from './SectionUsers';
@@ -398,6 +401,12 @@ export function ContractForm({
    * 화면 배너로만 알린다 — 다시 [저장] 하면 값 있는 다섯 칸을 다시 보낸다. [다시 시도] 대상이 아니다.
    */
   const [companySyncWarning, setCompanySyncWarning] = useState<string | null>(null);
+  /**
+   * ★ 2026-12-06 (erp-accept-pending) 계약확정 뒤 안내 창 — 수락 대기 · 회사 정보 반영 실패.
+   *   확정이면 폼이 다시 그려져(page 의 key 에 상태) 배너가 사라지므로, 다시 그리기 전에 창으로 알리고
+   *   [확인] 이면 지금처럼 확정 화면으로 간다(`go`).
+   */
+  const [afterConfirm, setAfterConfirm] = useState<{ notices: ConfirmNotices; go: () => void } | null>(null);
 
   const memberPending = users
     .map((row, index) => ({ name: effectiveName(row, index, companyState), reason: row.linkReason }))
@@ -609,6 +618,8 @@ export function ContractForm({
        * ★ DB 에 남지 않는다 — 실패는 화면 배너로만 알린다(`companySyncWarning`).
        */
       companySync?: { kind: 'ok' } | { kind: 'failed'; reason: string } | null;
+      /** ★ 2026-12-06 에스원 첫 등록 응답이 수락 대기면 true(확정 응답만) — 확정 뒤 안내 창(`confirmNoticesOf`) */
+      acceptPending?: boolean | null;
     };
     // ★ 상태 코드를 들고 던진다 — 저장 중 401(로그인 끊김)은 다른 말을 한다(`saveAll`).
     if (!res.ok) throw new RequestFailed(res.status, data.message ?? '저장에 실패했습니다');
@@ -813,7 +824,7 @@ export function ContractForm({
     setDocsReload((n) => n + 1);
     const id = data.contractId ?? contractIdNow;
     if (!id) throw new Error('저장은 됐는데 계약 ID 가 오지 않았습니다');
-    return id;
+    return { id, notices: confirmNoticesOf(data) };
   }
 
   /**
@@ -933,7 +944,7 @@ export function ContractForm({
     if (blockOnFreeMonths()) return;
     return run(async () => {
       // ★ 2026-12-05 — 첨부 먼저 저장소에, 그다음 회사 · 직원 · 계약 · 첨부 기록을 요청 하나 · 트랜잭션 하나로(`saveAll`).
-      const id = await saveAll('draft');
+      const { id } = await saveAll('draft');
       notify('임시저장했습니다');
       if (!contract) router.replace(`/contracts/${id}`);
       else router.refresh();
@@ -973,11 +984,16 @@ export function ContractForm({
          *   삐용 연동 결과는 그 응답이 들고 온다(`applyLink`).
          */
         try {
-          const id = await saveAll('confirmed');
+          const { id, notices } = await saveAll('confirmed');
           setConfirmKind(null);
           notify('확정 처리했습니다');
-          if (!contract) router.replace(`/contracts/${id}`);
-          else router.refresh();
+          const go = () => {
+            if (!contract) router.replace(`/contracts/${id}`);
+            else router.refresh();
+          };
+          // ★ 2026-12-06 수락 대기 · 반영 실패면 폼을 다시 그리기 전에 창으로 알린다 — [확인] 이면 go
+          if (notices) setAfterConfirm({ notices, go });
+          else go();
         } catch (err) {
           setConfirmKind(null);
           throw err;
@@ -1216,6 +1232,38 @@ export function ContractForm({
                 저장하면 다시 보냅니다.
               </span>
             </div>
+          ) : null}
+
+          {afterConfirm ? (
+            <Dialog
+              open
+              title="계약 확정"
+              onClose={() => {
+                setAfterConfirm(null);
+                afterConfirm.go();
+              }}
+              footer={
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="sm"
+                  onClick={() => {
+                    setAfterConfirm(null);
+                    afterConfirm.go();
+                  }}
+                >
+                  확인
+                </Button>
+              }
+            >
+              {afterConfirm.notices.acceptPending ? <div data-bbiyong-accept="pending">{ACCEPT_PENDING_MESSAGE}</div> : null}
+              {afterConfirm.notices.companySyncFailed ? (
+                <div data-bbiyong-company-sync="failed">
+                  <b>에스원 회사 정보 반영 실패</b> — 입주사 정보는 저장했습니다.{' '}
+                  {afterConfirm.notices.companySyncFailed.replace(/\.\s*$/, '')}. 다시 저장하면 다시 보냅니다.
+                </div>
+              ) : null}
+            </Dialog>
           ) : null}
 
           {memberPending.length > 0 ? (
