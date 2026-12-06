@@ -14,12 +14,21 @@
  * ★ 사업자등록증을 고르면 지금처럼 판독(OCR)한다. 읽은 값은 popup [저장] 때 폼이 회사 칸에 얹는다([취소]면 버린다).
  * ★ 필수 줄 = 대표자 신분증 · 사업자등록증. 기타 줄 = 저장된 「기타」 · 더 받지 않는 옛 서류(법인등기부등본 ·
  *   기존 이용계약서 — 지울 수만 있다) · 새로 더한 줄.
+ * ★ 2026-12-06 (erp-attach-dialog-wire2) 공통 첨부 창 새 값 연결 —
+ *   - [보기] : 저장된 파일은 열 때마다 목록(GET /companies/:id/files)을 다시 받아 그 주소를 새 탭에(주소는 만료된다).
+ *             아직 저장 전인 파일은 브라우저 안 파일로 연다
+ *   - 안내 : 예전 「첨부 서류」 섹션(SectionDocs) 문구 그대로 — 형식 · 크기(지금 규칙 값) · 가등록 안내
+ *   - 필수 아님 : docRuleFor 그대로(개인 Z 의 사업자등록증 등은 * 없음)
+ *   - 이름 고정 : 저장된 「기타」 · 옛 서류 줄은 서류 이름을 고칠 수 없다
  */
 import { useCallback, useEffect, useState } from 'react';
 import {
   ALLOWED_MIME_TYPES,
   DOC_DEFS,
+  MAX_FILE_MB,
   OTHER_PURPOSE,
+  docRuleFor,
+  extensionFor,
   isFilePurpose,
   rejectDocName,
   rejectUpload,
@@ -73,6 +82,8 @@ interface Props {
   memberType: string;
   /** 종료 · 취소된 계약 — 보기만 */
   readOnly: boolean;
+  /** 이 화면에 [임시저장] 이 있는가(재계약은 없다) — 가등록 안내 뒷문장이 달라진다 */
+  draftable: boolean;
   /** 폼이 다른 일을 하는 중 — 단추를 막는다 */
   busy: boolean;
   value: AttachDraft;
@@ -89,6 +100,7 @@ export function ContractAttach({
   companyId,
   memberType,
   readOnly,
+  draftable,
   busy,
   value,
   onCommit,
@@ -138,6 +150,7 @@ export function ContractAttach({
     key: p,
     name: nameOf(p),
     fileName: work.pending[p]?.name ?? keptWork.find((f) => f.purpose === p)?.originalName ?? null,
+    optional: !docRuleFor(p, memberType).required,
   }));
   const others: AttachOtherRow[] = [
     // 저장된 「기타」와 더 받지 않는 옛 서류 — 이름은 고칠 수 없고 줄째 지울 수 있다
@@ -147,6 +160,7 @@ export function ContractAttach({
         key: `${SAVED}${f.fileId}`,
         docName: f.purpose === OTHER_PURPOSE ? (f.docName ?? '') : nameOf(f.purpose),
         fileName: f.originalName,
+        locked: true,
       })),
     ...work.others.map((o) => ({ key: o.key, docName: o.docName, fileName: o.file?.name ?? null })),
   ];
@@ -155,6 +169,70 @@ export function ContractAttach({
   const badOther = work.others.some((o) =>
     o.file ? rejectDocName(OTHER_PURPOSE, o.docName) !== null : o.docName.trim() !== '',
   );
+
+  /**
+   * 안내 — 예전 「첨부 서류」 섹션(SectionDocs) 문구 그대로. 형식 · 크기는 지금 규칙 값에서 읽는다.
+   * 가등록 안내는 예전처럼 사업자등록증이 필수인데 없을 때만(고른 파일도 있는 것으로 센다).
+   */
+  const bizMissing =
+    docRuleFor('BIZ_REG', memberType).required && !work.pending.BIZ_REG && !keptWork.some((f) => f.purpose === 'BIZ_REG');
+  const notice = (
+    <>
+      <div>
+        {ALLOWED_MIME_TYPES.map((m) => extensionFor(m).toUpperCase()).join(', ')} 형식 · 파일당 최대 {MAX_FILE_MB}MB
+      </div>
+      {bizMissing ? (
+        <div>
+          사업자등록증이 없으면 가등록 상태로 계약이 진행됩니다. 발급 후 반드시 제출해 주세요.
+          {draftable ? (
+            <strong> 계약 확정에는 필요합니다 — 그때까지는 [임시저장] 으로 둡니다.</strong>
+          ) : (
+            <strong> 재계약은 [계약확정] 뿐이라 서류가 갖춰져야 저장됩니다.</strong>
+          )}
+        </div>
+      ) : null}
+    </>
+  );
+
+  /**
+   * [보기] — 저장된 파일. ★ 열기 전에 목록을 다시 받는다(손에 든 주소는 만료된다 · 예전 SectionDocs 와 같다)
+   */
+  const viewSaved = async (fileId: string) => {
+    if (!companyId) return;
+    try {
+      const res = await fetch(`/api/companies/${companyId}/files`, { cache: 'no-store' });
+      const body = (await res.json()) as { files?: CompanyFile[]; message?: string };
+      if (!res.ok) throw new Error(body.message ?? '첨부 서류를 불러오지 못했습니다');
+      setFiles(body.files ?? []);
+      const fresh = (body.files ?? []).find((f) => f.fileId === fileId);
+      if (!fresh?.url) throw new Error('파일 주소를 받지 못했습니다. 잠시 후 다시 시도해 주세요');
+      window.open(fresh.url, '_blank', 'noopener,noreferrer');
+    } catch (err) {
+      onNotify((err as Error).message);
+    }
+  };
+
+  /** [보기] — 아직 저장 전인 파일. 브라우저 안 파일로 연다(올리지 않는다) */
+  const viewLocal = (file: File) => {
+    const url = URL.createObjectURL(file);
+    window.open(url, '_blank', 'noopener,noreferrer');
+    // 새 탭이 읽을 시간을 두고 놓는다
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  };
+
+  const viewRequired = (key: string) => {
+    if (!isFilePurpose(key)) return;
+    const local = work.pending[key];
+    if (local) return viewLocal(local);
+    const saved = keptWork.find((f) => f.purpose === key);
+    if (saved) void viewSaved(saved.fileId);
+  };
+
+  const viewOther = (key: string) => {
+    if (key.startsWith(SAVED)) return void viewSaved(key.slice(SAVED.length));
+    const file = work.others.find((o) => o.key === key)?.file;
+    if (file) viewLocal(file);
+  };
 
   const openDialog = () => {
     setWork({ pending: { ...value.pending }, others: value.others.map((o) => ({ ...o })), removed: [...value.removed] });
@@ -257,6 +335,9 @@ export function ContractAttach({
         saveDisabled={badOther}
         readOnly={readOnly}
         accept={ALLOWED_MIME_TYPES.join(',')}
+        onViewRequired={viewRequired}
+        onViewOther={viewOther}
+        notice={notice}
       />
     </>
   );

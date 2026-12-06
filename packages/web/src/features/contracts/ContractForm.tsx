@@ -1067,6 +1067,7 @@ export function ContractForm({
       companyId={companyIdNow}
       memberType={companyState.memberType}
       readOnly={frozen}
+      draftable={!renewal}
       busy={busy}
       value={attachDraft}
       onCommit={(next, bizReg) => {
