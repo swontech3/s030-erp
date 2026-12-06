@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { MY_CONTRACT_STATUSES, MY_MEMBER_REP_REFUSED, changedSyncFields, parseMyMemberPatch } from './my-contract';
 
-describe('MY_CONTRACT_STATUSES — 계약서가 나오는 상태만', () => {
-  it('임시저장(draft)은 싣지 않는다', () => {
-    expect(MY_CONTRACT_STATUSES).toEqual(['confirmed', 'terminated', 'cancelled']);
+describe('MY_CONTRACT_STATUSES — 확정 · 종료만', () => {
+  it('임시저장(draft) · 취소(cancelled)는 싣지 않는다', () => {
+    expect(MY_CONTRACT_STATUSES).toEqual(['confirmed', 'terminated']);
     expect(MY_CONTRACT_STATUSES as readonly string[]).not.toContain('draft');
+    expect(MY_CONTRACT_STATUSES as readonly string[]).not.toContain('cancelled');
   });
 });
 

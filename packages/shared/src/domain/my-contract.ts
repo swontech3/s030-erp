@@ -8,11 +8,10 @@
  */
 
 /**
- * 「내 계약」에 싣는 계약 상태 — 계약 폼에서 [계약서 출력]이 있는 상태와 같다
- * (`ContractForm` 의 `ACTIONS` : confirmed · terminated · cancelled 에 `docs`).
- * ★ 임시저장(draft)은 아직 계약서가 나오지 않는 상태라 싣지 않는다.
+ * 「내 계약」에 싣는 계약 상태 — 확정 · 종료만(대표 결정 2026-12-06).
+ * ★ 임시저장(draft)은 아직 계약서가 나오지 않는 상태라, 취소(cancelled)는 입주사에게 보이지 않기로 해서 싣지 않는다.
  */
-export const MY_CONTRACT_STATUSES = ['confirmed', 'terminated', 'cancelled'] as const;
+export const MY_CONTRACT_STATUSES = ['confirmed', 'terminated'] as const;
 
 /** 입주사가 고칠 수 있는 칸 — 이 넷뿐이다. */
 export const MY_MEMBER_FIELDS = ['name', 'phone', 'email', 'memo'] as const;

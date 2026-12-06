@@ -56,7 +56,7 @@ export interface MyContractRow {
   memo: string | null;
 }
 
-/** 그 회사의 계약 — `statuses` 에 든 상태만(계약서가 나오는 상태 · shared `MY_CONTRACT_STATUSES`). */
+/** 그 회사의 계약 — `statuses` 에 든 상태만(확정 · 종료 · shared `MY_CONTRACT_STATUSES`). */
 export async function listMyContracts(
   client: ScopedClient,
   companyId: string,
