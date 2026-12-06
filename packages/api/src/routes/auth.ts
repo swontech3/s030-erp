@@ -10,7 +10,7 @@
  *    들어 있으므로 공개되면 세션을 아무나 받아갈 수 있다.
  */
 import type { FastifyInstance } from 'fastify';
-import { homeRouteFor } from '@swonbiz/shared';
+import { embedPersonDiffers, embedPersonOf, homeRouteFor } from '@swonbiz/shared';
 import { bbiyongAcl, bbiyongAuth, BbiyongAuthError, BbiyongUnavailableError } from '../bbiyong/index.ts';
 import { createSession, readRefreshToken, revokeSession } from '../session/store.ts';
 import { requireRawSid, requireSession } from '../session/hook.ts';
@@ -142,8 +142,20 @@ export function registerAuthRoutes(app: FastifyInstance): void {
    *   세션 테이블에 이름을 복사해 두지 않는다 — 삐용에서 이름이 바뀌면 ERP 만 옛
    *   이름을 들고 있게 되고, 그 어긋남은 추적이 안 된다. **표시 전용 값이다.**
    */
-  app.get('/auth/me', async (req, reply) => {
+  app.get<{ Querystring: { s1m?: string; s1o?: string } }>('/auth/me', async (req, reply) => {
     const session = requireSession(req);
+    /*
+     * ★ 2026-12-06 (erp-embed-user-switch) 틀 안 사람 바뀜 — web 이 화면 주소의 s1m · s1o(에스원 웹 틀이 붙인 지금 회원 · 단체)를
+     *   실어 오면 세션의 에스원 회원 · 단체와 비교한다. 다르면 세션 기록을 폐기하고(로그아웃 ① 과 같은 `revokeSession`) 401 —
+     *   web 이 쿠키를 지우고 /login?redirect= 로 보내 틀 안 로그인이 새 토큰으로 다시 로그인한다.
+     * ★ 번호는 다시 로그인 신호로만 — 권한 판정 · 회사 범위에 쓰지 않는다. 숫자가 아니면 무시(`embedPersonOf` 규칙).
+     * ★ 에스원 sign-out 은 하지 않는다 — 지시가 「세션 기록 · 쿠키」이고, 바깥 에스원은 지금 사람으로 로그인해 있다.
+     */
+    const person = embedPersonOf(req.url);
+    if (embedPersonDiffers(person, session)) {
+      await revokeSession(requireRawSid(req));
+      return reply.code(401).send({ error: 'session_switched', message: '다른 사용자로 바뀌어 다시 로그인합니다' });
+    }
     const [screens, profile] = await Promise.all([
       bbiyongAcl.listScreens(session),
       bbiyongAuth.getProfile(session.s020MemberId),
