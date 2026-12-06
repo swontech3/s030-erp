@@ -189,9 +189,8 @@ export function SectionContract({
         <div className={styles.titleWithBadge}>
           <h2>계약정보</h2>
           {locked ? (
-            <span className={styles.lockBadge}>
-              <Icon name="lock" size={12} />
-              확정됨
+            <span className={styles.titleNote}>
+              (계약 조건은 확정 후 변경할 수 없습니다. 변경이 필요하면 종료 후 재계약해 주세요.)
             </span>
           ) : null}
         </div>
@@ -237,12 +236,6 @@ export function SectionContract({
         )}
       </div>
       <div className={styles.sectionRule} />
-
-      {locked ? (
-        <p className={styles.sectionNote}>
-          계약 조건은 확정 후 변경할 수 없습니다. 변경이 필요하면 종료 후 재계약해 주세요.
-        </p>
-      ) : null}
 
       {/* ─ 1블록 · 계약 항목 테이블 ─ */}
       <div className={styles.sectionHeader} style={{ marginBottom: 10 }}>
@@ -663,9 +656,12 @@ export function SectionContract({
         </label>
 
         <label className={`${styles.field} ${styles.span4}`}>
-          <span className={styles.label}>특기사항</span>
-          {/* ★ 자동 줄은 둘이다 — 할인 → 무상 순으로 맨 위에 얹힌다(`withAutoLines`). */}
-          <span className={styles.hint}>할인·무상이 있으면 맨 위에 자동 기재됩니다</span>
+          {/* ★ 자동 줄은 둘이다 — 할인 → 무상 순으로 맨 위에 얹힌다(`withAutoLines`).
+                안내 괄호 글 = 첫달납부액 괄호 글과 같은 모양(.labelFormula · 13px — 대표 정함 2026-12-06) */}
+          <span className={styles.label}>
+            특기사항
+            <span className={styles.labelFormula}>(할인·무상이 있으면 맨 위에 자동 기재됩니다)</span>
+          </span>
           <textarea
             className={styles.textarea}
             rows={2}

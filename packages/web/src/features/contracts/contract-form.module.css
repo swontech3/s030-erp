@@ -352,6 +352,16 @@
   gap: 10px;
 }
 
+/* 계약정보 제목 옆 괄호 안내(확정 상태) — 제목보다 작은 14px · 보통 굵기 · 회색.
+   ★ 넘치면 다음 줄로 넘긴다(대표 정함 2026-12-06 — 입주사·계약 오른쪽 상세 폭에서는 두 줄이 될 수 있다) */
+.titleNote {
+  min-width: 0;
+  font-size: var(--fs-sm);
+  font-weight: 400;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
 /* ── 4열 그리드 ── 필드는 span 으로 폭을 조절한다 ── */
 .grid4 {
   display: grid;
