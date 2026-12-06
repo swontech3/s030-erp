@@ -118,6 +118,11 @@ export type OrgLinkResult =
        * ★ 실패해도 등록 · 연동 상태는 그대로다 — 확정 응답의 `companySync` 로만 알린다(`companies/registerOrg.ts`).
        */
       companySync?: { kind: 'ok' } | { kind: 'failed'; reason: string } | null;
+      /**
+       * ★ 2026-12-06 등록 응답의 수락 대기(`CreateOrgOutcome.acceptPending`). 참이면 확정 응답의 `acceptPending` 으로
+       * 화면에 안내만 한다. 없음 · false = 안내 없음.
+       */
+      acceptPending?: boolean;
     }
   /** 이미 연결돼 있었다. 아무것도 하지 않았다. */
   | { kind: 'already'; orgId: number }
@@ -275,7 +280,7 @@ export async function linkOrg(
         orgCode: outcome.orgCode,
         repMemberId: outcome.memberId,
       });
-      return { kind: 'linked', orgId: outcome.orgId, orgCode: outcome.orgCode };
+      return { kind: 'linked', orgId: outcome.orgId, orgCode: outcome.orgCode, acceptPending: outcome.acceptPending };
     }
 
     if (outcome.kind === 'rejected') {

@@ -191,7 +191,9 @@ export function parseCreateOrg(body: unknown, sentOrgCode: string): CreateOrgOut
         `[bbiyong] 회사 등록 — orgCode=${sentOrgCode} 응답에 대표 회원번호가 없다. 대표 정보 수정을 보낼 수 없다`,
       );
     }
-    return { kind: 'created', orgId, orgCode: sentOrgCode, memberId };
+    // ★ 2026-12-06 수락 대기 — 참일 때만 true(칸이 없거나 다른 값이면 false · types.ts)
+    const acceptPending = asRecord(root.data)?.acceptPending === true;
+    return { kind: 'created', orgId, orgCode: sentOrgCode, memberId, acceptPending };
   }
 
   // 권한 — 토큰 주인에게 단체관리 화면이 없거나, 에스원테크 소속이 아니다.

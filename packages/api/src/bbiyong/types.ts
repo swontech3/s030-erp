@@ -353,6 +353,12 @@ export type CreateOrgOutcome =
        *   것이고, 그 사실은 대표 행의 실패 사유로 남는다.
        */
       memberId: number | null;
+      /**
+       * ★ 2026-12-06 수락 대기 — 등록 응답의 `data.acceptPending`(s02-back develop 01be9da). 대표 이메일이 다른 회사에서
+       * 쓰이고 있어 에스원이 그 이메일로 수락 메일을 보냈다 — 수락 전에는 이 회사로 로그인할 수 없다.
+       * ★ 칸이 없거나 참이 아니면 false(아무것도 안 한다). 등록 성공 · 연결은 그대로다.
+       */
+      acceptPending: boolean;
     }
   /**
    * 「이미 사용중인 단체코드입니다」 — 호출자가 **다음 번호로 다시 시도한다**.
