@@ -49,7 +49,7 @@ import {
   type IconName,
 } from '@/components/ds';
 import { LoadingBar } from '@/components/patterns/LoadingBar';
-import { CompanyBillingTab } from '@/features/billing/CompanyBillingTab';
+import { billingHref } from '@/features/billing/billing-model';
 import {
   contractStatusLabel,
   formatDate,
@@ -146,7 +146,7 @@ const TENANT_COLS = 'minmax(0, 1fr) 64px 120px 96px';
  *   [재계약] 칸 104 = 공통 단추 sm(40px) 「재계약」 + 아이콘 폭.
  */
 const CONTRACT_COLS =
-  '64px minmax(136px, 1.2fr) minmax(112px, 1fr) minmax(80px, 0.8fr) minmax(72px, 0.7fr) 104px';
+  '64px minmax(136px, 1.2fr) minmax(112px, 1fr) minmax(80px, 0.8fr) minmax(72px, 0.7fr) 104px 72px';
 
 export function TenantContractsView({ tenants, codeNames, soonDays }: Props) {
   const searchParams = useSearchParams();
@@ -162,7 +162,8 @@ export function TenantContractsView({ tenants, codeNames, soonDays }: Props) {
   const [state, setState] = useState<TenantListState>(() => {
     const s = parseTenantListParams(searchParams, DEFAULT_CHIPS);
     const known = s.companyId && tenants.some((t) => t.companyId === s.companyId);
-    return { ...s, companyId: known ? s.companyId : null };
+    // ★ 2026-12-06 (erp-contract-billing-link) 「청구」 탭을 없앴다 — 옛 주소의 `?tab=billing` 은 읽고 버린다(계약 표로 연다).
+    return { ...s, companyId: known ? s.companyId : null, tab: undefined };
   });
   const { chips, keyword, companyId: selectedId } = state;
   /**
@@ -172,8 +173,6 @@ export function TenantContractsView({ tenants, codeNames, soonDays }: Props) {
   const listBack = tenantListSearch(state);
   /** ★ 2026-12-03 — 대표자명 검색(회사명 `keyword` 와 따로 거른다) */
   const ceoKeyword = state.ceoKeyword ?? '';
-  /** 오른쪽 탭 — 「계약 | 청구」. 주소의 `?tab=billing` 이 청구다(없으면 계약). */
-  const tab = state.tab ?? 'contracts';
   const patch = useCallback((next: Partial<TenantListState>) => setState((prev) => ({ ...prev, ...next })), []);
 
   const [contracts, setContracts] = useState<TenantContract[] | null>(null);
@@ -491,7 +490,7 @@ export function TenantContractsView({ tenants, codeNames, soonDays }: Props) {
             ) : (
               <>
                 {/* ★ 계약을 받아 오는 동안 칸 맨 위에 막대(공통 로딩바 · 2026-11-15) */}
-                {tab !== 'billing' && loadingContracts ? <LoadingBar /> : null}
+                {loadingContracts ? <LoadingBar /> : null}
                 <div className={styles.detailHead}>
                   <div className={styles.who}>
                     <h2>{selected.companyName}</h2>
@@ -516,35 +515,11 @@ export function TenantContractsView({ tenants, codeNames, soonDays }: Props) {
                 </div>
 
                 {/*
-                  ★ 「계약 | 청구」 탭 — 시안 입주사 상세의 「계약 · 청구 이력」 탭 구성이다.
-                    탭도 주소에 적힌다(`?tab=billing`). 청구 탭에서 계약 폼에 다녀와도 [이전] 이
-                    같은 탭·같은 입주사·같은 칩으로 돌아온다.
+                  ★ 2026-12-06 (erp-contract-billing-link) 「계약 | 청구」 탭을 없앴다 — 계약 표만 둔다.
+                    청구는 계약 줄의 [청구] 가 그 계약으로 거른 청구·수납 화면(`/billing?company=&contractFilter=`)으로 보낸다
+                    (한 업무는 한 화면 — 청구 · 수납은 청구·수납 화면에서만).
                 */}
-                <div className={styles.tabs} role="tablist">
-                  {(
-                    [
-                      ['contracts', '계약'],
-                      ['billing', '청구'],
-                    ] as const
-                  ).map(([key, label]) => (
-                    <button
-                      key={key}
-                      type="button"
-                      role="tab"
-                      aria-selected={tab === key}
-                      className={`${styles.tab}${tab === key ? ` ${styles.tabOn}` : ''}`}
-                      onClick={() => patch({ tab: key === 'billing' ? 'billing' : undefined })}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-
-                {tab === 'billing' ? (
-                  <div className={styles.detailBody}>
-                    <CompanyBillingTab companyId={selected.companyId} />
-                  </div>
-                ) : (
+                {(
                   /*
                    * ★ 2026-12-06 (design-tenant-table) 계약 표를 둥근 표 카드(.contractCard — 왼쪽 목록 .cards 와 같은 토큰)로 감쌌다.
                    *   바깥 여백 8px · 스크롤은 카드 안 6px 막대(대표 정함 — 1440 에서 685 − 16 − 2 − 6 = 661px ≥ 표 최소 660px).
@@ -555,7 +530,8 @@ export function TenantContractsView({ tenants, codeNames, soonDays }: Props) {
                       <Table cols={CONTRACT_COLS}>
                         <TableHead sticky>
                           {/* ★ 2026-12-06 머리글 「액션」 → 「재계약여부」(칸 안 [재계약] 단추 · 동작은 그대로) */}
-                          {['기간', '계약일자', '플랜·호실', '월 이용료', '상태', '재계약여부'].map((label) => (
+                          {/* ★ 2026-12-06 (erp-contract-billing-link) 「청구」 칸 — 확정 · 종료 줄에만 [청구] */}
+                          {['기간', '계약일자', '플랜·호실', '월 이용료', '상태', '재계약여부', '청구'].map((label) => (
                             <span key={label} className={tableCell.center}>
                               {label}
                             </span>
@@ -633,6 +609,27 @@ export function TenantContractsView({ tenants, codeNames, soonDays }: Props) {
                                     </Button>
                                     <span className={styles.tip}>이 계약 조건으로 재계약합니다</span>
                                   </span>
+                                </span>
+                                <span className={`${styles.cell} ${styles.action}`}>
+                                  {/*
+                                    ★ [청구] — 확정 · 종료(terminated) 줄에만. 검토중 · 취소 줄은 빈칸.
+                                      누르면 그 계약으로 거른 청구·수납 화면. 줄 링크와 분리하는 방식은 [재계약] 과 같다.
+                                  */}
+                                  {c.status === 'confirmed' || c.status === 'terminated' ? (
+                                    <span
+                                      role="presentation"
+                                      className={styles.actionHost}
+                                      onClick={(e) => {
+                                        e.preventDefault();
+                                        e.stopPropagation();
+                                        router.push(billingHref({ company: selected.companyId, contractFilter: c.contractId }));
+                                      }}
+                                    >
+                                      <Button variant="ghost" size="sm">
+                                        청구
+                                      </Button>
+                                    </span>
+                                  ) : null}
                                 </span>
                               </TableRow>
                             );

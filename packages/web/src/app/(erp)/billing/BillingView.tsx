@@ -40,6 +40,9 @@
  *   ?company=  그 입주사로 거른다 — 그 입주사의 **전 기간**을 받는다(입주사 청구 탭에서 넘어올 때).
  *              그래서 이 주소로 열면 납부기한 칸이 비어 있다(비면 기간 제한 없음). 정산 탭도 그 입주사 것만.
  *   ?contract= 정산 탭에서 그 계약의 정산 상세를 연다(계약 폼 「정산 결과 보기」).
+ *   ?contractFilter= 청구 · 수납 탭을 그 계약의 청구서로 거른다(2026-12-06 · 입주사·계약 계약 줄 [청구]).
+ *              ★ 정산 탭의 `?contract=` 와 다른 칸이다. 탭을 바꿔도 주소에 남지만 **청구 · 수납 탭에서만** 적용한다
+ *              (정산 탭은 지금처럼 입주사로만 거른다). 풀기는 [거르기 해제] 로만 — [엑셀 내려받기] 도 같은 조건이다.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
@@ -62,7 +65,9 @@ import {
   statusOf,
   summarize,
   won,
+  depositHeldNote,
   type BillingItem,
+  type ContractDeposit,
 } from '@/features/billing/billing-model';
 
 /**
@@ -111,6 +116,10 @@ export function BillingView() {
   const [companyName, setCompanyName] = useState<string | null>(null);
   /** 정산 탭에서 상세를 연 계약. */
   const [contract, setContract] = useState<string | null>(() => params.get('contract') || null);
+  /** 청구 · 수납 탭의 계약 거르기(`?contractFilter=`) — 정산 탭의 `contract` 와 따로 든다. */
+  const [contractFilter, setContractFilter] = useState<string | null>(() => params.get('contractFilter') || null);
+  /** 고른 청구서 회사의 예치금 기록 — 오른쪽 상세 예치금 잔액 옆 「받음 · 이월」 날짜(옛 입주사 청구 탭에서 옮김). */
+  const [deposits, setDeposits] = useState<{ companyId: string; list: ContractDeposit[] } | null>(null);
 
   /** 적용된 조건(`cond`)과 검색 상자에 쓰는 중인 조건(`draft`). [조회] 가 draft → cond. */
   const [cond, setCond] = useState<Cond>(() => {
@@ -220,13 +229,14 @@ export function BillingView() {
     if (tab === 'settle') sp.set('tab', 'settle');
     if (company) sp.set('company', company);
     if (tab === 'settle' && contract) sp.set('contract', contract);
+    if (contractFilter) sp.set('contractFilter', contractFilter);
     sp.set('from', cond.from);
     sp.set('to', cond.to);
     if (cond.name) sp.set('q', cond.name);
     if (cond.st) sp.set('st', cond.st);
     const next = `${window.location.pathname}?${sp.toString()}`;
     if (next !== window.location.pathname + window.location.search) window.history.replaceState(null, '', next);
-  }, [tab, company, contract, cond]);
+  }, [tab, company, contract, contractFilter, cond]);
 
   useEffect(
     () => () => {
@@ -275,6 +285,7 @@ export function BillingView() {
   const q = cond.name.toLowerCase();
   const visible = inRange.filter(
     (it) =>
+      (contractFilter === null || it.contractId === contractFilter) &&
       (q === '' || it.companyName.toLowerCase().includes(q) || it.roomNames.toLowerCase().includes(q)) &&
       (cond.st === null || payStCodeOf(statusOf(it, asOf)) === cond.st),
   );
@@ -290,9 +301,31 @@ export function BillingView() {
    */
   const [shown, setShown] = useState(PAGE);
   // 조건 · 입주사가 바뀌면 처음부터 다시 그린다
-  useEffect(() => setShown(PAGE), [cond, company, items]);
+  useEffect(() => setShown(PAGE), [cond, company, contractFilter, items]);
   // 조건 · 입주사가 바뀌면 고른 줄을 푼다(처리 뒤 다시 받을 때는 그대로 둔다).
-  useEffect(() => setSelectedId(null), [cond, company]);
+  useEffect(() => setSelectedId(null), [cond, company, contractFilter]);
+
+  /*
+   * ★ 2026-12-06 고른 청구서 회사의 예치금 기록 — 오른쪽 상세 예치금 잔액 옆 「받음 · 이월」 날짜(옛 입주사 청구 탭의 예치금 보유 줄).
+   *   기존 입주사 청구 API(`GET /companies/:id/billing` 의 `deposits`)를 그대로 읽는다. 목록을 다시 받으면(처리 뒤) 같이 다시 받는다.
+   *   못 받으면 날짜만 안 보인다(잔액은 목록 값 그대로).
+   */
+  const selectedCompanyId = selectedId ? (all.find((it) => it.invoiceId === selectedId)?.companyId ?? null) : null;
+  useEffect(() => {
+    if (!selectedCompanyId) return;
+    let alive = true;
+    void fetch(`/api/companies/${encodeURIComponent(selectedCompanyId)}/billing`)
+      .then((r) => (r.ok ? (r.json() as Promise<{ deposits?: ContractDeposit[] }>) : null))
+      .then((b) => {
+        if (alive) setDeposits({ companyId: selectedCompanyId, list: b?.deposits ?? [] });
+      })
+      .catch(() => {
+        if (alive) setDeposits(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [selectedCompanyId, items]);
   const drawn = visible.slice(0, shown);
   const rest = visible.length - drawn.length;
 
@@ -337,18 +370,29 @@ export function BillingView() {
     </div>
   );
 
-  const companyChip = company ? (
+  /** 계약 거르기 표시 — 청구 · 수납 탭에서만(적용되는 곳에서만 보인다). 이름은 받은 목록의 그 계약 호실. */
+  const contractChipOn = tab === 'month' && contractFilter !== null;
+  const contractRooms = contractFilter ? (all.find((it) => it.contractId === contractFilter)?.roomNames ?? null) : null;
+  const companyChip = company || contractChipOn ? (
     // ★ 입주사로 걸렀을 때 — ✕ 로 풀면 이번 달 납부기한으로 돌아간다(기간이 비어 있으면).
     <>
-      <span className={`${styles.chip} ${styles.chipOn}`} data-company-filter={company}>
-        입주사 · {companyName ?? '…'}
-      </span>
+      {company ? (
+        <span className={`${styles.chip} ${styles.chipOn}`} data-company-filter={company}>
+          입주사 · {companyName ?? '…'}
+        </span>
+      ) : null}
+      {contractChipOn ? (
+        <span className={`${styles.chip} ${styles.chipOn}`} data-contract-filter={contractFilter}>
+          계약 · {items === null ? '…' : (contractRooms || '호실 없음')}
+        </span>
+      ) : null}
       <Button
         variant="ghost"
         size="sm"
         onClick={() => {
           setCompany(null);
           setContract(null);
+          setContractFilter(null);
           if (!cond.from || !cond.to) {
             const base = { ...cond, ...currentMonthRange() };
             setDraft((d) => ({ ...d, from: base.from, to: base.to }));
@@ -388,6 +432,10 @@ export function BillingView() {
 
   /** 고른 줄 — 지금 받은 목록에서 찾는다(처리 뒤 다시 받으면 새 값). */
   const selectedItem = selectedId ? all.find((it) => it.invoiceId === selectedId) ?? null : null;
+  const depositNote =
+    selectedItem && selectedItem.contractId !== null && deposits?.companyId === selectedItem.companyId
+      ? depositHeldNote(deposits.list.find((d) => d.contractId === selectedItem.contractId))
+      : null;
   const selectedSt = selectedItem ? statusOf(selectedItem, asOf) : null;
   /** [수납] — 고른 줄이 있고 받을 돈이 남아 있을 때만(전에 줄의 [수납] 단추와 같은 조건). */
   const canPay =
@@ -398,6 +446,7 @@ export function BillingView() {
     dueFrom: cond.from,
     dueTo: cond.to,
     ...(company ? { company } : {}),
+    ...(contractFilter ? { contract: contractFilter } : {}),
     ...(cond.name ? { q: cond.name } : {}),
     ...(cond.st ? { st: cond.st } : {}),
   }).toString()}`;
@@ -569,6 +618,7 @@ export function BillingView() {
                 selectedItem
                   ? {
                       deposit: selectedItem.contractId === null ? null : selectedItem.deposit,
+                      depositNote,
                       usageStart: selectedItem.usageStart,
                       usageEnd: selectedItem.usageEnd,
                     }

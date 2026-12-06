@@ -296,12 +296,12 @@ export function registerBillingRoutes(app: FastifyInstance): void {
   });
 
   /* ── 청구 · 수납 [엑셀 내려받기] (2026-11-16) ─────────────────────────────
-     ★ 「지금 검색 결과 전체, 목록 칸 그대로」 — 화면과 같은 조건(`?dueFrom=&dueTo=&company=&q=&st=`)을
+     ★ 「지금 검색 결과 전체, 목록 칸 그대로」 — 화면과 같은 조건(`?dueFrom=&dueTo=&company=&contract=&q=&st=`)을
        shared `matchesBillingFilter` 하나로 거른다(화면 `BillingView` 도 같은 함수). 그린 줄 수(40줄 끊기)와 상관없이 전부.
      ★ 입주사로 걸렀으면(`company`) 그 입주사의 전 기간을 받아 납부기한은 거르기에서 본다 — 목록 API 와 같다.
        아니면 납부기한 둘 다 있어야 하고 상한 6개월(같은 함수 · 같은 말).
      ★ 파일은 ERP 공통 부품(`lib/xlsxExport.ts`)이 만든다 — 여기서는 칸만 정한다. */
-  app.get<{ Querystring: { dueFrom?: string; dueTo?: string; company?: string; q?: string; st?: string } }>(
+  app.get<{ Querystring: { dueFrom?: string; dueTo?: string; company?: string; contract?: string; q?: string; st?: string } }>(
     '/billing/invoices/export',
     async (req, reply) => {
       const session = requireSession(req);
@@ -323,12 +323,14 @@ export function registerBillingRoutes(app: FastifyInstance): void {
       }
       const st = /^[A-Z]$/.test(req.query.st ?? '') ? req.query.st! : null;
       const q = req.query.q ?? '';
+      // ★ 2026-12-06 계약 거르기 — 화면의 `?contractFilter=` 와 같은 조건(회사 조건과 함께). 비면 제한 없음.
+      const contract = req.query.contract?.trim() || null;
 
       const rows = await withCompanyScope(scopeOf(session), (client) =>
         listBillingInvoices(client, { due: companyId ? null : { from, to }, companyId }),
       );
       const asOf = new Date();
-      const items = rows.map(toBillingItem).filter((it) => matchesBillingFilter(it, { from, to, q, st }, asOf));
+      const items = rows.map(toBillingItem).filter((it) => matchesBillingFilter(it, { from, to, q, st, contract }, asOf));
 
       type Item = (typeof items)[number];
       const dot = (iso: string | null) => (iso ? iso.replaceAll('-', '.') : null);
