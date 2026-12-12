@@ -1127,8 +1127,12 @@ const json = (res) => {
         spaces: [spaceOf(nextSpace(), { deposit: 500_000, monthlyFee: 400_000 })],
       });
 
+      /* ★ 목록 조건은 납부기한 기간(dueFrom ~ dueTo, 둘 다 필수 · 8f61b96). 그 달 청구서의 납부기한은
+           그 달 안(`billingDueDate`)이라 그 달 1일 ~ 말일로 부른다. */
       const listOf = async (ym) => {
-        const res = json(await op.inject({ method: 'GET', url: `/billing/invoices?yearMonth=${ym}` }));
+        const [y, m] = ym.split('-').map(Number);
+        const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+        const res = json(await op.inject({ method: 'GET', url: `/billing/invoices?dueFrom=${ym}-01&dueTo=${ym}-${last}` }));
         return (res.invoices ?? []).find((i) => i.contractId === b.contractId);
       };
 
