@@ -334,7 +334,17 @@ export function MyContractView() {
                     })}
                   </dd>
                   <dt>이용기간</dt>
-                  <dd>{period}</dd>
+                  {/* ★ 2026-12-13 디자인 — 날짜 · 괄호를 각각 안 끊기는 덩어리로. 좁으면 괄호만 통째로 다음 줄 */}
+                  <dd>
+                    {period.includes(' (') ? (
+                      <>
+                        <span style={{ whiteSpace: 'nowrap' }}>{period.slice(0, period.indexOf(' ('))}</span>{' '}
+                        <span style={{ whiteSpace: 'nowrap' }}>{period.slice(period.indexOf(' (') + 1)}</span>
+                      </>
+                    ) : (
+                      period
+                    )}
+                  </dd>
                   <dt>이용호실</dt>
                   <dd>{roomNamesLabel(contract.items.map((it) => it.roomName))}</dd>
                   <dt>계약호실</dt>
