@@ -33,7 +33,7 @@ import {
   won,
   type Settlement,
 } from './billing-model';
-import { CLAWBACK_BASIS, FREE_CLAWBACK_BASIS, SettlementDocument } from './SettlementDocument';
+import { CLAWBACK_BASIS, SettlementDocument } from './SettlementDocument';
 
 export function SettlementCard({ s, onProcessed }: { s: Settlement; onProcessed: (message: string) => void }) {
   const [open, setOpen] = useState(false);
@@ -46,8 +46,7 @@ export function SettlementCard({ s, onProcessed }: { s: Settlement; onProcessed:
     { key: '이용료 차액', value: s.rentNet, note: '받은 이용료 − 실제 이용료 · 청구서에 들어가는 몫' },
     { key: '예치금 반환', value: s.depositReturn },
     { key: '할인 환수', value: s.discountClawback, note: `근거: ${CLAWBACK_BASIS}` },
-    // ★ 무상 환수만 근거가 다르다 — 조항이 없어 특기사항의 자동 줄을 가리킨다.
-    { key: '무상 환수', value: s.freeClawback, note: `근거: ${FREE_CLAWBACK_BASIS}` },
+    // ★ 2026-12-13 디자인 — 「무상 환수」 칸은 보이지 않는다(언제나 0원). 값 · 상수 · 계산은 그대로
   ];
 
   return (
@@ -74,9 +73,10 @@ export function SettlementCard({ s, onProcessed }: { s: Settlement; onProcessed:
         </span>
       </div>
 
-      <div className={styles.settleGrid}>
-        {cells.map((c) => (
-          <div key={c.key} className={styles.settleCell} title={c.note}>
+      {/* ★ 2026-12-13 디자인 — 5칸: 첫 줄 3칸 · 둘째 줄 2칸을 반씩 넓게(빈 자리 없음) */}
+      <div className={`${styles.settleGrid} ${sd.settleGrid5}`}>
+        {cells.map((c, i) => (
+          <div key={c.key} className={`${styles.settleCell} ${i < 3 ? sd.settleCellThird : sd.settleCellHalf}`} title={c.note}>
             <div className={styles.factKey}>{c.key}</div>
             <div className={styles.factValue}>{won(c.value)}</div>
           </div>
@@ -86,7 +86,7 @@ export function SettlementCard({ s, onProcessed }: { s: Settlement; onProcessed:
       <div className={styles.settleNet}>
         <div>
           <div className={styles.factKey}>
-            = 예치금 반환 + 이용료 차액 − 할인 환수 − 무상 환수
+            = 예치금 반환 + 이용료 차액 − 할인 환수
             {/*
               ★★ 절사를 적어야 식이 맞는다. 순정산금만 10원 단위로 버리면 위 네 칸의 합과
                  아래 금액이 달라 보이고, 운영자는 어느 쪽이 틀렸는지 모른다.
