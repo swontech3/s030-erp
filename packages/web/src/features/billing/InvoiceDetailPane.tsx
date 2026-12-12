@@ -247,7 +247,7 @@ export function InvoiceDetailPane({ invoiceId, companyName, roomNames, contract,
                   size="sm"
                   style={BTN_XS}
                   iconLeft={<Icon name="plus" size={14} />}
-                  disabled={detail.status === 'C' || busy}
+                  disabled={detail.status === 'C' || detail.settled || busy}
                   onClick={() => setPaying('new')}
                 >
                   수납
@@ -283,11 +283,24 @@ export function InvoiceDetailPane({ invoiceId, companyName, roomNames, contract,
                         <span>{PAY_METHOD_LABEL[p.payMethod] ?? p.payMethod}</span>
                         <span />
                         <span className={styles.actions}>
-                          <Button variant="ghost" size="sm" style={BTN_XS} disabled={busy} onClick={() => setPaying(p)}>
+                          {/* ★ 2026-12-12 — 정산이 처리된 계약의 수납은 고칠 수 없다(서버도 409). 취소된 청구서의 [수납]처럼 누를 수 없게. */}
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            style={BTN_XS}
+                            disabled={busy || detail.settled}
+                            onClick={() => setPaying(p)}
+                          >
                             수정
                           </Button>
                           {/* ★ 2026-11-25 — 지우는 동작은 지우기 단추(danger). 두 번 눌러 지우는 동작은 그대로. */}
-                          <Button variant="danger" size="sm" style={BTN_XS} disabled={busy} onClick={() => void remove(p)}>
+                          <Button
+                            variant="danger"
+                            size="sm"
+                            style={BTN_XS}
+                            disabled={busy || detail.settled}
+                            onClick={() => void remove(p)}
+                          >
                             {confirmDelete === p.paymentId ? '삭제 확인' : '삭제'}
                           </Button>
                         </span>

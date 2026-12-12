@@ -32,6 +32,7 @@ import {
   findPayment,
   findSettlementInvoice,
   insertPayment,
+  isContractSettled,
   listBillingInvoices,
   listCompanySettlements,
   listContractInvoices,
@@ -265,6 +266,15 @@ function parseDayParam(value: unknown): string | null {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
   const d = new Date(`${s}T00:00:00Z`);
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s ? s : null;
+}
+
+/**
+ * ★ 정산이 처리된 계약의 수납은 고칠 수 없다(대표 결정 2026-12-12). 화면이 단추를 막지만
+ *   서버도 막는다 — 처리된 정산 원장과 수납 합계가 어긋나면 어느 쪽이 맞는지 아무도 모른다.
+ *   수납 **입력**도 막는다(대표 결정 2026-12-12 — 같은 문구).
+ */
+function settledLocked(reply: FastifyReply) {
+  return reply.code(409).send({ error: 'settled', message: '정산이 끝난 계약의 수납은 고칠 수 없습니다' });
 }
 
 export function registerBillingRoutes(app: FastifyInstance): void {
@@ -731,7 +741,9 @@ export function registerBillingRoutes(app: FastifyInstance): void {
       if (!invoice) return null;
       const lines = await listInvoiceLines(client, invoice.invoice_id);
       const payments = await listInvoicePayments(client, invoice.invoice_id);
-      return { invoice, lines, payments };
+      // ★ 계약 없는 청구서는 정산도 없다.
+      const settled = invoice.contract_id ? await isContractSettled(client, invoice.contract_id) : false;
+      return { invoice, lines, payments, settled };
     });
     if (!found) return notFound(reply, '청구서');
 
@@ -747,6 +759,8 @@ export function registerBillingRoutes(app: FastifyInstance): void {
       paidAmount: found.invoice.paid_amount,
       outstanding: found.invoice.total_amount - found.invoice.paid_amount,
       status: found.invoice.status,
+      /** ★ 계약의 정산이 처리됐다 — 수납 [수정] · [삭제]를 막는다(서버도 409). 2026-12-12 */
+      settled: found.settled,
       lines: found.lines.map((line) => ({
         invoiceLineId: line.invoice_line_id,
         seq: line.seq,
@@ -801,6 +815,11 @@ export function registerBillingRoutes(app: FastifyInstance): void {
          *     남는다 — 즉 **합계만 늘고 아무도 못 알아채는** 상태가 된다. 그래서 막는다.
          */
         if (invoice.status === 'C') return { kind: 'cancelled' as const };
+        // ★ 정산이 처리된 계약의 청구서에는 새 수납도 넣지 않는다(대표 결정 2026-12-12).
+        //   정산 처리가 넣는 환불 수납은 이 길이 아니다(`insertPayment` 를 직접 부른다).
+        if (invoice.contract_id && (await isContractSettled(client, invoice.contract_id))) {
+          return { kind: 'settled' as const };
+        }
 
         const paymentId = randomUUID();
         await insertPayment(client, {
@@ -823,6 +842,7 @@ export function registerBillingRoutes(app: FastifyInstance): void {
           message: '취소된 청구서에는 수납할 수 없습니다',
         });
       }
+      if (result.kind === 'settled') return settledLocked(reply);
       return reply.code(201).send({ paymentId: result.paymentId });
     },
   );
@@ -844,6 +864,7 @@ export function registerBillingRoutes(app: FastifyInstance): void {
     const result = await withCompanyScope(scopeOf(session), async (client) => {
       const payment = await findPayment(client, req.params.id);
       if (!payment) return { kind: 'not_found' as const };
+      if (payment.settled) return { kind: 'settled' as const };
 
       await updatePayment(client, {
         paymentId: payment.payment_id,
@@ -855,6 +876,7 @@ export function registerBillingRoutes(app: FastifyInstance): void {
     });
 
     if (result.kind === 'not_found') return notFound(reply, '수납 내역');
+    if (result.kind === 'settled') return settledLocked(reply);
     return reply.send({ paymentId: req.params.id });
   });
 
@@ -868,6 +890,7 @@ export function registerBillingRoutes(app: FastifyInstance): void {
     const result = await withCompanyScope(scopeOf(session), async (client) => {
       const payment = await findPayment(client, req.params.id);
       if (!payment) return { kind: 'not_found' as const };
+      if (payment.settled) return { kind: 'settled' as const };
 
       await deletePayment(client, payment.payment_id);
       // ★ 지운 뒤에 다시 센다. 빼먹으면 지운 돈이 합계에 남아 완납으로 보인다.
@@ -876,6 +899,7 @@ export function registerBillingRoutes(app: FastifyInstance): void {
     });
 
     if (result.kind === 'not_found') return notFound(reply, '수납 내역');
+    if (result.kind === 'settled') return settledLocked(reply);
     return reply.send({ ok: true });
   });
 }

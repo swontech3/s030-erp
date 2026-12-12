@@ -87,6 +87,11 @@ export interface InvoiceDetail {
   paidAmount: number;
   outstanding: number;
   status: string;
+  /**
+   * 계약의 정산이 처리됐다(정산 처리일 있음) — 수납 [수납] · [수정] · [삭제]를 막는다. 서버도 409 로 막는다
+   * (대표 결정 2026-12-12).
+   */
+  settled: boolean;
   lines: InvoiceLine[];
   payments: Payment[];
 }
