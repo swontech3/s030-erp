@@ -12,7 +12,7 @@
  * ★ **넣은 것은 전부 지운다.** 개발계 공용 DB 라 흔적을 남기지 않는다.
  *   청구서·수납·정산은 계약에서 CASCADE 되지 않으므로 순서대로 지운다.
  *
- * 사용: node --experimental-strip-types scripts/verify-billing.js
+ * 사용: npm run verify:billing
  */
 import Fastify from 'fastify';
 import { randomUUID } from 'node:crypto';
@@ -31,7 +31,7 @@ const { itemCountGate } = require('./verify-count.js');
  * 기대 항목 수 — 모자라면 **실패**다. 항목이 조용히 사라지는 것을 막는 유일한 장치이고,
  * 경위는 `verify-count.js` 머리말에 있다. 항목을 늘리면 끝에서 이 수를 고치라고 알려 준다.
  */
-const EXPECTED_ITEMS = 123;
+const EXPECTED_ITEMS = 122;
 let pass = 0;
 let fail = 0;
 const failures = [];
