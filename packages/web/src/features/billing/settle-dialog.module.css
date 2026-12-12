@@ -33,3 +33,20 @@
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 12px;
 }
+
+/*
+ * ── 정산 카드 칸 (2026-12-13 디자인) ──
+ * ★ 「무상 환수」 칸을 빼 5칸 — 3열 표면 둘째 줄 끝이 비어서, 6등분 위에 첫 줄 3칸(2씩) · 둘째 줄 2칸(3씩).
+ *   선은 공용 .settleCell 그대로(:nth-child(3n + 1) 만 왼쪽 선 없음 → 1 · 4번째 칸이 줄 첫 칸이라 맞다).
+ */
+.settleGrid5 {
+  grid-template-columns: repeat(6, 1fr);
+}
+
+.settleCellThird {
+  grid-column: span 2;
+}
+
+.settleCellHalf {
+  grid-column: span 3;
+}

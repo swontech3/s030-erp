@@ -174,11 +174,7 @@ export function SettlementDocument({ s, onClose }: { s: Settlement; onClose: () 
             <div className={docStyles.table} data-doc-table="1">
               <Row th="예치금 반환" td={wonText(s.depositReturn)} wide />
               <Row th="할인 환수" td={`${wonText(-s.discountClawback)}  (근거: ${CLAWBACK_BASIS})`} wide />
-              <Row
-                th="무상 환수"
-                td={`${wonText(-s.freeClawback)}  (근거: ${FREE_CLAWBACK_BASIS})`}
-                wide
-              />
+              {/* ★ 2026-12-13 디자인 — 「무상 환수」 줄은 싣지 않는다(언제나 0원 · contract-clawback.ts). 값 · 합계는 그대로 */}
               {/*
                 ★★ 절사 줄 — 있을 때만 찍는다. 이 줄이 없으면 위 세 칸의 합과 아래 금액이
                    달라 보이고, 종이를 받은 입주사는 10원이 어디로 갔는지 알 수 없다.

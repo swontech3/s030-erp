@@ -445,10 +445,21 @@ function UsageDocument(props: {
         <div className={styles.tr} data-no-break="1">
           <Th>이용기간</Th>
           <span data-td="1" className={`${styles.td} ${styles.tdLast} ${styles.tdWide}`}>
-            <Blank
-              value={periodLabel(terms.startDate, terms.endDate, terms.periodMonths, terms.freeMonths)}
-              width={240}
-            />
+            {/*
+              ★ 2026-12-13 디자인 — 날짜 · 괄호를 각각 줄이 안 끊기는 덩어리로. 좁으면 괄호만 통째로 다음 줄
+                 (한글은 글자 사이에서도 끊기므로 문구만으로는 안 된다).
+            */}
+            {(() => {
+              const label = periodLabel(terms.startDate, terms.endDate, terms.periodMonths, terms.freeMonths);
+              const cut = label.indexOf(' (');
+              if (cut < 0) return <Blank value={label} width={240} />;
+              return (
+                <>
+                  <span className={styles.nowrap}>{label.slice(0, cut)}</span>{' '}
+                  <span className={styles.nowrap}>{label.slice(cut + 1)}</span>
+                </>
+              );
+            })()}
             <span data-note="1" className={styles.note}>
               * 년단위 계약의 경우 이용기간 만료 1개월 전까지 별도의 서면 해지의사가 없으면 원계약
               단위로 자동연장됩니다.
