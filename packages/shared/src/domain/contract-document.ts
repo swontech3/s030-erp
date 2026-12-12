@@ -119,7 +119,7 @@ export function dayOfMonthLabel(iso: string): string {
 /**
  * 이용기간 — 「2026.01.15 ~ 2026.07.14 (6개월)」. 기간이 없으면 괄호를 빼고 적는다.
  *
- * ★ 무상이 있으면 「(12개월 + 무상 1개월(총 13개월))」이 된다. **계약 내용이라 계약서에 찍힌다** —
+ * ★ 무상이 있으면 「(총 13개월 · 무상 1개월 포함)」이 된다(2026-12-13 디자인 — 괄호 안 괄호 없음). **계약 내용이라 계약서에 찍힌다** —
  *   적지 않으면 나중에 입주사와 우리가 서로 다른 것을 기억한다.
  * ★ 무상은 유상 기간 **뒤에** 붙는다(대표 결정 2026-12-12). `months` 는 유상 개월수이고,
  *   `endIso` 는 저장된 종료일(무상까지 포함한 끝)이다.
@@ -142,7 +142,7 @@ export function periodLabel(
 }
 
 /**
- * 기간 글자 — 「12개월 + 무상 1개월(총 13개월)」, 무상이 없으면 「12개월」.
+ * 기간 글자 — 「총 13개월 · 무상 1개월 포함」, 무상이 없으면 「12개월」.
  *
  * ★ `months` 는 유상 개월수(기간 칸)다. 무상은 그 뒤에 붙으므로 총 기간 = 유상 + 무상.
  *   화면 · 계약서가 기간을 적을 때 이것 하나로 적는다.
@@ -150,7 +150,7 @@ export function periodLabel(
 export function periodMonthsText(months: number, freeMonths?: number | null): string {
   const free = freeMonths && freeMonths > 0 ? Math.floor(freeMonths) : 0;
   if (free <= 0) return `${months}개월`;
-  return `${months}개월 + 무상 ${free}개월(총 ${months + free}개월)`;
+  return `총 ${months + free}개월 · 무상 ${free}개월 포함`;
 }
 
 /* ══════════════════════════════════════════════════════════════════════════
