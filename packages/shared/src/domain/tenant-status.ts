@@ -140,6 +140,12 @@ export function deriveTenantStatus(args: {
   //   **호실은 그대로 잡고 있다**(상태가 `confirmed` 이므로). 자동으로 풀지 않는다.
   if (hasExpired) return { label: EXPIRED_LABEL, filters: ['expired'], remainingDays: null, sortDays };
 
+  // ★ 2026-12-12 — 계약대기(`draft`)가 있으면 종료 계약이 함께 있어도 「검토중」이다(검토중을 종료보다
+  //   앞에). 끝난 회사가 새 계약서를 쓰는 중인데 「종료」로 보이면 운영자가 끝난 회사로 읽는다.
+  if (contracts.some((c) => c.status === 'draft')) {
+    return { label: '검토중', filters: ['review'], remainingDays: null, sortDays };
+  }
+
   // ★ 「종료」는 **계약이 성립했다가 끝난** 것이다. `draft`(작성 중)와 `cancelled`(성립 전
   //   취소)는 여기 들어가지 않는다 — 임시저장만 해 둔 입주사가 「종료」로 보이면
   //   운영자가 끝난 회사로 읽는다.
