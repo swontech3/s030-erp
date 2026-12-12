@@ -193,7 +193,8 @@ export function SettleDialog({ s, onClose, onDone }: { s: Settlement; onClose: (
    * ★ 계산 내역 — 정산서와 같은 항목 · 같은 함수(`settlementBreakdown` · `usageChargeText`).
    *   줄의 합 = 마지막 줄 금액 = 원장의 `netAmount` 다.
    */
-  const rows = settlementBreakdown(s);
+  // ★ 2026-12-13 디자인 — 「무상 환수」 줄은 보이지 않는다(언제나 0원). 계산 · 합계는 그대로
+  const rows = settlementBreakdown(s).filter((row) => row.key !== '무상 환수');
   const usageText = usageChargeText(
     usageChargeBreakdown({
       startDate: s.startDate,
