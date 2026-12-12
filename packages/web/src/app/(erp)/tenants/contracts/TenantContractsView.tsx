@@ -37,7 +37,6 @@ import {
   withTenantListBack,
   type TenantListState,
 } from '@swonbiz/shared/domain/tenant-list-params';
-import { periodMonthsText } from '@swonbiz/shared/domain/contract-document';
 import { compareTenants, matchesChips, type TenantFilterKey } from '@swonbiz/shared/domain/tenant-status';
 import {
   Button,
@@ -570,7 +569,8 @@ export function TenantContractsView({ tenants, codeNames, soonDays }: Props) {
                               >
                                 <span className={styles.term}>
                                   <Link href={withTenantListBack(`/contracts/${c.contractId}`, listBack)} className={styles.rowLink}>
-                                    {c.periodMonths ? periodMonthsText(c.periodMonths, c.freeMonths) : '—'}
+                                    {/* ★ 2026-12-13 디자인 — 총 개월만(유료 2 + 무상 1 → 「3개월」). 칸 64px 가운데 · 한 줄 */}
+                                    {c.periodMonths ? `${c.periodMonths + (c.freeMonths ?? 0)}개월` : '—'}
                                   </Link>
                                 </span>
                                 <span className={`${styles.cell} ${styles.cellCenter}`}>
