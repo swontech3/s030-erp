@@ -43,6 +43,7 @@ const 월납계약 = {
   startDate: utc(2026, 3, 1),
   endDate: utc(2027, 2, 28),
   paymentMethod: 'M',
+  periodMonths: 12,
   freeMonths: 0,
   spaces: [SPACE],
 };
@@ -173,6 +174,7 @@ describe('planTerminationChanges — 일시불(C)', () => {
     startDate: utc(2026, 3, 1),
     endDate: utc(2027, 2, 28),
     paymentMethod: 'C',
+    periodMonths: 12,
     freeMonths: 0,
     spaces: [SPACE],
   };
@@ -212,6 +214,7 @@ describe('planTerminationChanges — 월액이 0원인 계약', () => {
       startDate: utc(2026, 3, 1),
       endDate: utc(2027, 2, 28),
       paymentMethod: 'C',
+      periodMonths: 12,
       freeMonths: 0,
       spaces: [{ seq: 1, standardFee: 0, deposit: 0, monthlyFee: 0, vatYn: false }],
       terminatedDate: utc(2026, 6, 15),
@@ -246,13 +249,17 @@ const 할인호실 = {
 };
 
 describe('planTerminationChanges — 환수', () => {
-  /** 2026-03-01 시작 3개월(무상 1) → 2026-05-31 종료 예정. 2026-05-15 해지. */
+  /**
+   * 2026-03-01 시작 · 유료 3개월 → 유료 끝날 2026-05-31. 무상 1이면 6월이 붙어
+   * 끝날이 2026-06-30 이고 무상 장(6월)이 하나 더 있다. 2026-05-15 해지(중도해지).
+   */
   const 해지 = (freeMonths: number) =>
     planTerminationChanges({
       startDate: utc(2026, 3, 1),
-      endDate: utc(2026, 5, 31),
+      endDate: freeMonths > 0 ? utc(2026, 6, 30) : utc(2026, 5, 31),
       terminatedDate: utc(2026, 5, 15),
       paymentMethod: 'M',
+      periodMonths: 3,
       freeMonths,
       spaces: [할인호실],
       totalPaid: 0,
@@ -260,22 +267,23 @@ describe('planTerminationChanges — 환수', () => {
         { invoiceId: 'inv-2026-03', yearMonth: '2026-03', status: 'E' },
         { invoiceId: 'inv-2026-04', yearMonth: '2026-04', status: 'P' },
         { invoiceId: 'inv-2026-05', yearMonth: '2026-05', status: 'P' },
+        ...(freeMonths > 0 ? [{ invoiceId: 'inv-2026-06', yearMonth: '2026-06', status: 'E' }] : []),
       ],
     });
 
-  it('★ 지시서 사례 — 할인 환수 81,967 · 무상 환수 297,000', () => {
+  it('★ 지시서 사례 — 할인 환수 81,967 · 무상 환수 0', () => {
     const c = 해지(1).clawback;
     expect(c?.discountClawback).toBe(74_516 + 7_451);
-    expect(c?.freeClawback).toBe(270_000 + 27_000);
+    expect(c?.freeClawback).toBe(0);
   });
 
-  it('★ 환수 합계가 순정산금에서 빠진다', () => {
+  it('★ 환수 합계가 순정산금에서 빠진다 — 실이용료는 시작일부터 센다', () => {
     const r = 해지(1);
-    // 실이용료 = 유료 온전 1달(4월) 297,000 + 5월 일할 round(297,000 × 15/31) = 143,710
-    //   → 440,710 · 총수납 0 → rentNet = −440,710
-    // 예치금 0 − 실이용료 440,710 − 환수(81,967 + 297,000)
-    expect(r.settlement?.usageCharge).toBe(297_000 + 143_710);
-    expect(r.settlement?.netAmountRaw).toBe(-440_710 - 81_967 - 297_000); // −819,677
+    // 실이용료 = 온전 2달(3·4월) 594,000 + 5월 일할 round(297,000 × 15/31) = 143,710
+    //   → 737,710 · 총수납 0 → rentNet = −737,710
+    // 예치금 0 − 실이용료 737,710 − 할인 환수 81,967
+    expect(r.settlement?.usageCharge).toBe(594_000 + 143_710);
+    expect(r.settlement?.netAmountRaw).toBe(-737_710 - 81_967); // −819,677
     /*
      * ★★ 순정산금은 **10원 미만을 버린다**(2026-09-26 · `trimSettlementNet`).
      *    −819,677 → **−819,670**. −819,680 이 아니다 — 고객이 더 내는 쪽으로 버리지 않는다.
@@ -285,10 +293,13 @@ describe('planTerminationChanges — 환수', () => {
     expect(r.settlement?.settleType).toBe('charge');
   });
 
-  it('무상이 0 이면 무상 환수도 0 이고 할인 환수만 남는다', () => {
-    const c = 해지(0).clawback;
-    expect(c?.freeClawback).toBe(0);
-    expect(c?.discountClawback).toBe(74_516 + 7_451);
+  it('★ 무상이 있어도 없어도 금액은 같다 — 무상은 중도해지 정산에 들어가지 않는다', () => {
+    const 무상있음 = 해지(1);
+    const 무상없음 = 해지(0);
+    expect(무상있음.clawback).toEqual(무상없음.clawback);
+    expect(무상있음.settlement).toEqual(무상없음.settlement);
+    // 해지 달(5월)은 유료 달이라 두 경우 모두 일할이 같다
+    expect(무상있음.prorate).toEqual(무상없음.prorate);
   });
 
   /*
@@ -296,66 +307,215 @@ describe('planTerminationChanges — 환수', () => {
    *    「그때 얼마를 청구했는지」가 사라지고 수납과도 어긋난다. 정산 원장이 말하고,
    *    실제로 받는 것은 운영자가 수납으로 넣는다.
    */
-  it('★ 환수가 있어도 취소 목록과 일할 금액은 달라지지 않는다', () => {
-    const 무상있음 = 해지(1);
-    const 무상없음 = 해지(0);
-    expect(무상있음.cancelInvoiceIds).toEqual(무상없음.cancelInvoiceIds);
-    // 해지 달(5월)은 유료 달이라 두 경우 모두 일할이 같다
-    expect(무상있음.prorate).toEqual(무상없음.prorate);
+  it('★ 중도해지면 뒤에 붙은 무상 장은 취소된다 — 유료 장은 그대로다', () => {
+    expect(해지(1).cancelInvoiceIds).toEqual(['inv-2026-06']);
+    expect(해지(0).cancelInvoiceIds).toEqual([]);
   });
 
   it('★ 기간 만료(종료일자 = 원래 종료일)면 환수가 없다', () => {
     const r = planTerminationChanges({
       startDate: utc(2026, 3, 1),
-      endDate: utc(2026, 5, 31),
-      terminatedDate: utc(2026, 5, 31),
+      endDate: utc(2026, 6, 30),
+      terminatedDate: utc(2026, 6, 30),
       paymentMethod: 'M',
+      periodMonths: 3,
       freeMonths: 1,
       spaces: [할인호실],
       totalPaid: 0,
       invoices: [{ invoiceId: 'inv-2026-03', yearMonth: '2026-03', status: 'E' }],
     });
     expect(r.untouched).toBe(true);
+    expect(r.expiredInFree).toBe(false);
     expect(r.clawback).toBeNull();
     expect(r.settlement).toBeNull();
   });
 });
 
-describe('planTerminationChanges — 무상 달에 해지', () => {
-  /** 무상 1개월인데 그 달(3월) 15일에 나간다. */
+/* ══════════════════════════════════════════════════════════════════════════
+   ★★★ 무상은 유료 기간 **뒤**에 붙는다 (대표 결정 2026-12-12)
+   ══════════════════════════════════════════════════════════════════════════
+   2027-01-01 시작 · 유료 12 · 무상 1 · 월 550,000 · 예치금 1,000,000
+     청구서 13장 2027-01 ~ 2028-01, 마지막(2028-01)이 무상 0원
+     유료 끝날 2027-12-31 · 계약 끝날 2028-01-31
+   ══════════════════════════════════════════════════════════════════════════ */
+function sheets(startYear: number, startMonth1: number, count: number, paid: number) {
+  const rows: { invoiceId: string; yearMonth: string; status: string }[] = [];
+  for (let i = 0; i < count; i += 1) {
+    const monthIndex = startYear * 12 + (startMonth1 - 1) + i;
+    const y = Math.floor(monthIndex / 12);
+    const m = (monthIndex % 12) + 1;
+    const yearMonth = `${y}-${String(m).padStart(2, '0')}`;
+    // 첫 장은 확정 때 받았고(E), 무상 장은 0원이라 E 다
+    rows.push({ invoiceId: `inv-${yearMonth}`, yearMonth, status: i === 0 || i >= paid ? 'E' : 'P' });
+  }
+  return rows;
+}
+
+const 무상뒤계약 = {
+  startDate: utc(2027, 1, 1),
+  endDate: utc(2028, 1, 31),
+  paymentMethod: 'M',
+  periodMonths: 12,
+  freeMonths: 1,
+  spaces: [{ seq: 1, standardFee: MONTHLY_FEE, deposit: 1_000_000, monthlyFee: MONTHLY_FEE, vatYn: true }],
+};
+
+describe('planTerminationChanges — 무상 뒤 · 유료 기간 중 해지(중도해지)', () => {
   const 해지 = () =>
     planTerminationChanges({
-      startDate: utc(2026, 3, 1),
-      endDate: utc(2026, 5, 31),
-      terminatedDate: utc(2026, 3, 15),
-      paymentMethod: 'M',
-      freeMonths: 1,
-      spaces: [할인호실],
-      totalPaid: 0,
-      invoices: [
-        { invoiceId: 'inv-2026-03', yearMonth: '2026-03', status: 'E' },
-        { invoiceId: 'inv-2026-04', yearMonth: '2026-04', status: 'P' },
-        { invoiceId: 'inv-2026-05', yearMonth: '2026-05', status: 'P' },
-      ],
+      ...무상뒤계약,
+      terminatedDate: utc(2027, 6, 15),
+      totalPaid: MONTHLY_TOTAL * 6, // 1~6월분을 받았다
+      invoices: sheets(2027, 1, 13, 12),
     });
 
-  it('★ 실이용료가 0 이다 — 무상 달이라 낼 것이 없다', () => {
-    expect(해지().settlement?.usageCharge).toBe(0);
+  it('★ 실이용료는 시작일부터 센다 — 5개월 만액 + 6월 15/30', () => {
+    const s = 해지().settlement;
+    expect(s?.fullUsedMonths).toBe(5);
+    expect(s?.terminationMonthCharge).toBe(275_000);
+    expect(s?.usageCharge).toBe(MONTHLY_TOTAL * 5 + 275_000); // 3,025,000
   });
 
-  it('★ 해지 달 청구서 일할도 0 이다 (원래 0원 장이었다)', () => {
-    expect(해지().prorate?.totalAmount).toBe(0);
+  it('★ 무상 환수 0 · 할인 없으니 할인 환수 0', () => {
+    expect(해지().clawback).toMatchObject({ discountClawback: 0, freeClawback: 0, total: 0 });
   });
 
-  it('뒤 두 달은 취소된다', () => {
-    expect(해지().cancelInvoiceIds).toEqual(['inv-2026-04', 'inv-2026-05']);
+  it('★ 7월 ~ 무상 장(2028-01)까지 취소하고, 6월을 일할한다', () => {
+    const r = 해지();
+    expect(r.expiredInFree).toBe(false);
+    expect(r.cancelInvoiceIds).toEqual([
+      'inv-2027-07', 'inv-2027-08', 'inv-2027-09', 'inv-2027-10', 'inv-2027-11', 'inv-2027-12',
+      'inv-2028-01',
+    ]);
+    expect(r.prorate).toEqual({ invoiceId: 'inv-2027-06', supplyAmount: 250_000, vatAmount: 25_000, totalAmount: 275_000 });
   });
 
-  it('★ 쓴 만큼은 환수로 받는다 — 무상 15/31 + 할인 15/31', () => {
-    const c = 해지().clawback;
-    // 할인 round(30,000 × 15/31) = 14,516 + vat 1,451
-    expect(c?.discountClawback).toBe(14_516 + 1_451);
-    // 무상 round(270,000 × 15/31) = 130,645 + vat 13,064
-    expect(c?.freeClawback).toBe(130_645 + 13_064);
+  it('순정산금 = 예치금 + (총수납 − 실이용료)', () => {
+    // 1,000,000 + (3,300,000 − 3,025,000) = 1,275,000
+    expect(해지().settlement?.netAmount).toBe(1_275_000);
+  });
+
+  it('★ 첫날(시작일) 해지 — 하루치 일할, 2월부터 무상 장까지 전부 취소', () => {
+    const r = planTerminationChanges({
+      ...무상뒤계약,
+      terminatedDate: utc(2027, 1, 1),
+      totalPaid: MONTHLY_TOTAL,
+      invoices: sheets(2027, 1, 13, 12),
+    });
+    expect(r.expiredInFree).toBe(false);
+    expect(r.settlement?.usageCharge).toBe(Math.round(MONTHLY_TOTAL / 31)); // 17,742
+    expect(r.prorate?.invoiceId).toBe('inv-2027-01');
+    expect(r.cancelInvoiceIds).toHaveLength(12);
+    expect(r.cancelInvoiceIds).toContain('inv-2028-01');
+    expect(r.clawback?.freeClawback).toBe(0);
+  });
+});
+
+describe('planTerminationChanges — 무상 뒤 · 유료 끝날 이후 해지(만기)', () => {
+  it('★ 유료 끝날(2027-12-31)에 끝내면 무상 장만 취소한다 — 정산·환수·일할 없음', () => {
+    const r = planTerminationChanges({
+      ...무상뒤계약,
+      terminatedDate: utc(2027, 12, 31),
+      totalPaid: MONTHLY_TOTAL * 12,
+      invoices: sheets(2027, 1, 13, 12),
+    });
+    expect(r).toEqual({
+      untouched: false,
+      expiredInFree: true,
+      cancelInvoiceIds: ['inv-2028-01'],
+      prorate: null,
+      clawback: null,
+      settlement: null,
+    });
+  });
+
+  it('★ 무상 달 안(2028-01-10)에 끝내면 이미 시작한 무상 장은 둔다', () => {
+    const r = planTerminationChanges({
+      ...무상뒤계약,
+      terminatedDate: utc(2028, 1, 10),
+      totalPaid: MONTHLY_TOTAL * 12,
+      invoices: sheets(2027, 1, 13, 12),
+    });
+    expect(r.expiredInFree).toBe(true);
+    expect(r.cancelInvoiceIds).toEqual([]);
+    expect(r.prorate).toBeNull();
+    expect(r.settlement).toBeNull();
+    expect(r.clawback).toBeNull();
+  });
+
+  it('★ 무상 2개월의 첫 무상 달 안에서 끝내면 뒤 무상 장만 취소한다', () => {
+    const r = planTerminationChanges({
+      ...무상뒤계약,
+      endDate: utc(2028, 2, 29),
+      freeMonths: 2,
+      terminatedDate: utc(2028, 1, 10),
+      totalPaid: MONTHLY_TOTAL * 12,
+      invoices: sheets(2027, 1, 14, 12),
+    });
+    expect(r.expiredInFree).toBe(true);
+    expect(r.cancelInvoiceIds).toEqual(['inv-2028-02']);
+  });
+
+  it('일시불은 무상 장이 없어 취소할 것도 없다', () => {
+    const r = planTerminationChanges({
+      ...무상뒤계약,
+      paymentMethod: 'C',
+      terminatedDate: utc(2028, 1, 10),
+      totalPaid: MONTHLY_TOTAL * 12,
+      invoices: [{ invoiceId: 'inv-lump', yearMonth: '2027-01', status: 'E' }],
+    });
+    expect(r).toMatchObject({ expiredInFree: true, cancelInvoiceIds: [], prorate: null, settlement: null });
+  });
+});
+
+/* ══════════════════════════════════════════════════════════════════════════
+   ★ 달 중간 시작 — 무상 장의 달이 해지 달과 같다
+   ══════════════════════════════════════════════════════════════════════════
+   2027-01-15 시작 · 유료 12 · 무상 1 → 유료 끝날 2028-01-14 · 무상 장 2028-01(01-15부터)
+   2028-01-10 해지는 유료 기간 안이라 중도해지다. 그 달의 장은 **무상 장**이고 아직
+   시작하지 않았다 — 취소하고, 일할하지 않는다(무상 줄은 0원이어야 한다).
+   ══════════════════════════════════════════════════════════════════════════ */
+describe('planTerminationChanges — 달 중간 시작', () => {
+  const 계약 = {
+    ...무상뒤계약,
+    startDate: utc(2027, 1, 15),
+    endDate: utc(2028, 2, 14),
+  };
+
+  it('★ 해지 달의 무상 장은 일할하지 않고 취소한다', () => {
+    const r = planTerminationChanges({
+      ...계약,
+      terminatedDate: utc(2028, 1, 10),
+      totalPaid: MONTHLY_TOTAL * 12,
+      invoices: sheets(2027, 1, 13, 12),
+    });
+    expect(r.expiredInFree).toBe(false);
+    expect(r.cancelInvoiceIds).toEqual(['inv-2028-01']);
+    expect(r.prorate).toBeNull();
+    expect(r.clawback?.freeClawback).toBe(0);
+    expect(r.settlement).not.toBeNull();
+  });
+
+  it('유료 끝날(2028-01-14)에 끝내면 만기 — 무상 장(01-15부터)만 취소', () => {
+    const r = planTerminationChanges({
+      ...계약,
+      terminatedDate: utc(2028, 1, 14),
+      totalPaid: MONTHLY_TOTAL * 12,
+      invoices: sheets(2027, 1, 13, 12),
+    });
+    expect(r.expiredInFree).toBe(true);
+    expect(r.cancelInvoiceIds).toEqual(['inv-2028-01']);
+    expect(r.settlement).toBeNull();
+  });
+
+  it('무상 장이 시작한 뒤(2028-01-20)에 끝내면 그 장은 둔다', () => {
+    const r = planTerminationChanges({
+      ...계약,
+      terminatedDate: utc(2028, 1, 20),
+      totalPaid: MONTHLY_TOTAL * 12,
+      invoices: sheets(2027, 1, 13, 12),
+    });
+    expect(r.expiredInFree).toBe(true);
+    expect(r.cancelInvoiceIds).toEqual([]);
   });
 });

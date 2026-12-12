@@ -100,7 +100,6 @@ export function SettlementDocument({ s, onClose }: { s: Settlement; onClose: () 
   const usage = usageChargeBreakdown({
     startDate: s.startDate,
     terminateDate: s.terminateDate,
-    freeMonths: s.freeMonths,
     monthlyTotal: s.monthlyTotal,
     usageCharge: s.usageCharge,
   });

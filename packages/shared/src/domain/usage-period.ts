@@ -65,17 +65,17 @@ export function usedPeriodLabel(startIso: string, endIso: string): string {
 }
 
 /**
- * 실이용료를 「온전히 쓴 유료 달 + 해지 달 일할」로 **나누어 보여 준다.** 정산서가 쓴다.
+ * 실이용료를 「온전히 쓴 달 + 해지 달 일할」로 **나누어 보여 준다.** 정산서가 쓴다.
  *
  * ★ 금액을 다시 계산하지 않는다 — 원장의 `usageCharge` 가 정본이고, 달 몫을 뺀 나머지를
  *   일할 몫으로 둔다. 그래서 두 금액의 합은 언제나 원장과 같다.
  * ★ 달·일수는 실이용료를 셌던 **그 함수**(`contract-settlement.ts` 의 `usagePeriod`)로 센다.
- *   무상 달은 유료 달에서 빠진다 — 실이용료가 그렇게 셌다.
+ *   무상은 유료 기간 **뒤**에 붙으므로(대표 결정 2026-12-12) 중도해지에서 시작일부터
+ *   온전히 쓴 달은 전부 유료 달이다 — 뺄 무상 달이 없다.
  */
 export function usageChargeBreakdown(args: {
   startDate: string;
   terminateDate: string;
-  freeMonths: number;
   /** 부가세 포함 월액. */
   monthlyTotal: number;
   usageCharge: number;
@@ -83,7 +83,7 @@ export function usageChargeBreakdown(args: {
   const start = requireDay(args.startDate, '시작일');
   const end = requireDay(args.terminateDate, '종료일자');
   const p = settlementUsagePeriod({ startDate: start, terminateDate: end });
-  const paidMonths = Math.max(0, p.fullUsedMonths - args.freeMonths);
+  const paidMonths = p.fullUsedMonths;
   const monthsAmount = paidMonths * args.monthlyTotal;
   return {
     paidMonths,

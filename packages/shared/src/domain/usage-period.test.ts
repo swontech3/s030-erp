@@ -78,20 +78,21 @@ import { usageChargeBreakdown } from './usage-period.ts';
  * 여기서 다시 계산하지 않고 **나누어 보여 줄** 뿐이다. 나눈 둘의 합은 원장과 같아야 한다.
  */
 describe('usageChargeBreakdown', () => {
-  it('★ 무상 1 · 06.01 시작 · 08.15 해지 · 월 297,000 → 1개월 297,000 + 8월 15/31일 143,710', () => {
+  it('★ 06.01 시작 · 08.15 해지 · 월 297,000 → 2개월 594,000 + 8월 15/31일 143,710 (무상이 있어도 뺄 달이 없다)', () => {
+    // 무상은 유료 기간 뒤에 붙는다(2026-12-12) — 6·7월은 둘 다 유료 달이다.
     expect(
-      usageChargeBreakdown({ startDate: '2026-06-01', terminateDate: '2026-08-15', freeMonths: 1, monthlyTotal: 297_000, usageCharge: 440_710 }),
-    ).toEqual({ paidMonths: 1, monthsAmount: 297_000, usedDays: 15, monthDays: 31, daysAmount: 143_710 });
+      usageChargeBreakdown({ startDate: '2026-06-01', terminateDate: '2026-08-15', monthlyTotal: 297_000, usageCharge: 737_710 }),
+    ).toEqual({ paidMonths: 2, monthsAmount: 594_000, usedDays: 15, monthDays: 31, daysAmount: 143_710 });
   });
 
   it('첫 달 중간 해지 — 0개월 + 10/30일', () => {
     expect(
-      usageChargeBreakdown({ startDate: '2026-09-01', terminateDate: '2026-09-10', freeMonths: 0, monthlyTotal: 550_000, usageCharge: 183_333 }),
+      usageChargeBreakdown({ startDate: '2026-09-01', terminateDate: '2026-09-10', monthlyTotal: 550_000, usageCharge: 183_333 }),
     ).toEqual({ paidMonths: 0, monthsAmount: 0, usedDays: 10, monthDays: 30, daysAmount: 183_333 });
   });
 
   it('★ 두 금액의 합은 언제나 원장의 실이용료다 (일할 쪽이 나머지를 가진다)', () => {
-    const b = usageChargeBreakdown({ startDate: '2026-06-01', terminateDate: '2026-07-15', freeMonths: 0, monthlyTotal: 550_000, usageCharge: 816_129 });
+    const b = usageChargeBreakdown({ startDate: '2026-06-01', terminateDate: '2026-07-15', monthlyTotal: 550_000, usageCharge: 816_129 });
     expect(b.monthsAmount + b.daysAmount).toBe(816_129);
   });
 });

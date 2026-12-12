@@ -12,7 +12,7 @@ import { usageChargeBreakdown, usageChargeText } from './usage-period.ts';
 const d = (iso: string) => new Date(`${iso}T00:00:00Z`);
 const MONTHLY = 495_000; // 450,000 + 45,000
 
-function settle(start: string, end: string, freeMonths = 0, totalPaid = MONTHLY, deposit = 450_000) {
+function settle(start: string, end: string, totalPaid = MONTHLY, deposit = 450_000) {
   return computeTerminationSettlement({
     startDate: d(start),
     terminateDate: d(end),
@@ -20,7 +20,6 @@ function settle(start: string, end: string, freeMonths = 0, totalPaid = MONTHLY,
     taxFee: 45_000,
     deposit,
     clawbackTotal: 0,
-    freeMonths,
     totalRentPaid: totalPaid,
   });
 }
@@ -44,13 +43,14 @@ describe('이용 일수 — 시작일 · 종료일 포함', () => {
   it('달을 넘김 — 11.20 ~ 12.05 는 온전 1달 + 12월 5/31일', () => {
     const p = usagePeriod({ startDate: d('2026-11-20'), terminateDate: d('2026-12-05') });
     expect(p).toMatchObject({ fullUsedMonths: 1, usedDays: 5, monthDays: 31 });
-    expect(settle('2026-11-20', '2026-12-05', 0, MONTHLY * 2).usageCharge).toBe(
+    expect(settle('2026-11-20', '2026-12-05', MONTHLY * 2).usageCharge).toBe(
       MONTHLY + Math.round((MONTHLY * 5) / 31),
     );
   });
 
-  it('★ 무상 달 안에서 끝나면 실이용료 0 — 하루치는 무상 환수가 받는다(규칙 그대로)', () => {
-    expect(settle('2026-12-12', '2026-12-12', 1).usageCharge).toBe(0);
+  it('★ 무상이 있는 계약도 첫날 해지는 하루치 이용료다 — 무상은 유료 기간 뒤에 붙는다(2026-12-12)', () => {
+    // 정산 계산은 무상을 모른다. 중도해지는 유료 기간 안이라 첫 달도 유료다.
+    expect(settle('2026-12-12', '2026-12-12').usageCharge).toBe(Math.round(MONTHLY / 31));
   });
 });
 
@@ -58,7 +58,6 @@ describe('settlementBreakdown — 창 계산 내역', () => {
   const base = {
     startDate: '2026-12-12',
     terminateDate: '2026-12-12',
-    freeMonths: 0,
     monthlyTotal: MONTHLY,
   };
 

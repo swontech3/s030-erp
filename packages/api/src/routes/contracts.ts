@@ -1260,7 +1260,7 @@ export function registerContractRoutes(app: FastifyInstance): void {
           : null;
 
     // ★ `billing` 은 청구 쪽에서 무슨 일이 있었는지다 — created / already / untouched /
-    //   settled / no_invoices / none. 화면은 아직 안 쓰고 검증 스크립트가 본다.
+    //   settled / free_tail(무상 달 만기) / no_invoices / none. 화면은 아직 안 쓰고 검증 스크립트가 본다.
     return reply.send({
       contractId: req.params.id,
       status: to,

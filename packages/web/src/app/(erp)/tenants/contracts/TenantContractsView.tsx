@@ -37,6 +37,7 @@ import {
   withTenantListBack,
   type TenantListState,
 } from '@swonbiz/shared/domain/tenant-list-params';
+import { periodMonthsText } from '@swonbiz/shared/domain/contract-document';
 import { compareTenants, matchesChips, type TenantFilterKey } from '@swonbiz/shared/domain/tenant-status';
 import {
   Button,
@@ -569,7 +570,7 @@ export function TenantContractsView({ tenants, codeNames, soonDays }: Props) {
                               >
                                 <span className={styles.term}>
                                   <Link href={withTenantListBack(`/contracts/${c.contractId}`, listBack)} className={styles.rowLink}>
-                                    {c.periodMonths ? `${c.periodMonths}개월` : '—'}
+                                    {c.periodMonths ? periodMonthsText(c.periodMonths, c.freeMonths) : '—'}
                                   </Link>
                                 </span>
                                 <span className={`${styles.cell} ${styles.cellCenter}`}>

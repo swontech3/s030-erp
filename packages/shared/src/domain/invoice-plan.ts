@@ -7,7 +7,7 @@
  * 모른다 — 식별자도 여기서 만들지 않는다. 쓰는 쪽은 `packages/api/src/db/invoices.ts` 다.
  *
  * =============================================================================
- * ★★★ 장수는 `period_months` 다 — 날짜에서 유도하지 않는다
+ * ★★★ 장수는 `period_months`(+ 월납이면 `free_months`)다 — 날짜에서 유도하지 않는다
  * =============================================================================
  * 레거시는 「시작월 포함, 종료월 미포함」으로 셌다(종료월 − 시작월).
  * 종료일이 `시작일 + 기간 − 1일` 이라 **1일에 시작하는 계약은 종료월이 한 달 앞**이다.
@@ -15,6 +15,17 @@
  * 1일 시작 계약이 늘 한 장 모자랐고, 그 한 장은 아무도 청구하지 않았다.
  *
  * 기간이 곧 장수다. 날짜는 **납부일**을 정할 때만 쓴다.
+ *
+ * =============================================================================
+ * ★★★ 무상은 유료 기간 **뒤**에 붙는다 (대표 결정 2026-12-12)
+ * =============================================================================
+ * `period_months` 는 **유료 개월**이다. 무상 `free_months` 는 그 뒤에 더해지고, 계약의
+ * `end_date` 는 시작일 + (유료 + 무상)개월 − 1일이다. 유료 끝날은 `calcEndDate(시작일, 유료)`.
+ *
+ *   · 월납   유료 N장 + 무상 F장. 뒤의 F장이 0원(무상 줄)이다. 첫 장은 언제나 유료다
+ *   · 일시불 1장, 수량 = 유료 개월. 무상 장은 만들지 않는다 — 받을 것이 없는 장이다
+ *
+ * 옛 규칙(무상이 기간 **앞**에 있고 `period_months` 가 무상을 포함하던 때)은 버렸다.
  *
  * =============================================================================
  * ★★ 첫 달은 만액이다
@@ -25,6 +36,7 @@
  */
 import {
   PAYMENT_METHOD,
+  calcEndDate,
   calcTotals,
   requireFreeMonths,
   type ContractSpaceAmounts,
@@ -79,10 +91,10 @@ export type InvoiceLinePlan = {
    *
    * ★ 줄을 **지우지 않고 남기는** 이유 — 무상 달에도 어느 호실을 썼는지가 남아야 한다.
    *   금액만 0 이고 `unitPrice` 에는 **얼마짜리를 무상으로 줬는지**가 그대로 있다.
-   *   중도 해지 무상 환수가 그 값을 되짚을 근거이기도 하다.
+   *   무상 장은 유료 장 **뒤**에 붙는다(대표 결정 2026-12-12).
    */
   isFree: boolean;
-  /** 월납이면 1, 일시불이면 **청구하는** 개월수(기간 − 무상). */
+  /** 월납이면 1, 일시불이면 **청구하는** 개월수(= 기간 칸 = 유료 개월). */
   quantity: number;
   /** 단가 = 월 이용료. 무상 줄에서도 **지우지 않는다**. */
   unitPrice: number;
@@ -143,19 +155,19 @@ export function billingDueDate(args: { year: number; month: number; billingDay: 
  */
 export function planInvoices(args: {
   startDate: Date;
+  /** ★ **유료** 개월수다(계약의 기간 칸). 무상은 `freeMonths` 로 따로 받아 뒤에 붙인다. */
   periodMonths: number;
   /** 코드 `PAYMENT_METHOD` — `M` 월납 / `C` 일시불. */
   paymentMethod: string;
   contractDate: string | null;
   /**
-   * 무상 개월수 — 계약 시작월부터 이 달 수만큼은 0원 청구다. 안 넘기면 0.
+   * 무상 개월수 — 유료 기간이 **끝난 뒤** 이 달 수만큼 0원 청구다. 안 넘기면 0.
    *
-   * ★★ 월납이면 앞의 `freeMonths` 장이 0원이고, **첫 유료 달이 첫 청구**다.
-   *    그래서 첫 달이 무상이면 확정 시 **수납을 하나도 만들지 않는다** —
-   *    0원 수납은 기록이 아니고(DB 가 막는다), 첫 유료 달은 아직 안 받은 돈이다.
+   * ★★ 월납이면 유료 `periodMonths` 장 **뒤에** `freeMonths` 장이 더 붙고, 그 장들이
+   *    0원이다. 첫 장은 언제나 유료라 확정 때 **첫 장을 받는다**(무상이 있어도).
    *
-   * ★★ 일시불이면 장이 하나뿐이라 **(기간 − 무상) × 월액**을 한 번에 받는다.
-   *    그 장에는 무상 표시가 없다 — 무상분을 이미 빼고 청구한 장이기 때문이다.
+   * ★★ 일시불이면 장이 하나뿐이고 **유료 개월 × 월액**을 한 번에 받는다. 무상 달은
+   *    장을 만들지 않는다 — 받을 것이 없고, 끝날(`end_date`)이 무상까지 덮는다.
    */
   freeMonths?: number;
   spaces: readonly InvoiceSourceRow[];
@@ -182,20 +194,19 @@ export function planInvoices(args: {
   const billingDay = startDate.getUTCDate();
   const firstMonthIndex = startDate.getUTCFullYear() * 12 + startDate.getUTCMonth();
 
-  /** 일시불은 전 기간을 1장으로 묶는다 — 줄의 수량이 **청구하는** 개월수가 된다. */
-  const quantity = lumpSum ? periodMonths - freeMonths : 1;
-  const sheets = lumpSum ? 1 : periodMonths;
+  /** 일시불은 유료 기간을 1장으로 묶는다 — 줄의 수량이 **유료** 개월수가 된다. */
+  const quantity = lumpSum ? periodMonths : 1;
+  /** 월납은 유료 장 뒤에 무상 장이 붙는다. 일시불은 무상 장을 만들지 않는다. */
+  const sheets = lumpSum ? 1 : periodMonths + freeMonths;
 
   const paidOn = contractDate ?? toDay(startDate);
 
   /*
-   * ★★ 확정과 동시에 수납이 붙는 장은 **하나뿐이고, 무상이 있으면 아예 없다.**
-   *    · 일시불 — 장이 하나뿐이고 확정 때 전액을 받는다
-   *    · 월납 + 무상 0 — 첫 달을 확정 때 받는다
-   *    · 월납 + 무상 있음 — **아무것도 안 받는다.** 첫 장은 0원이고, 첫 유료 달은
-   *      아직 안 받은 돈이다
+   * ★★ 확정과 동시에 수납이 붙는 장은 **첫 장 하나**다 — 무상이 있어도 같다.
+   *    · 일시불 — 장이 하나뿐이고 확정 때 전액(유료 개월 × 월액)을 받는다
+   *    · 월납 — 첫 달을 확정 때 받는다. 무상은 뒤에 붙으므로 첫 장은 언제나 유료다
    */
-  const prepaidOffset = lumpSum || freeMonths === 0 ? 0 : -1;
+  const prepaidOffset = 0;
 
   const plans: InvoicePlan[] = [];
   for (let offset = 0; offset < sheets; offset += 1) {
@@ -203,8 +214,8 @@ export function planInvoices(args: {
     const year = Math.floor(monthIndex / 12);
     const month = (monthIndex % 12) + 1;
 
-    // 월납의 앞 `freeMonths` 장이 무상이다. 일시불은 무상분을 이미 빼고 청구한다.
-    const free = !lumpSum && offset < freeMonths;
+    // 월납의 유료 장 **뒤** `freeMonths` 장이 무상이다. 일시불은 무상 장이 없다.
+    const free = !lumpSum && offset >= periodMonths;
 
     const lines: InvoiceLinePlan[] = spaces.map((row) => ({
       seq: row.seq,
@@ -266,17 +277,25 @@ export type ProratedInvoice = {
 export type TerminationChanges = {
   /** 손댈 것이 없다 — 종료일자가 원래 종료일과 같은 경우다. */
   untouched: boolean;
+  /**
+   * 무상 달 만기 — 유료 기간을 다 채우고(종료일자 ≥ 유료 끝날) 무상 달에 끝냈다.
+   *
+   * ★ **중도해지가 아니다.** 환수·정산·일할이 없고(`clawback`·`settlement`·`prorate` 가
+   *   `null`), 아직 시작하지 않은 무상 장만 취소한다(`cancelInvoiceIds`).
+   */
+  expiredInFree: boolean;
   /** 취소할 청구서. **삭제가 아니다.** */
   cancelInvoiceIds: string[];
   /** 일할로 낮출 청구서 한 장. 대상이 없으면 `null`. */
   prorate: ProratedInvoice | null;
   /**
-   * 중도 해지 환수 — 할인 환수와 무상 환수. `untouched` 면 `null`(환수 없음).
+   * 중도 해지 환수 — 할인 환수와 무상 환수(언제나 0). `untouched`·`expiredInFree` 면
+   * `null`(환수 없음).
    *
    * ★ **정산 원장에만 들어간다.** 청구서를 소급해 고치지 않는다.
    */
   clawback: ClawbackResult | null;
-  /** 정산 원장에 남길 한 줄. `untouched` 면 `null`. */
+  /** 정산 원장에 남길 한 줄. `untouched`·`expiredInFree` 면 `null`. */
   settlement: TerminationSettlementResult | null;
 };
 
@@ -351,6 +370,19 @@ function yearMonthIndex(yearMonth: string): number {
 }
 
 /**
+ * 시작일 + n개월 — 월납 청구서 한 장이 **덮기 시작하는 날**.
+ *
+ * ★ 없는 날짜는 그 달 말일로 내린다 — `calcEndDate` · `usage-period.ts` 와 같은 규칙이다.
+ *   31일 시작이면 2월 장은 2월 28(29)일부터다.
+ */
+function sheetCoverageStart(startDate: Date, offset: number): Date {
+  const year = startDate.getUTCFullYear();
+  const month = startDate.getUTCMonth() + offset;
+  const last = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(year, month, Math.min(startDate.getUTCDate(), last)));
+}
+
+/**
  * 합계를 공급가와 부가세로 가른다 — **월 금액의 비율 그대로**.
  *
  * ★ 부가세를 `floor(공급가 × 10%)` 로 다시 세지 않는다. 일할한 뒤 다시 세면
@@ -371,10 +403,17 @@ function splitSupplyVat(
 }
 
 /**
- * 중도해지 시 청구서에 가할 변경.
+ * 계약을 끝낼 때 청구서에 가할 변경.
  *
  * 금액 규칙은 `computeTerminationSettlement`(레거시 그대로)이 정하고, 여기서는
  * **어느 장을 어떻게 할지**만 정한다.
+ *
+ * ★★★ 길이 넷이다 (무상은 유료 기간 **뒤**에 붙는다, 대표 결정 2026-12-12)
+ *   ① 종료일자 > 계약 끝날        던진다(규칙 없음)
+ *   ② 종료일자 = 계약 끝날        손대지 않는다(`untouched`)
+ *   ③ 무상 있음 · 종료일자 ≥ 유료 끝날   **만기**(`expiredInFree`). 환수·정산·일할 없이
+ *      아직 시작하지 않은 무상 장만 취소한다
+ *   ④ 그 밖(유료 기간 안에서 끝냄)   **중도해지**. 실이용료는 시작일부터 센다. 무상 환수는 0
  *
  * ★ 날짜 셋은 전부 **UTC 자정의 `Date`** 여야 한다. pg 가 주는 값을 그대로 넘기지
  *   말고 `parseDay(to_char(...))` 로 만들어 넘긴다 — `date` 와 `timestamp` 가 서로
@@ -391,7 +430,12 @@ export function planTerminationChanges(args: {
   terminatedDate: Date;
   /** 코드 `PAYMENT_METHOD`. */
   paymentMethod: string;
-  /** 무상 개월수. 실이용료에서 빠지고, 환수에서 따로 받는다. */
+  /** **유료** 개월수(계약의 기간 칸). 유료 끝날과 무상 장을 가린다. */
+  periodMonths: number;
+  /**
+   * 무상 개월수 — 유료 기간 **뒤**에 붙는다. 0 이 아니면 유료 끝날 이후의 종료는
+   * 만기(③)이고, 중도해지(④)에서는 실이용료·환수에 들어가지 않는다.
+   */
   freeMonths: number;
   /**
    * 계약 항목 전부 — 기준가·계약가·예치금·부가세 여부.
@@ -405,8 +449,17 @@ export function planTerminationChanges(args: {
   totalPaid: number;
   invoices: readonly ExistingInvoice[];
 }): TerminationChanges {
-  const { startDate, endDate, terminatedDate, paymentMethod, freeMonths, spaces, totalPaid, invoices } =
-    args;
+  const {
+    startDate,
+    endDate,
+    terminatedDate,
+    paymentMethod,
+    periodMonths,
+    freeMonths,
+    spaces,
+    totalPaid,
+    invoices,
+  } = args;
 
   const totals = calcTotals(spaces);
   const monthlyFee = totals.monthlyFee;
@@ -431,15 +484,57 @@ export function planTerminationChanges(args: {
   // ★ 원래 종료일 그대로 끝나는 길이다(기간 만료·재계약으로 인한 종료).
   //   청구서는 이미 마지막 달까지 맞게 만들어져 있다. 손대면 오히려 틀어진다.
   if (termAt === endAt) {
-    return { untouched: true, cancelInvoiceIds: [], prorate: null, clawback: null, settlement: null };
+    return {
+      untouched: true,
+      expiredInFree: false,
+      cancelInvoiceIds: [],
+      prorate: null,
+      clawback: null,
+      settlement: null,
+    };
+  }
+
+  const monthly = paymentMethod === PAYMENT_METHOD.MONTHLY;
+  const live = invoices.filter((row) => row.status !== 'C');
+  const startIndex = startDate.getUTCFullYear() * 12 + startDate.getUTCMonth();
+
+  /**
+   * 아직 시작하지 않은 무상 장인가 — 월납에서 유료 장 뒤의 장(`offset ≥ 유료`)이고,
+   * 그 장이 덮기 시작하는 날이 종료일자보다 **뒤**다.
+   *
+   * ★ 달이 아니라 **날**로 본다. 15일 시작 계약의 무상 장은 그 달 15일부터라, 무상 장의
+   *   달에 끝내도 15일 전이면 그 장은 시작도 안 한 것이다.
+   */
+  const isUnstartedFreeSheet = (row: ExistingInvoice): boolean => {
+    if (!monthly || freeMonths <= 0) return false;
+    const offset = yearMonthIndex(row.yearMonth) - startIndex;
+    return offset >= periodMonths && sheetCoverageStart(startDate, offset).getTime() > termAt;
+  };
+
+  /*
+   * ③ ★★★ **무상 달 만기** — 유료 기간을 다 채우고 끝냈다.
+   *    무상은 계약을 다 채운 사람에게 주는 것이라, 유료 끝날 이후에 끝내면 중도해지가
+   *    아니다. 환수도 정산도 일할도 없다. 아직 시작하지 않은 무상 장만 취소한다 —
+   *    이미 시작한 무상 장(0원)은 그대로 둔다. 일시불은 무상 장이 없어 취소할 것도 없다.
+   */
+  if (freeMonths > 0 && termAt >= calcEndDate(startDate, periodMonths).getTime()) {
+    return {
+      untouched: false,
+      expiredInFree: true,
+      cancelInvoiceIds: live.filter(isUnstartedFreeSheet).map((row) => row.invoiceId),
+      prorate: null,
+      clawback: null,
+      settlement: null,
+    };
   }
 
   /*
-   * ★★★ 환수는 **중도 해지에서만** 생긴다. 위에서 이미 「원래 종료일과 같으면
-   *    돌아간다」로 걸렀으므로, 여기 오면 계약을 다 못 채운 것이 확정이다.
-   *    계약을 다 채웠는데 환수하면 할인해 준 적이 없는 셈이 된다.
+   * ④ ★★★ 환수는 **중도 해지에서만** 생긴다. 위에서 이미 「원래 종료일과 같으면」과
+   *    「유료 기간을 다 채웠으면」을 걸렀으므로, 여기 오면 유료 기간을 다 못 채운 것이
+   *    확정이다. 계약을 다 채웠는데 환수하면 할인해 준 적이 없는 셈이 된다.
+   *    ★ 무상 환수는 0 이다 — 무상 달은 아직 오지 않았다(`contract-clawback.ts` 머리말).
    */
-  const clawback = computeClawback({ startDate, terminateDate: terminatedDate, freeMonths, spaces });
+  const clawback = computeClawback({ startDate, terminateDate: terminatedDate, spaces });
 
   const settlement = computeTerminationSettlement({
     startDate,
@@ -449,18 +544,17 @@ export function planTerminationChanges(args: {
     deposit,
     // ★ 환수 합계가 순정산금에서 빠진다. 나누어 보관하는 것은 정산 원장의 일이다.
     clawbackTotal: clawback.total,
-    freeMonths,
     totalRentPaid: totalPaid,
   });
 
   const monthlyTotal = monthlyFee + vatAmount;
-  const live = invoices.filter((row) => row.status !== 'C');
 
   // ── 일시불: 장이 하나뿐이다. 그 하나를 실이용료 전체로 낮춘다 ──────────────
   if (paymentMethod === PAYMENT_METHOD.LUMP_SUM) {
     const sheet = [...live].sort((a, b) => yearMonthIndex(a.yearMonth) - yearMonthIndex(b.yearMonth))[0];
     return {
       untouched: false,
+      expiredInFree: false,
       cancelInvoiceIds: [],
       prorate: sheet
         ? { invoiceId: sheet.invoiceId, ...splitSupplyVat(settlement.usageCharge, monthlyFee, monthlyTotal) }
@@ -472,15 +566,28 @@ export function planTerminationChanges(args: {
 
   // ── 월납: 뒤 달은 취소, 해지 달은 일할, 앞 달은 그대로 ────────────────────
   const termIndex = terminatedDate.getUTCFullYear() * 12 + terminatedDate.getUTCMonth();
+  const isFreeSheet = (row: ExistingInvoice) =>
+    freeMonths > 0 && yearMonthIndex(row.yearMonth) - startIndex >= periodMonths;
 
+  /*
+   * ★ 뒤 달은 취소한다. 무상 장은 **해지 달과 같은 달이어도** 시작 전이면 취소한다 —
+   *   15일 시작 계약을 무상 장의 달 10일에 끝내는 경우다(유료 끝날이 14일이라 중도해지).
+   */
   const cancelInvoiceIds = live
-    .filter((row) => yearMonthIndex(row.yearMonth) > termIndex)
+    .filter((row) => yearMonthIndex(row.yearMonth) > termIndex || isUnstartedFreeSheet(row))
     .map((row) => row.invoiceId);
 
-  const termSheet = live.find((row) => yearMonthIndex(row.yearMonth) === termIndex);
+  /*
+   * ★★ 일할은 **유료 장에만** 한다. 무상 장은 줄 금액이 0 이어야 하고(DB CHECK
+   *    `ck_s080_invoice_lines_free`), 해지 달 몫은 정산(`rentNet`)에 이미 들어 있다.
+   */
+  const termSheet = live.find(
+    (row) => yearMonthIndex(row.yearMonth) === termIndex && !isFreeSheet(row),
+  );
 
   return {
     untouched: false,
+    expiredInFree: false,
     cancelInvoiceIds,
     prorate: termSheet
       ? {

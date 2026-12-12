@@ -270,6 +270,8 @@ export function registerCompanyRoutes(app: FastifyInstance): void {
         contractNo: k.contract_no,
         status: k.status,
         periodMonths: k.period_months,
+        /** 무상 개월수 — 유상 기간(`periodMonths`) 뒤에 붙는다. */
+        freeMonths: k.free_months,
         contractDate: k.contract_date,
         startDate: k.start_date,
         endDate: k.end_date,
