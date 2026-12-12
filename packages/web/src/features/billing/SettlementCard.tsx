@@ -25,6 +25,7 @@ import { usageChargeBreakdown, usageChargeText, usedPeriodLabel } from '@swonbiz
 import { Button, Dialog, Icon, Table, TableHead, TableRow } from '@/components/ds';
 import cf from '@/features/contracts/contract-form.module.css';
 import styles from './billing.module.css';
+import sd from './settle-dialog.module.css';
 import {
   PAY_METHOD_LABEL,
   dotDate,
@@ -206,6 +207,8 @@ export function SettleDialog({ s, onClose, onDone }: { s: Settlement; onClose: (
     '실제 이용료': usageText,
     절사: '10원 미만 버림',
   };
+  /** 계산 내역 마지막 줄 금액 — 환불액 칸도 이 글자 그대로 보인다. */
+  const netText = dir.kind === 'none' ? '₩0' : won(dir.amount);
 
   const submit = async () => {
     if (!processedOn) {
@@ -266,44 +269,67 @@ export function SettleDialog({ s, onClose, onDone }: { s: Settlement; onClose: (
       }
     >
       <div className={styles.dialogStack}>
-      {/* ★ 2026-12-12 — 환불액 계산 내역(정산서 항목 그대로, 0 인 줄은 뺌). 모양 다듬기는 디자인 방. */}
-      <div className={styles.miniTable} data-settle-breakdown="1">
-        <Table cols="minmax(0, 1fr) auto" dense>
-          <TableHead className={styles.miniGrid}>
-            <span>항목</span>
-            <span className={styles.right}>금액</span>
-          </TableHead>
-          {rows.map((row) => (
-            <TableRow key={row.key} className={styles.miniGrid}>
-              <span>
-                {row.key}
-                {rowNote[row.key] ? <span className={styles.muted}> ({rowNote[row.key]})</span> : null}
+        {/*
+          ★ 2026-12-12 디자인 — 계산 내역 표(정산서 항목 그대로, 0 인 줄은 뺌).
+            · 표는 창 안쪽 폭을 다 쓴다 · 항목 칸은 괄호 설명이 길면 줄을 바꾼다 · 금액 칸은 한 줄 · 오른쪽
+            · 마지막 줄 = 굵게 + 위 구분선 1px(다른 색 없음) · 음수는 won() 의 「−₩」(색 없음)
+        */}
+        <div className={`${styles.miniTable} ${sd.breakdown}`} data-settle-breakdown="1">
+          <Table cols="minmax(0, 1fr) auto" dense>
+            <TableHead className={styles.miniGrid}>
+              <span>항목</span>
+              <span className={styles.right}>금액</span>
+            </TableHead>
+            {rows.map((row) => (
+              <TableRow key={row.key} className={styles.miniGrid}>
+                <span className={sd.item}>
+                  {row.key}
+                  {rowNote[row.key] ? <span className={styles.muted}> ({rowNote[row.key]})</span> : null}
+                </span>
+                <span className={`${styles.right} ${styles.mono} ${sd.amount}`}>{won(row.amount)}</span>
+              </TableRow>
+            ))}
+            <TableRow className={`${styles.miniGrid} ${sd.total}`}>
+              <span className={`${sd.item} ${styles.strong}`}>{dir.label}</span>
+              <span className={`${styles.right} ${styles.mono} ${sd.amount} ${styles.strong}`} data-settle-net="1">
+                {netText}
               </span>
-              <span className={`${styles.right} ${styles.mono}`}>{won(row.amount)}</span>
             </TableRow>
-          ))}
-          <TableRow className={styles.miniGrid}>
-            <span className={styles.strong}>{dir.label}</span>
-            <span className={`${styles.right} ${styles.mono} ${styles.strong}`} data-settle-net="1">
-              {dir.kind === 'none' ? '₩0' : won(dir.amount)}
-            </span>
-          </TableRow>
-        </Table>
-      </div>
-      <div className={styles.formGrid}>
-        <label className={cf.field}>
-          <span className={cf.label}>지급일</span>
-          <input type="date" className={cf.input} value={processedOn} onChange={(e) => setProcessedOn(e.target.value)} />
-        </label>
-        <textarea
-          className={cf.textarea}
-          rows={2}
-          placeholder="비고 (선택) — 환불 계좌 · 지급 방법 등"
-          value={memo}
-          onChange={(e) => setMemo(e.target.value)}
-        />
-        {error ? <p className={styles.formError}>{error}</p> : null}
-      </div>
+          </Table>
+        </div>
+        <div className={styles.formGrid}>
+          {/* ★ 한 줄 두 칸 [지급일][환불액] — 환불액은 보기만(계산 내역 마지막 줄과 같은 값) */}
+          <div className={sd.pair}>
+            <label className={cf.field}>
+              <span className={cf.label}>
+                지급일 <span className={cf.req}>*</span>
+              </span>
+              <input type="date" className={cf.input} value={processedOn} onChange={(e) => setProcessedOn(e.target.value)} />
+            </label>
+            <label className={cf.field}>
+              {/* ★ 대표 정함(2026-12-12) — 받을 돈이면 칸 이름도 마지막 줄 이름 「추가로 받을 금액」 */}
+              <span className={cf.label}>{dir.kind === 'charge' ? dir.label : '환불액'}</span>
+              <input
+                className={`${cf.input} ${cf.inputMoney}`}
+                value={netText}
+                readOnly
+                tabIndex={-1}
+                data-settle-refund="1"
+              />
+            </label>
+          </div>
+          <label className={cf.field}>
+            <span className={cf.label}>비고</span>
+            <textarea
+              className={cf.textarea}
+              rows={2}
+              placeholder="환불 계좌 · 지급 방법 등"
+              value={memo}
+              onChange={(e) => setMemo(e.target.value)}
+            />
+          </label>
+          {error ? <p className={styles.formError}>{error}</p> : null}
+        </div>
       </div>
     </Dialog>
   );
