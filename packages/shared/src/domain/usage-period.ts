@@ -93,3 +93,14 @@ export function usageChargeBreakdown(args: {
     daysAmount: args.usageCharge - monthsAmount,
   };
 }
+
+/**
+ * 실이용료 설명 — 「0개월 0원 + 일할 1/31일 15,968원」. 정산서와 정산 처리 창이 같이 쓴다.
+ * ★ 글을 두 곳에서 따로 만들면 한쪽만 고쳐진다.
+ */
+export function usageChargeText(u: ReturnType<typeof usageChargeBreakdown>): string {
+  return (
+    `${u.paidMonths}개월 ${u.monthsAmount.toLocaleString('ko-KR')}원 + ` +
+    `일할 ${u.usedDays}/${u.monthDays}일 ${u.daysAmount.toLocaleString('ko-KR')}원`
+  );
+}

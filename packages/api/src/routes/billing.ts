@@ -556,7 +556,6 @@ export function registerBillingRoutes(app: FastifyInstance): void {
         | { kind: 'already' }
         | { kind: 'mismatch'; moved: number; rentNet: number }
         | { kind: 'deposit_mismatch'; held: number; depositReturn: number }
-        | { kind: 'refund_account_required' }
         | { kind: 'ok'; paymentId: string | null };
 
       let result: Outcome;
@@ -566,8 +565,10 @@ export function registerBillingRoutes(app: FastifyInstance): void {
           if (!settlement) return { kind: 'not_found' };
           if (settlement.processed_day) return { kind: 'already' };
 
-          // ★ 환불이면 계좌가 있어야 한다 — 돌려줄 곳을 모르는 환불은 처리된 것이 아니다.
-          if (settlement.net_amount > 0 && refund === null) return { kind: 'refund_account_required' };
+          /*
+           * ★ 환불 계좌는 받으면 남기고, 없어도 막지 않는다(2026-12-12 대표 결정 — 정산 처리 창은
+           *   지급일 · 비고만 받고 계좌는 비고에 적는다). 예치금 반환(`/deposit/return`)은 그대로 막는다.
+           */
 
           /*
            * ★★ 예치금 — 장부가 있으면 반환·차감으로 나누어 남긴다(`splitDepositOnSettle`).
@@ -676,12 +677,6 @@ export function registerBillingRoutes(app: FastifyInstance): void {
       if (result.kind === 'not_found') return notFound(reply, '정산 원장');
       if (result.kind === 'already') {
         return reply.code(409).send({ error: 'already_processed', message: '이미 처리된 정산입니다' });
-      }
-      if (result.kind === 'refund_account_required') {
-        return reply.code(400).send({
-          error: 'refund_account_required',
-          message: '환불할 정산입니다 — 환불 계좌(은행 · 계좌번호 · 예금주)를 입력해 주세요',
-        });
       }
       if (result.kind === 'deposit_mismatch') {
         const fmt = (n: number) => n.toLocaleString('ko-KR');

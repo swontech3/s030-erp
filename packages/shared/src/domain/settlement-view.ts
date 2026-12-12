@@ -101,3 +101,39 @@ export function settleBasisDate(endDate: string, terminatedDate: string | null):
 export function settleStatusOf(kind: PendingKind | null): SettleStatusCode {
   return kind === null ? 'DONE' : 'WAIT';
 }
+
+export type SettlementBreakdownRow = {
+  key: '받은 이용료' | '실제 이용료' | '예치금 반환' | '할인 환수' | '무상 환수' | '절사';
+  /** 환불액 쪽으로 더하는 부호 — 더하면 원장의 `netAmount` 가 된다. */
+  amount: number;
+};
+
+/**
+ * 환불액 계산 내역 — 정산서에 나오는 항목 그대로, **0 이 아닌 줄만.** 정산 처리 창이 쓴다.
+ *
+ *   받은 이용료 − 실제 이용료 + 예치금 반환 − 할인 환수 − 무상 환수 (− 절사) = netAmount
+ *
+ * ★ 금액을 다시 계산하지 않는다 — 원장의 값을 늘어놓을 뿐이다. 절사는 원장의 `netAmount` 와
+ *   위 줄들의 합의 차이로 낸다. 그래서 줄의 합은 언제나 원장과 같다(부호 · 방향과 무관).
+ * ★ 미납은 따로 줄이 없다 — 덜 낸 만큼 「받은 이용료」가 적다.
+ */
+export function settlementBreakdown(s: {
+  totalPaid: number;
+  usageCharge: number;
+  depositReturn: number;
+  discountClawback: number;
+  freeClawback: number;
+  netAmount: number;
+}): SettlementBreakdownRow[] {
+  const rows: SettlementBreakdownRow[] = [
+    { key: '받은 이용료', amount: s.totalPaid },
+    { key: '실제 이용료', amount: -s.usageCharge },
+    { key: '예치금 반환', amount: s.depositReturn },
+    { key: '할인 환수', amount: -s.discountClawback },
+    { key: '무상 환수', amount: -s.freeClawback },
+  ];
+  const raw = rows.reduce((sum, row) => sum + row.amount, 0);
+  rows.push({ key: '절사', amount: s.netAmount - raw });
+  // ★ 0 인 줄은 뺀다(`-0` 도 `!== 0` 에서 걸린다).
+  return rows.filter((row) => row.amount !== 0);
+}
