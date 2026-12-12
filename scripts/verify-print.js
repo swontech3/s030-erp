@@ -420,7 +420,8 @@ const DOCS = [
     // ★★ 순정산금은 10원 미만을 버린다 — 466,667 → 466,660. 절사 줄도 같이 찍힌다.
     check('환불할 금액 466,660원 (10원 미만 버림)', text.includes('환불할 금액') && text.includes('466,660원'));
     check('절사 줄 — 7원 · 10원 미만 버림', text.includes('절사') && text.includes('10원 미만 버림'));
-    check('환불 계좌 — 전체 번호', text.includes('신한은행 110-123-456789'));
+    // ★ 2026-12-12 — 정산서에는 환불 계좌를 싣지 않는다(처리 때 계좌를 넘겨도 찍히지 않는다).
+    check('환불이면 정산서에 환불 계좌가 찍히지 않는다', !text.includes('환불 계좌') && !text.includes('110-123-456789'));
     check('서명란이 없다', !text.includes('서명') && !text.includes('(인)'));
   });
   } finally {
