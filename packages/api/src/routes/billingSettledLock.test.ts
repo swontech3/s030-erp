@@ -151,3 +151,43 @@ describe('GET /invoices/:id — 화면이 단추를 막을 근거 `settled`', ()
     expect(res.json().settled).toBe(false);
   });
 });
+
+describe('POST /invoices/:id/payments — 새 수납 입력 (대표 결정 2026-12-12 추가)', () => {
+  const INVOICE = (status = 'E') => ({
+    match: /FROM public\.tb_s080_invoices WHERE invoice_id/,
+    rows: [
+      {
+        invoice_id: 'inv-1', company_id: 'c-1', build_id: 'b-1', contract_id: 'ct-1', year_month: '2026-12',
+        due_day: '2026-12-05', supply_amount: 450_000, vat_amount: 45_000, total_amount: 495_000,
+        paid_amount: 0, status,
+      },
+    ],
+  });
+  const SETTLED = (yes: boolean) => ({
+    match: /FROM public\.tb_s080_settlements st\s+WHERE st\.contract_id = \$1 AND st\.processed_on IS NOT NULL/,
+    rows: yes ? [{ settled: 1 }] : [],
+  });
+  const INSERTED = /INSERT INTO public\.tb_s080_payments/;
+
+  it('정산 처리 전 — 201 · 수납을 넣는다(지금처럼)', async () => {
+    state.answers = [INVOICE('P'), SETTLED(false)];
+    const res = await (await build()).inject({ method: 'POST', url: '/invoices/inv-1/payments', payload: BODY });
+    expect(res.statusCode).toBe(201);
+    expect(state.seen.some((s) => INSERTED.test(s.sql))).toBe(true);
+  });
+
+  it('★ 정산 처리 후 — 409 같은 문구 · 넣는 문장을 보내지 않는다', async () => {
+    state.answers = [INVOICE('E'), SETTLED(true)];
+    const res = await (await build()).inject({ method: 'POST', url: '/invoices/inv-1/payments', payload: BODY });
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toEqual(LOCKED);
+    expect(state.seen.some((s) => INSERTED.test(s.sql))).toBe(false);
+  });
+
+  it('취소된 청구서는 지금처럼 invoice_cancelled(정산보다 먼저 본다)', async () => {
+    state.answers = [INVOICE('C'), SETTLED(true)];
+    const res = await (await build()).inject({ method: 'POST', url: '/invoices/inv-1/payments', payload: BODY });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error).toBe('invoice_cancelled');
+  });
+});

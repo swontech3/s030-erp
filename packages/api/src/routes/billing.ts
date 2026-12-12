@@ -271,7 +271,7 @@ function parseDayParam(value: unknown): string | null {
 /**
  * ★ 정산이 처리된 계약의 수납은 고칠 수 없다(대표 결정 2026-12-12). 화면이 단추를 막지만
  *   서버도 막는다 — 처리된 정산 원장과 수납 합계가 어긋나면 어느 쪽이 맞는지 아무도 모른다.
- *   수납 **입력**은 이 규칙 밖이다(지금 규칙 그대로).
+ *   수납 **입력**도 막는다(대표 결정 2026-12-12 — 같은 문구).
  */
 function settledLocked(reply: FastifyReply) {
   return reply.code(409).send({ error: 'settled', message: '정산이 끝난 계약의 수납은 고칠 수 없습니다' });
@@ -815,6 +815,11 @@ export function registerBillingRoutes(app: FastifyInstance): void {
          *     남는다 — 즉 **합계만 늘고 아무도 못 알아채는** 상태가 된다. 그래서 막는다.
          */
         if (invoice.status === 'C') return { kind: 'cancelled' as const };
+        // ★ 정산이 처리된 계약의 청구서에는 새 수납도 넣지 않는다(대표 결정 2026-12-12).
+        //   정산 처리가 넣는 환불 수납은 이 길이 아니다(`insertPayment` 를 직접 부른다).
+        if (invoice.contract_id && (await isContractSettled(client, invoice.contract_id))) {
+          return { kind: 'settled' as const };
+        }
 
         const paymentId = randomUUID();
         await insertPayment(client, {
@@ -837,6 +842,7 @@ export function registerBillingRoutes(app: FastifyInstance): void {
           message: '취소된 청구서에는 수납할 수 없습니다',
         });
       }
+      if (result.kind === 'settled') return settledLocked(reply);
       return reply.code(201).send({ paymentId: result.paymentId });
     },
   );

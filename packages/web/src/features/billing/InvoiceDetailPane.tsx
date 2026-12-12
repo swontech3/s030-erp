@@ -247,7 +247,7 @@ export function InvoiceDetailPane({ invoiceId, companyName, roomNames, contract,
                   size="sm"
                   style={BTN_XS}
                   iconLeft={<Icon name="plus" size={14} />}
-                  disabled={detail.status === 'C' || busy}
+                  disabled={detail.status === 'C' || detail.settled || busy}
                   onClick={() => setPaying('new')}
                 >
                   수납
