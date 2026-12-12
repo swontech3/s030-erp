@@ -991,8 +991,7 @@ const json = (res) => {
       check('정산 탭 — 목록에 계약 시작일이 있다', waiting?.startDate === '2026-09-01', String(waiting?.startDate));
 
       const url = `/contracts/${body.contractId}/settlement/process`;
-      const noAccount = await op.inject({ method: 'POST', url, payload: { paidOn: '2026-09-26', amount: 466_660, payMethod: 'B' } });
-      check('★ 환불인데 계좌가 없으면 400', noAccount.statusCode === 400 && json(noAccount).error === 'refund_account_required', noAccount.body);
+      // ★ 2026-12-12 — 정산 처리는 환불 계좌 없이도 된다(창은 지급일 · 비고만). 넘기면 그대로 남는다.
       const ok = await op.inject({
         method: 'POST', url,
         payload: { paidOn: '2026-09-26', amount: 466_660, payMethod: 'B', refundBank: '신한은행', refundAccount: '110-123-456789', refundHolder: '검증' },

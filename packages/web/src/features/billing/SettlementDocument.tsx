@@ -32,7 +32,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { DEPOSIT_ACCOUNT_MISSING, depositAccountOf, type DepositAccount } from '@swonbiz/shared/domain/deposit-account';
 import { settlementDirection } from '@swonbiz/shared/domain/settlement-view';
-import { usageChargeBreakdown, usedPeriodLabel } from '@swonbiz/shared/domain/usage-period';
+import { usageChargeBreakdown, usageChargeText, usedPeriodLabel } from '@swonbiz/shared/domain/usage-period';
 import { Button, Icon } from '@/components/ds';
 import docStyles from '@/features/contracts/contract-document.module.css';
 import styles from './billing.module.css';
@@ -104,9 +104,8 @@ export function SettlementDocument({ s, onClose }: { s: Settlement; onClose: () 
     monthlyTotal: s.monthlyTotal,
     usageCharge: s.usageCharge,
   });
-  const usageText =
-    `${usage.paidMonths}개월 ${usage.monthsAmount.toLocaleString('ko-KR')}원 + ` +
-    `일할 ${usage.usedDays}/${usage.monthDays}일 ${usage.daysAmount.toLocaleString('ko-KR')}원`;
+  // ★ 정산 처리 창과 같은 글이다(`usageChargeText`).
+  const usageText = usageChargeText(usage);
 
   const body = typeof document === 'undefined' ? null : document.body;
   if (!body) return null;
