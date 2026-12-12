@@ -40,7 +40,10 @@ export interface ContractSummaryResponse {
   contractId: string;
   contractNo: string | null;
   status: string;
+  /** 유상 개월수(기간 칸). */
   periodMonths: number | null;
+  /** 무상 개월수 — 유상 기간 뒤에 붙는다(대표 결정 2026-12-12). */
+  freeMonths: number;
   contractDate: string | null;
   startDate: string;
   endDate: string;

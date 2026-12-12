@@ -59,6 +59,7 @@ import {
   settleStatusOf,
   settleTypeOf,
 } from '@swonbiz/shared/domain/settlement-view';
+import { paidEndDay } from '@swonbiz/shared/domain/contract-amounts';
 import { DUE_RANGE_TOO_LONG, isDueRangeTooLong } from '@swonbiz/shared/domain/billing-due-range';
 import {
   DISPLAY_STATUS_LABEL,
@@ -419,7 +420,9 @@ export function registerBillingRoutes(app: FastifyInstance): void {
         settlement: r.settlement_id ? { processed: r.processed_day !== null } : null,
         depositBalance: r.deposit_balance,
       });
-      const type = settleTypeOf(r.end_day, r.terminated_day);
+      // ★ 무상은 유상 기간 뒤에 붙는다(대표 결정 2026-12-12) — 중도해지는 유상 종료일 전에 나간 것만이다.
+      const paidEnd = paidEndDay(r.start_day, r.period_months, r.free_months, r.end_day);
+      const type = settleTypeOf(r.end_day, r.terminated_day, paidEnd);
       const head = {
         contractId: r.contract_id,
         companyId: r.company_id,

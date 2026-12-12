@@ -132,7 +132,7 @@ export function SectionContract({
   const firstPayment = firstPaymentOf(totals, terms.paymentMethod, terms.months, terms.freeMonths);
   // ★ 무상 검사 문구는 `freeMonthsError` 한 곳에서 나온다. 서버도 같은 규칙을 본다.
   const freeError = freeMonthsError(terms.months, terms.freeMonths);
-  const endDate = endDateOf(terms.startDate, terms.months);
+  const endDate = endDateOf(terms.startDate, terms.months, terms.freeMonths);
   const discount = discountLabel(totals.standardFee, totals.monthlyFee);
 
   const roomTypes = codesOf(codes, 'ROOM_TP');

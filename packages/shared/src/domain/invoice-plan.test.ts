@@ -227,7 +227,7 @@ describe('planInvoices — 줄', () => {
 });
 
 describe('planInvoices — 일시불(C)', () => {
-  it('전 기간을 1장으로 묶는다', () => {
+  it('유료 기간을 1장으로 묶는다', () => {
     const plans = planInvoices({
       startDate: utc(2026, 3, 15),
       periodMonths: 12,
@@ -313,52 +313,61 @@ describe('planInvoices — 막는 것', () => {
 });
 
 /* ══════════════════════════════════════════════════════════════════════════
-   무상 개월수 — 0원 청구서
+   무상 개월수 — 유료 기간 **뒤**에 붙는 0원 청구서 (대표 결정 2026-12-12)
+   ══════════════════════════════════════════════════════════════════════════
+   기간 칸(`periodMonths`)은 유료 개월이다. 월납은 유료 장 뒤에 무상 장이 더 붙고,
+   일시불은 무상 장을 만들지 않는다. 첫 장은 언제나 유료라 확정 때 받는다.
    ══════════════════════════════════════════════════════════════════════════ */
 describe('planInvoices — 무상 개월수 (월납)', () => {
+  /** 2027-01-01 시작 · 유료 12 · 무상 1 → 2027-01 ~ 2028-01 13장. */
   const 무상1 = () =>
     planInvoices({
-      startDate: utc(2026, 3, 1),
+      startDate: utc(2027, 1, 1),
       periodMonths: 12,
       paymentMethod: 'M',
-      contractDate: '2026-02-25',
+      contractDate: '2026-12-20',
       freeMonths: 1,
       spaces: [ROOM_A],
     });
 
-  it('장수는 그대로 12장이다 — 무상이라고 빠지지 않는다', () => {
-    expect(무상1()).toHaveLength(12);
-  });
-
-  it('★ 첫 장이 0원이다', () => {
-    const first = 무상1()[0];
-    expect(first?.supplyAmount).toBe(0);
-    expect(first?.vatAmount).toBe(0);
-    expect(first?.totalAmount).toBe(0);
-  });
-
-  it('★ 첫 장은 납부완료(E)다 — 받을 것이 없으니 끝난 장이다', () => {
-    expect(무상1()[0]?.status).toBe('E');
-  });
-
-  /*
-   * ★★ 여기가 제일 틀리기 쉽다. 무상 달인데 수납을 만들면 **0원 수납**이 생기거나
-   *    (DB 가 막는다) 받지도 않은 돈이 기록된다. 첫 유료 달은 아직 안 받았으므로
-   *    납부대기다 — 확정 시점에 돈이 오가지 않는다.
-   */
-  it('★ 첫 달이 무상이면 수납을 하나도 만들지 않는다', () => {
-    expect(무상1().every((p) => p.payment === null)).toBe(true);
-  });
-
-  it('★ 첫 유료 달(둘째 장)은 납부대기(P)다', () => {
+  it('★ 장수는 유료 + 무상 = 13장이다 (2027-01 ~ 2028-01)', () => {
     const plans = 무상1();
-    expect(plans[1]?.status).toBe('P');
-    expect(plans[1]?.totalAmount).toBe(550_000);
-    expect(plans[1]?.payment).toBeNull();
+    expect(plans).toHaveLength(13);
+    expect(plans[0]?.yearMonth).toBe('2027-01');
+    expect(plans[12]?.yearMonth).toBe('2028-01');
+    expect(plans[12]?.dueDate).toBe('2028-01-01');
   });
 
-  it('★ 줄은 남는다 — 무상 표시가 붙고 단가는 그대로다', () => {
-    const line = 무상1()[0]?.lines[0];
+  it('★ 마지막 장이 0원이고 앞 12장은 월액이다', () => {
+    const plans = 무상1();
+    expect(plans.map((p) => p.totalAmount)).toEqual([...Array(12).fill(550_000), 0]);
+    const last = plans[12];
+    expect(last?.supplyAmount).toBe(0);
+    expect(last?.vatAmount).toBe(0);
+  });
+
+  it('★ 첫 장은 유료이고 확정 때 받는다 — 무상이 있어도 같다', () => {
+    const first = 무상1()[0];
+    expect(first?.status).toBe('E');
+    expect(first?.totalAmount).toBe(550_000);
+    expect(first?.payment).toEqual({ paidOn: '2026-12-20', amount: 550_000 });
+    expect(first?.lines[0]?.isFree).toBe(false);
+  });
+
+  it('수납은 첫 장 하나뿐이다', () => {
+    expect(무상1().filter((p) => p.payment !== null)).toHaveLength(1);
+  });
+
+  it('★ 무상 장은 납부완료(E)다 — 받을 것이 없으니 끝난 장이다', () => {
+    const plans = 무상1();
+    expect(plans[12]?.status).toBe('E');
+    expect(plans[12]?.payment).toBeNull();
+    // 둘째 ~ 열두째 유료 장은 납부대기다
+    expect(plans.slice(1, 12).every((p) => p.status === 'P')).toBe(true);
+  });
+
+  it('★ 무상 장의 줄은 남는다 — 무상 표시가 붙고 단가는 그대로다', () => {
+    const line = 무상1()[12]?.lines[0];
     expect(line).toEqual({
       seq: 1,
       payItem: PAY_ITEM.MONTHLY_FEE,
@@ -373,36 +382,37 @@ describe('planInvoices — 무상 개월수 (월납)', () => {
     });
   });
 
-  it('유료 달의 줄에는 무상 표시가 없다', () => {
-    expect(무상1()[1]?.lines[0]?.isFree).toBe(false);
-  });
-
-  it('무상 2개월이면 앞 두 장이 0원이고 셋째 장부터 청구한다', () => {
+  it('무상 2개월이면 유료 장 뒤 두 장이 0원이다', () => {
     const plans = planInvoices({
       startDate: utc(2026, 3, 1),
-      periodMonths: 6,
+      periodMonths: 4,
       paymentMethod: 'M',
       contractDate: null,
       freeMonths: 2,
       spaces: [ROOM_A],
     });
-    expect(plans.map((p) => p.totalAmount)).toEqual([0, 0, 550_000, 550_000, 550_000, 550_000]);
-    expect(plans.map((p) => p.status)).toEqual(['E', 'E', 'P', 'P', 'P', 'P']);
-    expect(plans.every((p) => p.payment === null)).toBe(true);
+    expect(plans.map((p) => p.yearMonth)).toEqual([
+      '2026-03', '2026-04', '2026-05', '2026-06', '2026-07', '2026-08',
+    ]);
+    expect(plans.map((p) => p.totalAmount)).toEqual([550_000, 550_000, 550_000, 550_000, 0, 0]);
+    expect(plans.map((p) => p.status)).toEqual(['E', 'P', 'P', 'P', 'E', 'E']);
+    expect(plans[0]?.payment).toEqual({ paidOn: '2026-03-01', amount: 550_000 });
   });
 
-  it('무상 0 이면 지금 그대로다 — 첫 장 납부완료 + 수납 1건', () => {
+  it('무상 0 이면 지금 그대로다 — 유료 장수만큼, 첫 장 납부완료 + 수납 1건', () => {
     const plans = planInvoices({
-      startDate: utc(2026, 3, 1),
-      periodMonths: 3,
+      startDate: utc(2027, 1, 1),
+      periodMonths: 12,
       paymentMethod: 'M',
-      contractDate: '2026-02-25',
+      contractDate: '2026-12-20',
       freeMonths: 0,
       spaces: [ROOM_A],
     });
+    expect(plans).toHaveLength(12);
+    expect(plans[11]?.yearMonth).toBe('2027-12');
+    expect(plans.every((p) => p.totalAmount === 550_000)).toBe(true);
     expect(plans[0]?.status).toBe('E');
-    expect(plans[0]?.totalAmount).toBe(550_000);
-    expect(plans[0]?.payment).toEqual({ paidOn: '2026-02-25', amount: 550_000 });
+    expect(plans[0]?.payment).toEqual({ paidOn: '2026-12-20', amount: 550_000 });
   });
 
   it('무상을 안 넘기면 0 으로 본다', () => {
@@ -413,6 +423,7 @@ describe('planInvoices — 무상 개월수 (월납)', () => {
       contractDate: null,
       spaces: [ROOM_A],
     });
+    expect(plans).toHaveLength(3);
     expect(plans[0]?.payment).not.toBeNull();
   });
 });
@@ -420,33 +431,46 @@ describe('planInvoices — 무상 개월수 (월납)', () => {
 describe('planInvoices — 무상 개월수 (일시불)', () => {
   const 무상1 = () =>
     planInvoices({
-      startDate: utc(2026, 3, 15),
+      startDate: utc(2027, 1, 1),
       periodMonths: 12,
       paymentMethod: 'C',
-      contractDate: '2026-03-10',
+      contractDate: '2026-12-20',
       freeMonths: 1,
       spaces: [ROOM_A],
     });
 
-  it('★ (기간 − 무상) × 월액 한 장이다', () => {
+  it('★ 유료 개월 × 월액 한 장이다 — 무상 장을 만들지 않는다', () => {
     const plans = 무상1();
     expect(plans).toHaveLength(1);
-    expect(plans[0]?.totalAmount).toBe(550_000 * 11);
-    expect(plans[0]?.lines[0]?.quantity).toBe(11);
+    expect(plans[0]?.yearMonth).toBe('2027-01');
+    expect(plans[0]?.totalAmount).toBe(550_000 * 12);
+    expect(plans[0]?.lines[0]?.quantity).toBe(12);
   });
 
   it('그 한 장은 납부완료이고 수납이 붙는다 — 확정 때 다 받는다', () => {
     expect(무상1()[0]?.status).toBe('E');
-    expect(무상1()[0]?.payment).toEqual({ paidOn: '2026-03-10', amount: 550_000 * 11 });
+    expect(무상1()[0]?.payment).toEqual({ paidOn: '2026-12-20', amount: 550_000 * 12 });
   });
 
-  it('줄에 무상 표시가 없다 — 무상분을 빼고 청구한 장이다', () => {
+  it('줄에 무상 표시가 없다', () => {
     expect(무상1()[0]?.lines[0]?.isFree).toBe(false);
+  });
+
+  it('무상이 없어도 모양이 같다', () => {
+    const plans = planInvoices({
+      startDate: utc(2027, 1, 1),
+      periodMonths: 12,
+      paymentMethod: 'C',
+      contractDate: '2026-12-20',
+      freeMonths: 0,
+      spaces: [ROOM_A],
+    });
+    expect(plans).toEqual(무상1());
   });
 });
 
 describe('planInvoices — 무상 개월수 검사', () => {
-  it('★ 무상이 기간 이상이면 던진다', () => {
+  it('★ 무상이 유료 개월 이상이면 던진다', () => {
     expect(() =>
       planInvoices({
         startDate: utc(2026, 3, 1),

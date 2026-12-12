@@ -48,8 +48,9 @@ export interface BillingContract {
   build_id: string;
   status: string;
   payment_method: string | null;
+  /** 유료 개월수(기간 칸). 무상은 그 뒤에 붙는다. */
   period_months: number | null;
-  /** 무상 개월수. 계약 시작월부터 이 달 수만큼 0원 청구다. */
+  /** 무상 개월수. 유료 기간이 **끝난 뒤** 이 달 수만큼 0원 청구다(2026-12-12). */
   free_months: number;
   /** `YYYY-MM-DD`. */
   start_day: string;
@@ -696,7 +697,7 @@ export interface SettlementRow {
   company_name: string;
   biz_number: string | null;
   contract_room: string | null;
-  /** 실이용료를 「개월 + 일할」로 나누어 보여 줄 때 쓴다. */
+  /** 무상 개월수. ★ 2026-12-12 부터 실이용료 나누기(`usageChargeBreakdown`)는 이 값을 보지 않는다 — 무상은 유료 기간 뒤다. */
   free_months: number;
   /** 부가세 포함 월액(호실 납부액 합). */
   monthly_total: number;

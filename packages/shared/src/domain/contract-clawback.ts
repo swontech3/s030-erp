@@ -4,25 +4,28 @@
  * 정본은 이 파일과 `contract-clawback.test.ts` 다.
  *
  * =============================================================================
- * ★★★ 왜 환수하는가 — 중도 해지하면 **깎아 준 것도 공짜로 준 것도 없던 일**이 된다
+ * ★★★ 왜 환수하는가 — 중도 해지하면 **깎아 준 것이 없던 일**이 된다
  * =============================================================================
- * 할인과 무상은 「계약 기간을 다 채운다」는 전제로 준 것이다. 중간에 끝내면 그 전제가
+ * 할인은 「계약 기간을 다 채운다」는 전제로 준 것이다. 중간에 끝내면 그 전제가
  * 깨지므로, 실제로 쓴 기간을 **기준가로 다시 계산**한 것이 총 받을 돈이다.
  *
- *     할인 환수 = (기준가 − 계약가) × 실제 사용 기간     ← 무상 달도 센다
- *     무상 환수 = 계약가 × (무상 기간 중 실제 사용한 부분)
- *
- * ★★ **둘을 합치면 무상 달이 정확히 기준가가 된다.**
- *     무상 달:  (기준가 − 계약가) + 계약가 = 기준가        ← 청구가 0 이었으니 전액
- *     유료 달:  (기준가 − 계약가)                          ← 계약가는 이미 청구·수납했다
- *     그 불변식을 시험이 고정한다. 한쪽만 틀리면 바로 깨진다.
+ *     할인 환수 = (기준가 − 계약가) × 실제 사용 기간(시작일부터)
+ *     무상 환수 = 0
  *
  * =============================================================================
- * ★★★ 실이용료와 **겹치지 않는다**
+ * ★★★ 무상 환수는 **언제나 0** 이다 (대표 결정 2026-12-12)
  * =============================================================================
- * 무상 달은 `computeTerminationSettlement` 의 실이용료에서 **빠져 있다**.
- * 그래야 무상 달을 여기서 한 번만 받는다. 둘 중 하나만 고치면 그 달을 두 번 받거나
- * 아예 못 받는다 — 이 두 모듈은 같이 읽어야 한다.
+ * 무상은 유료 기간 **뒤**에 붙는다. 유료 기간 안에서 끝내면(중도해지) 무상 달은 아직
+ * 오지 않았으니 쓴 적이 없고, 유료 기간을 다 채운 뒤 무상 달에 끝내면 그건 만기라
+ * 환수 자체가 없다(`planTerminationChanges` 가 이 함수를 부르지 않는다).
+ * 그래서 되돌릴 무상이 생기는 길이 없다.
+ *
+ * ★ `freeClawback` 칸은 **남긴다** — 정산 원장(`tb_s080_settlements.free_clawback`)과
+ *   정산서의 「무상 환수」 줄이 그 값을 읽는다. 값만 0 이다.
+ *
+ * ★ 옛 규칙(무상이 계약 기간 **앞**에 있던 때)에는 「할인 환수 + 무상 환수 = 무상 달의
+ *   기준가」라는 불변식이 있었다. 무상 달이 실이용료에서 빠졌기 때문이다. 지금은 실이용료가
+ *   시작일부터 쓴 달을 전부 세므로(`computeTerminationSettlement`) 그 불변식은 없다.
  *
  * =============================================================================
  * ★ 청구서를 건드리지 않는다
@@ -48,11 +51,11 @@ export type ClawbackSpace = {
 export type ClawbackResult = {
   /** 할인 환수 — **부가세 포함**. */
   discountClawback: number;
-  /** 무상 환수 — **부가세 포함**. */
+  /** 무상 환수 — **언제나 0**(무상은 유료 기간 뒤에 붙는다). 원장 칸이 읽어서 남긴다. */
   freeClawback: number;
   /** 둘의 합. 순정산금에서 빠지는 값이다. */
   total: number;
-  /** 실제 사용 기간(개월, 소수). **무상 달도 포함**한다. */
+  /** 실제 사용 기간(개월, 소수) — 시작일부터. */
   usedMonths: number;
 };
 
@@ -65,39 +68,30 @@ export type ClawbackResult = {
  * ★ **줄마다 계산해서 더한다.** 합계에 한 번 매기지 않는다 — 부가세가 줄 단위로
  *   버려지기 때문이다(`calcTotals` 와 같은 이유).
  *
- * ★ 기간 만료(종료일자 = 원래 종료일)에는 **부르지 않는다.** 그건 계약을 다 채운
- *   것이라 환수할 것이 없다. 판정은 `planTerminationChanges` 가 한다.
+ * ★ 기간 만료(종료일자 = 원래 종료일)와 무상 달 만기(유료 끝날 이후에 끝냄)에는
+ *   **부르지 않는다.** 둘 다 유료 기간을 다 채운 것이라 환수할 것이 없다.
+ *   판정은 `planTerminationChanges` 가 한다.
  */
 export function computeClawback(args: {
   startDate: Date;
   terminateDate: Date;
-  /** 무상 개월수. 0 이면 무상 환수가 0 이다. */
-  freeMonths: number;
   spaces: readonly ClawbackSpace[];
 }): ClawbackResult {
-  const { startDate, terminateDate, freeMonths, spaces } = args;
+  const { startDate, terminateDate, spaces } = args;
 
   const { usedMonths } = usagePeriod({ startDate, terminateDate });
 
-  /*
-   * ★ 무상 기간 중 **실제로 쓴 부분**. 무상 2개월인데 보름 만에 나갔으면
-   *   0.48개월치만 환수한다. 반대로 무상보다 오래 썼으면 무상 개월수까지다 —
-   *   그 뒤는 정상 청구된 달이라 무상 환수와 무관하다.
-   */
-  const freeUsedMonths = Math.min(Math.max(freeMonths, 0), usedMonths);
-
   let discountClawback = 0;
-  let freeClawback = 0;
+  // ★ 무상 환수는 없다 — 머리말 참조. 칸은 원장이 읽으므로 0 으로 남긴다.
+  const freeClawback = 0;
 
   for (const row of spaces) {
     // ★ 계약가가 기준가 이상이면 깎아 준 것이 없다. 음수 환수(=깎아 주기)는 없다.
     const discountPerMonth = Math.max(0, row.standardFee - row.monthlyFee);
 
     const discountSupply = Math.round(discountPerMonth * usedMonths);
-    const freeSupply = Math.round(row.monthlyFee * freeUsedMonths);
 
     discountClawback += discountSupply + calcVat(discountSupply, row.vatYn);
-    freeClawback += freeSupply + calcVat(freeSupply, row.vatYn);
   }
 
   return {

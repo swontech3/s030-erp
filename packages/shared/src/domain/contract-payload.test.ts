@@ -82,11 +82,24 @@ describe('buildContractWrite — 무상 개월수', () => {
     expect(buildContractWrite(input({ freeMonths: 2 })).contract.freeMonths).toBe(2);
   });
 
-  it('★ 무상이 있으면 월납 첫달납부액이 예치금뿐이다', () => {
+  it('★ 무상은 유상 기간 뒤라 무상이 있어도 월납 첫달납부액은 월납부액 + 예치금이다', () => {
     // 예치금 900,000 / 월납부액 440,000
-    expect(buildContractWrite(input({ freeMonths: 1 })).contract.firstPayment).toBe(900_000);
+    expect(buildContractWrite(input({ freeMonths: 1 })).contract.firstPayment).toBe(1_340_000);
     expect(buildContractWrite(input()).contract.firstPayment).toBe(1_340_000);
   });
+
+  /* ★ 무상은 유상 기간 뒤에 붙는다(대표 결정 2026-12-12) — 종료일 = 시작일 + 유상 + 무상. */
+  it.each([PAYMENT_METHOD.MONTHLY, PAYMENT_METHOD.LUMP_SUM])(
+    '★ 종료일에 무상이 더해진다 — 2027-01-01 유상 12 + 무상 1 = 2028-01-31 (%s)',
+    (paymentMethod) => {
+      const base = { paymentMethod, startDate: utc(2027, 1, 1), periodMonths: 12 };
+      const free = buildContractWrite(input({ ...base, freeMonths: 1 })).contract;
+      expect(free.endDate.toISOString().slice(0, 10)).toBe('2028-01-31');
+      expect(free.periodMonths).toBe(12);
+      const none = buildContractWrite(input(base)).contract;
+      expect(none.endDate.toISOString().slice(0, 10)).toBe('2027-12-31');
+    },
+  );
 
   it('★ 무상이 기간 이상이면 던진다 — 서버가 마지막 방어선이다', () => {
     expect(() => buildContractWrite(input({ periodMonths: 6, freeMonths: 6 }))).toThrow(RangeError);

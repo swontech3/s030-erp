@@ -198,7 +198,6 @@ export function SettleDialog({ s, onClose, onDone }: { s: Settlement; onClose: (
     usageChargeBreakdown({
       startDate: s.startDate,
       terminateDate: s.terminateDate,
-      freeMonths: s.freeMonths,
       monthlyTotal: s.monthlyTotal,
       usageCharge: s.usageCharge,
     }),

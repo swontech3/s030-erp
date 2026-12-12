@@ -12,6 +12,7 @@ import {
   calcTotals,
   calcFirstPayment,
   calcEndDate,
+  paidEndDay,
   reconcileRowAmounts,
   ROOM_TYPE,
   calcSubleaseMonthlyPayment,
@@ -241,10 +242,10 @@ describe('calcFirstPayment — 무상 개월수', () => {
   // monthlyPayment 550,000 · deposit 1,000,000
 
   /*
-   * ★★ 무상 달에는 받을 돈이 없다. 월납에서 첫 달이 무상이면 첫달납부액은
-   *    **예치금뿐**이다. 여기에 월납부액을 더하면 무상인데 돈을 받는 계약서가 된다.
+   * ★★ 무상은 유료 기간 **뒤**에 붙는다(대표 결정 2026-12-12). 첫 달은 언제나 유료라
+   *    월납 첫달납부액은 무상이 있어도 월납부액 + 예치금이다.
    */
-  it('★ 월납 + 무상이 있으면 예치금뿐이다', () => {
+  it('★ 월납 + 무상이 있어도 월납부액 + 예치금이다 (첫 달은 유료)', () => {
     expect(
       calcFirstPayment({
         totals,
@@ -252,10 +253,10 @@ describe('calcFirstPayment — 무상 개월수', () => {
         periodMonths: 12,
         freeMonths: 1,
       }),
-    ).toBe(1_000_000);
+    ).toBe(1_550_000);
   });
 
-  it('월납 + 무상이 여러 달이어도 예치금뿐이다 (첫 달이 무상인 것은 같다)', () => {
+  it('월납 + 무상이 여러 달이어도 같다', () => {
     expect(
       calcFirstPayment({
         totals,
@@ -263,7 +264,7 @@ describe('calcFirstPayment — 무상 개월수', () => {
         periodMonths: 12,
         freeMonths: 3,
       }),
-    ).toBe(1_000_000);
+    ).toBe(1_550_000);
   });
 
   it('월납 + 무상 0 이면 지금 그대로다', () => {
@@ -277,7 +278,7 @@ describe('calcFirstPayment — 무상 개월수', () => {
     ).toBe(1_550_000);
   });
 
-  it('★ 일시불은 (기간 − 무상) × 월납부액 + 예치금이다', () => {
+  it('★ 일시불은 유료 개월 × 월납부액 + 예치금이다 (무상은 기간 밖)', () => {
     expect(
       calcFirstPayment({
         totals,
@@ -285,7 +286,7 @@ describe('calcFirstPayment — 무상 개월수', () => {
         periodMonths: 12,
         freeMonths: 1,
       }),
-    ).toBe(550_000 * 11 + 1_000_000);
+    ).toBe(550_000 * 12 + 1_000_000);
   });
 
   it('무상을 안 넘기면 0 으로 본다 — 기존 호출이 그대로 돈다', () => {
@@ -598,5 +599,22 @@ describe('calcSubleaseMonthlyPayment — 순수 함수', () => {
     const before = JSON.stringify(rows);
     calcSubleaseMonthlyPayment(rows);
     expect(JSON.stringify(rows)).toBe(before);
+  });
+});
+
+describe('무상은 유료 기간 뒤에 붙는다 — 끝날 (대표 결정 2026-12-12)', () => {
+  it('월납·일시불 같다: 2027-01-01 · 유료 12 + 무상 1 → 끝날 2028-01-31, 유료 끝날 2027-12-31', () => {
+    expect(iso(calcEndDate(utc(2027, 1, 1), 12 + 1))).toBe('2028-01-31');
+    expect(paidEndDay('2027-01-01', 12, 1, '2028-01-31')).toBe('2027-12-31');
+  });
+
+  it('무상이 없으면 끝날은 지금 그대로, 유료 끝날 = 저장된 끝날', () => {
+    expect(iso(calcEndDate(utc(2027, 1, 1), 12))).toBe('2027-12-31');
+    expect(paidEndDay('2027-01-01', 12, 0, '2027-12-31')).toBe('2027-12-31');
+  });
+
+  it('달 중간 시작: 2027-01-15 · 유료 6 + 무상 2 → 끝날 2027-09-14, 유료 끝날 2027-07-14', () => {
+    expect(iso(calcEndDate(utc(2027, 1, 15), 8))).toBe('2027-09-14');
+    expect(paidEndDay('2027-01-15', 6, 2, '2027-09-14')).toBe('2027-07-14');
   });
 });

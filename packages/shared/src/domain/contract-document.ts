@@ -119,8 +119,10 @@ export function dayOfMonthLabel(iso: string): string {
 /**
  * 이용기간 — 「2026.01.15 ~ 2026.07.14 (6개월)」. 기간이 없으면 괄호를 빼고 적는다.
  *
- * ★ 무상이 있으면 「(12개월, 무상 1개월)」이 된다. **계약 내용이라 계약서에 찍힌다** —
+ * ★ 무상이 있으면 「(12개월 + 무상 1개월(총 13개월))」이 된다. **계약 내용이라 계약서에 찍힌다** —
  *   적지 않으면 나중에 입주사와 우리가 서로 다른 것을 기억한다.
+ * ★ 무상은 유상 기간 **뒤에** 붙는다(대표 결정 2026-12-12). `months` 는 유상 개월수이고,
+ *   `endIso` 는 저장된 종료일(무상까지 포함한 끝)이다.
  *
  * ★ 이 줄은 **이용계약서에만** 있다. 전대차계약서의 3조는 개월수 없이 시작일·종료일
  *   날짜만 적으므로 무상을 넣을 자리가 없다 — 전대차는 손대지 않는다.
@@ -136,8 +138,19 @@ export function periodLabel(
   if (range.trim() === '~') return '';
   if (!months || months <= 0) return range;
 
-  const free = freeMonths && freeMonths > 0 ? `, 무상 ${freeMonths}개월` : '';
-  return `${range} (${months}개월${free})`;
+  return `${range} (${periodMonthsText(months, freeMonths)})`;
+}
+
+/**
+ * 기간 글자 — 「12개월 + 무상 1개월(총 13개월)」, 무상이 없으면 「12개월」.
+ *
+ * ★ `months` 는 유상 개월수(기간 칸)다. 무상은 그 뒤에 붙으므로 총 기간 = 유상 + 무상.
+ *   화면 · 계약서가 기간을 적을 때 이것 하나로 적는다.
+ */
+export function periodMonthsText(months: number, freeMonths?: number | null): string {
+  const free = freeMonths && freeMonths > 0 ? Math.floor(freeMonths) : 0;
+  if (free <= 0) return `${months}개월`;
+  return `${months}개월 + 무상 ${free}개월(총 ${months + free}개월)`;
 }
 
 /* ══════════════════════════════════════════════════════════════════════════

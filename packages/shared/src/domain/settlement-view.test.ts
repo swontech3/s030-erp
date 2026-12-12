@@ -88,6 +88,29 @@ describe('정산 탭 구분 · 상태 · 정산 기준일', () => {
     expect(settleBasisDate('2026-05-31', null)).toBe('2026-05-31');
   });
 
+  /*
+   * ★ 무상은 유상 기간 뒤에 붙는다(대표 결정 2026-12-12). 구분은 **유상 종료일**로 가르고,
+   *   기준일은 SQL 과 같게 (무상 포함) 종료일로 가른다.
+   *   예: 2026-01-01 유상 12 + 무상 1 → 유상 종료 2026-12-31 · 종료 2027-01-31.
+   */
+  it('★ 유상 종료일 전에 나가면 중도해지', () => {
+    expect(settleTypeOf('2027-01-31', '2026-12-30', '2026-12-31')).toBe('EARLY');
+    expect(settleBasisDate('2027-01-31', '2026-12-30')).toBe('2026-12-30');
+  });
+
+  it('★ 유상 종료일 당일 · 무상 기간 안에 나가면 기간만료 — 기준일은 나간 날', () => {
+    expect(settleTypeOf('2027-01-31', '2026-12-31', '2026-12-31')).toBe('EXPIRE');
+    expect(settleTypeOf('2027-01-31', '2027-01-10', '2026-12-31')).toBe('EXPIRE');
+    expect(settleBasisDate('2027-01-31', '2027-01-10')).toBe('2027-01-10');
+    expect(settleTypeOf('2027-01-31', '2027-01-31', '2026-12-31')).toBe('EXPIRE');
+    expect(settleBasisDate('2027-01-31', '2027-01-31')).toBe('2027-01-31');
+  });
+
+  it('유상 종료일을 안 주면 종료일로 가른다(무상 없음)', () => {
+    expect(settleTypeOf('2026-12-31', '2026-12-30')).toBe('EARLY');
+    expect(settleTypeOf('2026-12-31', '2026-12-31')).toBe('EXPIRE');
+  });
+
   it('상태 — pendingKind 가 있으면 대기, 없으면 완료', () => {
     expect(settleStatusOf('settlement')).toBe('WAIT');
     expect(settleStatusOf('deposit')).toBe('WAIT');

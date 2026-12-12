@@ -109,6 +109,7 @@ export interface TermsState {
    *
    * ★ **계약 개월수보다 작아야 한다.** 화면 검사는 `freeMonthsError` 하나이고
    *   서버도 같은 규칙(`requireFreeMonths`)을 본다.
+   * ★ 무상은 유상 기간(`months`) **뒤에** 붙는다(대표 결정 2026-12-12) — 종료일이 그만큼 늘어난다.
    */
   freeMonths: string;
   startDate: string;
@@ -433,9 +434,12 @@ export function freeMonthsError(months: string, freeMonths: string): string | nu
 /**
  * 종료일 `YYYY.MM.DD`. 시작일이나 기간이 없으면 빈 문자열이다 —
  * 그건 «아직 안 채웠다»이지 오류가 아니다. 기간 0 을 **저장하려 할 때** 서버가 막는다.
+ *
+ * ★ 무상은 유상 기간 뒤에 붙는다(대표 결정 2026-12-12) — 종료일 = 시작일 + 기간 + 무상.
+ *   `months` 는 유상 개월수(기간 칸)다.
  */
-export function endDateOf(startDate: string, months: string): string {
-  return endDateIsoOf(startDate, months).replace(/-/g, '.');
+export function endDateOf(startDate: string, months: string, freeMonths = '0'): string {
+  return endDateIsoOf(startDate, months, freeMonths).replace(/-/g, '.');
 }
 
 /**
@@ -446,15 +450,17 @@ export function endDateOf(startDate: string, months: string): string {
  *   실제로 그렇게 나왔다(2026-09-20). 두 형식을 각각의 이름으로 둔다 —
  *   계산은 여기 한 번뿐이고 `endDateOf` 가 이 결과를 바꿔 쓴다.
  */
-export function endDateIsoOf(startDate: string, months: string): string {
+export function endDateIsoOf(startDate: string, months: string, freeMonths = '0'): string {
   const periodMonths = toNumber(months);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate) || periodMonths < 1) return '';
+  // 무상 칸이 비었거나 잘못 들어왔으면 0 으로 본다 — 잘못된 값은 `freeMonthsError` 가 따로 알린다.
+  const free = Math.max(0, Math.floor(toNumber(freeMonths)));
 
   const [y, m, d] = startDate.split('-').map(Number) as [number, number, number];
   const start = new Date(Date.UTC(y, m - 1, d));
   if (Number.isNaN(start.getTime())) return '';
 
-  return calcEndDate(start, periodMonths).toISOString().slice(0, 10);
+  return calcEndDate(start, periodMonths + free).toISOString().slice(0, 10);
 }
 
 /*

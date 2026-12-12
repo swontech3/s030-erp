@@ -1391,9 +1391,9 @@ export function ContractForm({
             startDate: terms.startDate,
             // ★ ISO 로 넘긴다. 화면 표기(`endDateOf`, 점)를 넘기면 날짜로 인식되지 않아
             //   계약서의 이용기간이 「2026.01.15 ~ (6개월)」처럼 **종료일 없이** 인쇄된다.
-            endDate: endDateIsoOf(terms.startDate, terms.months),
+            endDate: endDateIsoOf(terms.startDate, terms.months, terms.freeMonths),
             periodMonths: Number(terms.months) || null,
-            // ★ 이용기간 줄에 「(12개월, 무상 1개월)」로 찍힌다. 전대차는 개월수를 안 쓴다.
+            // ★ 이용기간 줄에 「(12개월 + 무상 1개월(총 13개월))」로 찍힌다. 전대차는 개월수를 안 쓴다.
             freeMonths: Number(terms.freeMonths) || null,
             paymentMethod: terms.paymentMethod,
             contractRoom: terms.contractRoom || null,

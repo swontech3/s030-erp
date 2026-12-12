@@ -163,7 +163,9 @@ export function calcTotals(rows: readonly ContractSpaceAmounts[]): ContractTotal
  * 첫달납부액.
  *
  *     월납    월납부액 합계 + 예치금 합계
- *     일시불  (월납부액 합계 × 기간) + 예치금 합계
+ *     일시불  (월납부액 합계 × 유료 개월) + 예치금 합계
+ *
+ * ★ 기간 칸(`periodMonths`)은 **유료 개월**이다. 무상은 그 뒤에 붙고 첫달납부액에 들어가지 않는다.
  *
  * ★ 월납부액은 **부가세 포함**이다(`ContractTotals.monthlyPayment`).
  */
@@ -183,24 +185,27 @@ export function calcFirstPayment(args: {
     );
   }
 
+  // 무상 검사는 위에서 끝났다. 값은 금액에 들어가지 않는다 — 무상은 유료 기간 뒤에 붙는다.
+  void freeMonths;
+
   if (paymentMethod === PAYMENT_METHOD.MONTHLY) {
     /*
-     * ★★ 첫 달이 무상이면 **예치금뿐**이다. 무상 달에는 받을 돈이 없다.
-     *    여기에 월납부액을 더하면 「무상인데 첫 달에 돈을 받는」 계약서가 나온다.
+     * ★★ 무상은 유료 기간 **뒤**에 붙는다(대표 결정 2026-12-12). 첫 달은 언제나 유료라
+     *    무상이 있어도 월납부액 + 예치금이다.
      */
-    return freeMonths > 0 ? totals.deposit : totals.monthlyPayment + totals.deposit;
+    return totals.monthlyPayment + totals.deposit;
   }
 
   requirePeriod(periodMonths);
-  // ★ 일시불은 전 기간을 한 번에 받는다 — 무상 달만큼 빼고 받는다.
-  return totals.monthlyPayment * (periodMonths - freeMonths) + totals.deposit;
+  // ★ 일시불은 유료 기간을 한 번에 받는다. 기간 칸(periodMonths)이 곧 유료 개월이다.
+  return totals.monthlyPayment * periodMonths + totals.deposit;
 }
 
 /**
  * 무상 개월수 검사 — **화면과 서버가 같은 규칙을 본다**.
  *
- * ★★ 무상은 **계약 개월수보다 작아야 한다.** 같거나 크면 계약 전체가 무상이고,
- *    그건 이용계약이 아니라 다른 것이다. 일시불에서는 청구액이 0 이나 음수가 된다.
+ * ★★ 무상은 **유료 개월수(기간 칸)보다 작아야 한다.** 무상은 유료 기간이 끝난 뒤에
+ *    붙는다(대표 결정 2026-12-12). 유료보다 무상이 길면 이용계약이 아니라 다른 것이다.
  *
  * ★ 무상이 0 이면 기간을 보지 않는다. 화면이 기간을 아직 안 적은 상태(0)에서도
  *   월납 첫달납부액을 계속 부르기 때문이다 — 거기서 던지면 입력 도중에 화면이 죽는다.
@@ -218,6 +223,27 @@ export function requireFreeMonths(freeMonths: number | undefined, periodMonths: 
   return value;
 }
 
+/**
+ * 유료 기간이 끝나는 날(`YYYY-MM-DD`).
+ *
+ * ★ 무상은 유료 기간 **뒤**에 붙는다(대표 결정 2026-12-12). 저장된 `end_date` 는
+ *   무상까지 더한 끝날이다(시작일 + (유료 + 무상)개월 − 1일). 유료 끝날은
+ *   `calcEndDate(시작일, 유료)` 다.
+ *
+ * 무상이 0 이면 저장된 끝날(`endIso`)을 그대로 돌려준다 — 옛 계약 자료가 계산과
+ * 하루라도 어긋나도 지금 동작이 바뀌지 않게 한다.
+ */
+export function paidEndDay(
+  startIso: string,
+  periodMonths: number,
+  freeMonths: number,
+  endIso: string,
+): string {
+  if (!(freeMonths > 0)) return endIso;
+  const start = new Date(`${startIso.slice(0, 10)}T00:00:00Z`);
+  return calcEndDate(start, periodMonths).toISOString().slice(0, 10);
+}
+
 function requirePeriod(periodMonths: number): number {
   if (!Number.isInteger(periodMonths) || periodMonths < 1) {
     throw new RangeError(`periodMonths 는 1 이상의 정수여야 한다: ${periodMonths}`);
@@ -227,6 +253,8 @@ function requirePeriod(periodMonths: number): number {
 
 /**
  * 종료일 = 시작일 + 기간(월) − 1일.
+ *
+ * ★ 계약의 끝날(`end_date`)은 기간에 **유료 + 무상** 개월을 넣어 부른다. 유료 끝날은 `paidEndDay`.
  *
  * ★ **말일 처리 — 그 달의 말일로 맞춘다.**
  * 1월 31일 + 1개월은 2월 31일이 없으므로 2월 28일로 맞춘 뒤 하루를 빼 2월 27일이다.

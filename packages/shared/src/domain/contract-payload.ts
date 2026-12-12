@@ -172,7 +172,11 @@ export function buildContractWrite(input: ContractInput): ContractWrite {
   });
   // ★ 월납은 기간을 안 봐서 calcFirstPayment 가 기간을 검사하지 않는다.
   //   종료일은 어느 납부방법이든 필요하므로 여기서 걸린다(기간 0 이면 던진다).
-  const endDate = calcEndDate(input.startDate, input.periodMonths);
+  //   ★ 무상은 유상 기간 뒤에 붙는다(대표 결정 2026-12-12) — 종료일 = 시작일 + 유상 + 무상.
+  const endDate = calcEndDate(
+    input.startDate,
+    input.periodMonths + requireFreeMonths(input.freeMonths, input.periodMonths),
+  );
 
   return {
     contract: {

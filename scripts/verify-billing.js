@@ -12,7 +12,7 @@
  * ★ **넣은 것은 전부 지운다.** 개발계 공용 DB 라 흔적을 남기지 않는다.
  *   청구서·수납·정산은 계약에서 CASCADE 되지 않으므로 순서대로 지운다.
  *
- * 사용: node --experimental-strip-types scripts/verify-billing.js
+ * 사용: npm run verify:billing
  */
 import Fastify from 'fastify';
 import { randomUUID } from 'node:crypto';
@@ -566,51 +566,68 @@ const json = (res) => {
       }
     }
 
-    /* ═══ 14. ★ 무상 1개월 · 12개월 월납 ═══════════════════════════════════ */
-    console.log('\n14. ★ 무상 1개월 · 12개월 월납');
+    /* ═══ 14. ★ 유료 12개월 + 무상 1개월 월납 ═══════════════════════════════
+       ★ 무상은 유료 기간 **뒤**에 붙는다(대표 결정 2026-12-12). 기간 칸(periodMonths)은
+         유료 개월이다 — 청구서는 유료 12장 + 무상 1장 = 13장이고, 마지막 장이 무상이다.
+         종료일 = 2026-03-15 + (12 + 1)개월 − 1일 = 2027-04-14. */
+    console.log('\n14. ★ 유료 12개월 + 무상 1개월 월납');
     {
       const { body } = await createContract({ freeMonths: 1, periodMonths: 12 });
       const invs = await invoicesOf(body.contractId);
 
-      check('장수는 그대로 12장이다', invs.length === 12, `${invs.length}장`);
+      check('장수는 유료 12 + 무상 1 = 13장이다', invs.length === 13, `${invs.length}장`);
       check(
-        '★ 첫 장이 0원 납부완료(E)다',
-        invs[0]?.totalAmount === 0 && invs[0]?.status === 'E',
+        '★ 첫 장은 유료 달이다 — 550,000 납부완료(E) (선납)',
+        invs[0]?.totalAmount === 550_000 && invs[0]?.status === 'E',
         `${invs[0]?.totalAmount}원 / ${invs[0]?.status}`,
       );
       check(
-        '★ 둘째 장(첫 유료 달)은 납부대기(P)이고 만액이다',
-        invs[1]?.status === 'P' && invs[1]?.totalAmount === 550_000,
-        `${invs[1]?.status} / ${invs[1]?.totalAmount}`,
+        '★ 2~12번째 장은 납부대기(P) 만액 · 13번째 장(무상 달 2027-03)은 0원 납부완료(E)다',
+        invs.slice(1, 12).every((i) => i.status === 'P' && i.totalAmount === 550_000) &&
+          invs[12]?.yearMonth === '2027-03' &&
+          invs[12]?.status === 'E' &&
+          invs[12]?.totalAmount === 0,
+        JSON.stringify(invs.map((i) => [i.yearMonth, i.status, i.totalAmount])),
       );
 
       const first = json(await op.inject({ method: 'GET', url: `/invoices/${invs[0].invoiceId}` }));
-      check('★ 수납이 한 건도 안 생겼다', first.payments?.length === 0, JSON.stringify(first.payments));
       check(
-        '★ 무상 줄이 남아 있고 단가는 그대로다 — 얼마짜리를 무상으로 줬는지가 남는다',
-        first.lines?.[0]?.isFree === true &&
-          first.lines?.[0]?.unitPrice === 500_000 &&
-          first.lines?.[0]?.totalAmount === 0,
-        JSON.stringify(first.lines?.[0]),
+        '★ 첫 장에 수납이 1건 붙어 있다 — 무상이 있어도 첫 달은 선납이다',
+        first.payments?.length === 1 && first.payments?.[0]?.amount === 550_000,
+        JSON.stringify(first.payments),
       );
 
-      const second = json(await op.inject({ method: 'GET', url: `/invoices/${invs[1].invoiceId}` }));
+      const last = json(await op.inject({ method: 'GET', url: `/invoices/${invs[12]?.invoiceId}` }));
+      check(
+        '★ 무상 줄이 남아 있고 단가는 그대로다 — 얼마짜리를 무상으로 줬는지가 남는다 · 수납 없음',
+        last.lines?.[0]?.isFree === true &&
+          last.lines?.[0]?.unitPrice === 500_000 &&
+          last.lines?.[0]?.totalAmount === 0 &&
+          last.payments?.length === 0,
+        JSON.stringify({ line: last.lines?.[0], payments: last.payments }),
+      );
+
       check(
         '유료 달의 줄에는 무상 표시가 없다',
-        second.lines?.[0]?.isFree === false,
-        String(second.lines?.[0]?.isFree),
+        first.lines?.[0]?.isFree === false,
+        String(first.lines?.[0]?.isFree),
       );
 
       const k = await asOperator((c) =>
         c.query(
-          `SELECT free_months, first_payment FROM public.tb_s080_contracts WHERE contract_id = $1`,
+          `SELECT free_months, first_payment, to_char(end_date, 'YYYY-MM-DD') AS end_day
+             FROM public.tb_s080_contracts WHERE contract_id = $1`,
           [body.contractId],
         ),
       );
-      check('무상 개월수가 계약에 저장됐다', k.rows[0]?.free_months === 1, String(k.rows[0]?.free_months));
       check(
-        '★ 첫달납부액이 예치금(100,000)만으로 바뀌었다',
-        k.rows[0]?.first_payment === 100_000,
+        '무상 개월수가 계약에 저장됐고 종료일이 무상까지 더한 2027-04-14 다',
+        k.rows[0]?.free_months === 1 && k.rows[0]?.end_day === '2027-04-14',
+        `${k.rows[0]?.free_months} / ${k.rows[0]?.end_day}`,
+      );
+      check(
+        '★ 첫달납부액 = 예치금 + 월납부액 = 650,000 (무상이 있어도 같다)',
+        k.rows[0]?.first_payment === 650_000,
         String(k.rows[0]?.first_payment),
       );
     }
@@ -639,23 +656,29 @@ const json = (res) => {
     }
 
     /* ═══ 16. 일시불 + 무상 ═══════════════════════════════════════════════ */
-    console.log('\n16. 일시불 + 무상 1개월');
+    // ★ 기간 칸은 유료 개월이다 — 유료 12 를 다 받고, 무상 1개월은 그 뒤에 붙는다(2026-12-12).
+    console.log('\n16. 일시불 유료 12개월 + 무상 1개월');
     {
       const { body } = await createContract({ paymentMethod: 'C', periodMonths: 12, freeMonths: 1 });
       const invs = await invoicesOf(body.contractId);
       check('1장이다', invs.length === 1, `${invs.length}장`);
-      check('★ (12 − 1) × 월액이다', invs[0]?.totalAmount === 550_000 * 11, String(invs[0]?.totalAmount));
+      check('★ 유료 12 × 월액이다 (무상분을 빼지 않는다)', invs[0]?.totalAmount === 550_000 * 12, String(invs[0]?.totalAmount));
       const only = json(await op.inject({ method: 'GET', url: `/invoices/${invs[0].invoiceId}` }));
       check(
-        '줄의 수량이 11(청구하는 개월수)이다',
-        only.lines?.[0]?.quantity === 11,
+        '줄의 수량이 12(유료 개월수)다',
+        only.lines?.[0]?.quantity === 12,
         String(only.lines?.[0]?.quantity),
       );
       check('그 1장은 납부완료이고 수납이 붙는다', invs[0]?.status === 'E' && only.payments?.length === 1);
     }
 
     /* ═══ 17. ★★ 중도 해지 환수 — 지시서의 실제 사례 ═════════════════════ */
-    console.log('\n17. ★★ 중도 해지 환수 (기준가 300,000 · 계약가 270,000 · 무상 1 · 3개월)');
+    /*
+     * ★ 유료 3개월(3~5월) + 무상 1개월(6월). 유료 종료일 2026-05-31 앞인 5/15 에 끝내므로
+     *   중도해지다 — 무상은 제공하지 않고(무상 환수 0, 6월 무상 장 취소), 실이용료는
+     *   시작일부터 센다(2026-12-12).
+     */
+    console.log('\n17. ★★ 중도 해지 환수 (기준가 300,000 · 계약가 270,000 · 유료 3 + 무상 1)');
     {
       const space = nextSpace();
       const res = await op.inject({
@@ -690,8 +713,8 @@ const json = (res) => {
 
       const before = await invoicesOf(body.contractId);
       check(
-        '청구서 3장 — 3월 0원 · 4·5월 297,000',
-        JSON.stringify(before.map((i) => i.totalAmount)) === JSON.stringify([0, 297_000, 297_000]),
+        '청구서 4장 — 3·4·5월 297,000 · 6월(무상) 0원',
+        JSON.stringify(before.map((i) => i.totalAmount)) === JSON.stringify([297_000, 297_000, 297_000, 0]),
         JSON.stringify(before.map((i) => i.totalAmount)),
       );
 
@@ -715,42 +738,43 @@ const json = (res) => {
         String(st.rows[0]?.discount_clawback),
       );
       check(
-        '★ 무상 환수 297,000 — 계약가 270,000 + 부가세 27,000',
-        st.rows[0]?.free_clawback === 297_000,
+        '★ 무상 환수 0 — 유료 기간 안에 나가면 무상은 처음부터 주지 않은 것이다',
+        st.rows[0]?.free_clawback === 0,
         String(st.rows[0]?.free_clawback),
       );
       check(
-        '★ 실이용료에 무상 달이 안 들어갔다 — 유료 1달 297,000 + 5월 일할 143,710',
-        st.rows[0]?.usage_charge === 440_710,
+        '★ 실이용료는 시작일부터 센다 — 3·4월 297,000 × 2 + 5월 일할 143,710 = 737,710',
+        st.rows[0]?.usage_charge === 737_710,
         String(st.rows[0]?.usage_charge),
       );
       check(
-        // ★ −819,677 에서 10원 미만을 버린다(2026-09-26). 고객이 더 내는 쪽(−819,680)으로 버리지 않는다.
-        '★ 순정산금 = −실이용료 − 환수 합계 = −819,677 → 절사 −819,670 (추가청구)',
-        st.rows[0]?.net_amount === -819_670 && st.rows[0]?.settle_type === 'charge',
+        // ★ −522,677 에서 10원 미만을 버린다(2026-09-26). 고객이 더 내는 쪽(−522,680)으로 버리지 않는다.
+        '★ 순정산금 = (수납 297,000 − 실이용료 737,710) − 할인 환수 81,967 = −522,677 → 절사 −522,670 (추가청구)',
+        st.rows[0]?.net_amount === -522_670 && st.rows[0]?.settle_type === 'charge',
         `${st.rows[0]?.net_amount} ${st.rows[0]?.settle_type}`,
       );
 
       const after = await invoicesOf(body.contractId);
       check(
-        '★ 환수는 청구서를 건드리지 않는다 — 3·4월 그대로, 5월만 일할',
-        after[0]?.totalAmount === 0 &&
+        '★ 환수는 청구서를 건드리지 않는다 — 3·4월 그대로, 5월만 일할, 6월 무상 장은 취소(C)',
+        after[0]?.totalAmount === 297_000 &&
           after[1]?.totalAmount === 297_000 &&
-          after[2]?.totalAmount === 143_710,
-        JSON.stringify(after.map((i) => i.totalAmount)),
+          after[2]?.totalAmount === 143_710 &&
+          after[3]?.status === 'C',
+        JSON.stringify(after.map((i) => [i.yearMonth, i.status, i.totalAmount])),
       );
     }
 
-    /* ═══ 17-2. ★★★ 불변식 — 무상 달만 쓰고 나가면 환수 합계가 기준가다 ═══ */
-    console.log('\n17-2. ★★★ 불변식 — 무상 달만 쓰고 나가면 환수 합계 = 기준가');
+    /* ═══ 17-2. ★★★ 불변식 — 첫 달만 쓰고 나가면 실이용료 + 할인 환수가 기준가다 ═══ */
+    console.log('\n17-2. ★★★ 불변식 — 첫 달만 쓰고 나가면 실이용료 + 할인 환수 = 기준가');
     {
       /*
-       * 무상 1개월 계약을 **그 달 말일**에 끝낸다. 사용 기간이 정확히 1개월이라
+       * 유료 3 + 무상 1 계약을 **첫 달 말일**에 끝낸다. 사용 기간이 정확히 1개월이라
+       *   실이용료  = 270,000 × 1           = 270,000
        *   할인 환수 = (300,000 − 270,000) × 1 = 30,000
-       *   무상 환수 = 270,000 × 1           = 270,000
-       * 둘을 합치면 **기준가 300,000**(+부가세 30,000)이다. 중도 해지하면 「깎아 준
-       * 것도 공짜로 준 것도 없던 일」이 된다는 규칙이 이 한 줄로 드러난다.
-       * 한쪽만 틀리면 바로 깨진다.
+       *   무상 환수 = 0 — 무상은 유료 기간 뒤에 붙고, 중도 해지하면 주지 않는다(2026-12-12)
+       * 실이용료와 할인 환수를 합치면 **기준가 300,000**(+부가세 30,000)이다. 중도 해지하면
+       * 「깎아 준 것이 없던 일」이 된다는 규칙이 이 한 줄로 드러난다. 한쪽만 틀리면 바로 깨진다.
        */
       const space = nextSpace();
       const res = await op.inject({
@@ -785,7 +809,7 @@ const json = (res) => {
       await op.inject({
         method: 'POST',
         url: `/contracts/${body.contractId}/status`,
-        payload: { to: 'terminated', terminatedDate: '2026-03-31', terminationReason: '무상 달 해지' },
+        payload: { to: 'terminated', terminatedDate: '2026-03-31', terminationReason: '첫 달 해지' },
       });
 
       const st = await asOperator((c) =>
@@ -801,43 +825,56 @@ const json = (res) => {
         String(st.rows[0]?.discount_clawback),
       );
       check(
-        '무상 환수 297,000 (270,000 + 부가세 27,000)',
-        st.rows[0]?.free_clawback === 297_000,
+        '무상 환수 0 — 중도 해지라 무상은 주지 않았다',
+        st.rows[0]?.free_clawback === 0,
         String(st.rows[0]?.free_clawback),
       );
       check(
-        '★★★ 합치면 기준가 + 부가세 = 330,000',
-        st.rows[0]?.discount_clawback + st.rows[0]?.free_clawback === 300_000 + 30_000,
-        `${st.rows[0]?.discount_clawback} + ${st.rows[0]?.free_clawback}`,
+        '★★★ 실이용료 + 할인 환수 = 기준가 + 부가세 = 330,000',
+        st.rows[0]?.usage_charge + st.rows[0]?.discount_clawback === 300_000 + 30_000,
+        `${st.rows[0]?.usage_charge} + ${st.rows[0]?.discount_clawback}`,
       );
       check(
-        '★ 그 달은 무상이라 실이용료가 0 이다 — 환수로만 받는다(이중 아님)',
-        st.rows[0]?.usage_charge === 0,
+        '★ 첫 달은 유료라 실이용료가 297,000 이다 (270,000 + 부가세 27,000)',
+        st.rows[0]?.usage_charge === 297_000,
         String(st.rows[0]?.usage_charge),
       );
     }
 
-    /* ═══ 18. ★ 기간 만료로 끝내면 환수가 없다 ═══════════════════════════ */
-    console.log('\n18. ★ 기간 만료 종료 — 환수 0');
+    /* ═══ 18. ★ 유료 기간을 다 채우고 끝내면 만기다 — 환수가 없다 ═══════════ */
+    console.log('\n18. ★ 유료 종료일에 종료 — 만기 취급, 환수 0');
     {
       const { body } = await createContract({ periodMonths: 3, freeMonths: 1, startDate: '2026-03-01' });
       const res = await op.inject({
         method: 'POST',
         url: `/contracts/${body.contractId}/status`,
-        // 2026-03-01 + 3개월 − 1일 = 2026-05-31
+        /*
+         * 유료 종료일 = 2026-03-01 + 3개월 − 1일 = 2026-05-31. 계약 종료일은 무상까지 더한
+         * 2026-06-30 이다. 유료 종료일 이후에 끝내면 중도해지가 아니라 만기다(2026-12-12) —
+         * 정산·환수는 없고, 해지일 뒤에 시작하는 무상 장(6월)만 취소한다.
+         */
         payload: { to: 'terminated', terminatedDate: '2026-05-31', terminationReason: '기간 만료' },
       });
-      check('청구 처리 결과가 untouched 다', json(res).billing === 'untouched', String(json(res).billing));
+      check('청구 처리 결과가 free_tail 이다', json(res).billing === 'free_tail', String(json(res).billing));
       const st = await asOperator((c) =>
         c.query(`SELECT count(*)::int n FROM public.tb_s080_settlements WHERE contract_id = $1`, [
           body.contractId,
         ]),
       );
       check('★ 정산도 환수도 기록하지 않았다', st.rows[0].n === 0, `${st.rows[0].n}줄`);
+      const invs = await invoicesOf(body.contractId);
+      check(
+        '★ 6월 무상 장만 취소(C)됐고 3·4·5월 유료 장은 그대로다',
+        invs.length === 4 &&
+          invs[3]?.yearMonth === '2026-06' &&
+          invs[3]?.status === 'C' &&
+          invs.slice(0, 3).every((i) => i.status !== 'C' && i.totalAmount === 550_000),
+        JSON.stringify(invs.map((i) => [i.yearMonth, i.status, i.totalAmount])),
+      );
     }
 
-    /* ═══ 19. ★ 무상이 기간 이상이면 막힌다 ══════════════════════════════ */
-    console.log('\n19. ★ 무상 >= 기간');
+    /* ═══ 19. ★ 무상이 유료 기간 이상이면 막힌다 ═════════════════════════ */
+    console.log('\n19. ★ 무상 >= 유료 기간');
     {
       const { res } = await createContract({ periodMonths: 3, freeMonths: 3 });
       check('400 으로 막힌다', res.statusCode === 400, `${res.statusCode} ${res.body}`);
@@ -1067,7 +1104,12 @@ const json = (res) => {
       });
       const ok = await op.inject({
         method: 'POST', url: `/contracts/${b.contractId}/settlement/process`,
-        payload: { paidOn: '2026-09-26', amount: -719_677, payMethod: 'B' },
+        /*
+         * ★ 유료 3 + 무상 1 · 8/15 중도해지(2026-12-12 규칙) — 첫 장 선납 297,000,
+         *   실이용료 297,000 × 2 + 8월 일할 143,710 = 737,710, 할인 환수 81,967, 무상 환수 0.
+         *   100,000 + (297,000 − 737,710) − 81,967 = −422,677 → 절사 −422,670.
+         */
+        payload: { paidOn: '2026-09-26', amount: -422_670, payMethod: 'B' },
       });
       check('추가청구 정산은 계좌 없이 처리된다', ok.statusCode === 200, ok.body);
       check('★ 예치금 — 받음 뒤 차감 100,000 · 반환 없음', kinds(await depositsOf(b.contractId)) === 'receive:100000,deduct:100000');
@@ -1085,8 +1127,12 @@ const json = (res) => {
         spaces: [spaceOf(nextSpace(), { deposit: 500_000, monthlyFee: 400_000 })],
       });
 
+      /* ★ 목록 조건은 납부기한 기간(dueFrom ~ dueTo, 둘 다 필수 · 8f61b96). 그 달 청구서의 납부기한은
+           그 달 안(`billingDueDate`)이라 그 달 1일 ~ 말일로 부른다. */
       const listOf = async (ym) => {
-        const res = json(await op.inject({ method: 'GET', url: `/billing/invoices?yearMonth=${ym}` }));
+        const [y, m] = ym.split('-').map(Number);
+        const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+        const res = json(await op.inject({ method: 'GET', url: `/billing/invoices?dueFrom=${ym}-01&dueTo=${ym}-${last}` }));
         return (res.invoices ?? []).find((i) => i.contractId === b.contractId);
       };
 

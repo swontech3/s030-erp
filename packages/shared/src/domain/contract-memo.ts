@@ -62,15 +62,18 @@ export function discountLabel(standardFee: number, monthlyFee: number): string {
 /**
  * 무상 개월 문구. 무상이 없으면 빈 문자열이다.
  *
- * ★★ **이 줄이 무상 환수의 근거다.** 전대차계약서에 무상 환수를 직접 말하는 조항이
+ * ★★ **이 줄이 무상 조건의 근거다.** 전대차계약서에 무상을 직접 말하는 조항이
  *    없어서(할인 환수는 제8조 3항), 정산서의 「무상 환수」는 이 특기사항을 근거로
  *    가리킨다(`FREE_CLAWBACK_BASIS`). 문구를 고치면 그 근거가 같이 바뀐다.
  * ★ 개월수만 다르고 문장은 고정이다 — 계약서에 그대로 인쇄된다.
+ * ★ 2026-12-12 무상이 유상 기간 **뒤로** 옮겨지며 문장이 바뀌었다(대표 결정). 옛 문장
+ *   (「… 계약만료일 이전 중도 해지 시 …」)도 머리가 같아 `FREE_LINE` 에 걸리므로, 옛 메모를
+ *   다시 열면 그 줄이 새 문장으로 바뀐다.
  */
 export function freeLabel(freeMonths: number): string {
   const months = Math.floor(freeMonths || 0);
   if (months <= 0) return '';
-  return `무상 ${months}개월 제공 — 계약만료일 이전 중도 해지 시 무상 기간의 이용료를 정산 시 반환한다`;
+  return `무상 ${months}개월 제공 — 계약기간 만료 후 ${months}개월을 무상으로 이용한다. 계약만료일 전에 중도 해지하면 무상 기간은 제공하지 않는다`;
 }
 
 /**

@@ -11,6 +11,7 @@ import {
   formatWon,
   memoLabel,
   periodLabel,
+  periodMonthsText,
   planSummaryLabel,
   roomNamesLabel,
   signDateLabel,
@@ -94,13 +95,22 @@ describe('날짜 — 자리마다 형식이 다르다', () => {
   });
 
   /*
-   * ★ 무상 개월수는 **계약서에 찍힌다.** 「12개월인데 1개월은 무상」이 계약 내용이고,
+   * ★ 무상 개월수는 **계약서에 찍힌다.** 「유상 12개월 뒤에 무상 1개월」이 계약 내용이고,
    *   적지 않으면 나중에 입주사와 우리가 서로 다른 것을 기억한다.
+   * ★ 무상은 유상 기간 뒤에 붙는다(대표 결정 2026-12-12) — 종료일은 무상까지 포함한 끝이다.
    */
-  it('★ 무상이 있으면 괄호 안에 함께 적는다', () => {
-    expect(periodLabel('2026-01-15', '2027-01-14', 12, 1)).toBe(
-      '2026.01.15 ~ 2027.01.14 (12개월, 무상 1개월)',
+  it('★ 무상이 있으면 「유상 + 무상(총)」으로 적는다', () => {
+    expect(periodLabel('2026-01-15', '2027-02-14', 12, 1)).toBe(
+      '2026.01.15 ~ 2027.02.14 (12개월 + 무상 1개월(총 13개월))',
     );
+  });
+
+  it('periodMonthsText — 무상이 있으면 총 개월수까지, 없으면 개월수만', () => {
+    expect(periodMonthsText(12, 1)).toBe('12개월 + 무상 1개월(총 13개월)');
+    expect(periodMonthsText(24, 3)).toBe('24개월 + 무상 3개월(총 27개월)');
+    expect(periodMonthsText(12, 0)).toBe('12개월');
+    expect(periodMonthsText(12)).toBe('12개월');
+    expect(periodMonthsText(12, null)).toBe('12개월');
   });
 
   it('무상이 0 이거나 없으면 예전 그대로다', () => {
