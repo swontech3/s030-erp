@@ -190,28 +190,29 @@ export function SettlementDocument({ s, onClose }: { s: Settlement; onClose: () 
               <Row th={dir.label} td={dir.kind === 'none' ? '0원' : wonText(dir.amount)} wide strong />
             </div>
 
-            <Section>{dir.kind === 'charge' ? '입금 계좌' : '환불 계좌'}</Section>
-            <div className={docStyles.table} data-doc-table="1">
-              {dir.kind === 'charge' ? (
-                // ★ 추가로 받을 금액이면 **우리 입금 계좌** — 계약서에 찍힌 그 계좌다.
-                <Row
-                  th="입금 계좌"
-                  td={
-                    depositAccount === undefined
-                      ? ''
-                      : depositAccount
-                        ? `${depositAccount.account}  (예금주 ${depositAccount.holder})`
-                        : DEPOSIT_ACCOUNT_MISSING
-                  }
-                  wide
-                />
-              ) : s.refund ? (
-                <Row th="환불 계좌" td={`${s.refund.bank} ${s.refund.account}  (예금주 ${s.refund.holder})`} wide />
-              ) : (
-                // ★ 계좌를 지어내지 않는다 — 처리 전이라 비어 있으면 기입선을 그린다.
-                <Row th="환불 계좌" td="" wide />
-              )}
-            </div>
+            {/*
+              ★ 2026-12-12 디자인 — 「환불 계좌」 칸은 싣지 않는다(계좌는 정산 처리 창 비고에 적는다 · 비고도 싣지 않는다).
+                 환불 · 주고받을 금액 없음이면 이 묶음이 통째로 빠져 「정산」 표 다음이 바로 발행일이다.
+              ★ 추가로 받을 금액이면 **우리 입금 계좌** — 계약서에 찍힌 그 계좌다(그대로).
+            */}
+            {dir.kind === 'charge' ? (
+              <>
+                <Section>입금 계좌</Section>
+                <div className={docStyles.table} data-doc-table="1">
+                  <Row
+                    th="입금 계좌"
+                    td={
+                      depositAccount === undefined
+                        ? ''
+                        : depositAccount
+                          ? `${depositAccount.account}  (예금주 ${depositAccount.holder})`
+                          : DEPOSIT_ACCOUNT_MISSING
+                    }
+                    wide
+                  />
+                </div>
+              </>
+            ) : null}
 
             <p className={styles.docFoot}>
               발행일 {dotDate(localTodayIso())}
