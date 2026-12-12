@@ -54,9 +54,14 @@ export const BTN_XS = { height: 30, padding: '0 10px', fontSize: 'var(--text-mic
  * ★ 2026-11-25 입주관리 일관성 — 표는 공통 Table(머리글 색 · 줄 선은 그 부품). 칸 폭은 전의 grid-template-columns 값 그대로(cols).
  *   청구 · 수납 탭(왼쪽 60%)은 칸 사이 8 · 좌우 10 을 그대로 둔다(.gridTight) — 1500px 창에서 넘치지 않게 잰 값이다.
  */
+/*
+ * ★ 2026-12-12 디자인 — 납부기한 74 → 88px. 가운데 정렬한 「2026.12.31」(13px · 약 70.5px)과 오른쪽 정렬한 청구액 사이가
+ *   74px 에서는 약 9.8px 라 붙어 보였다 → 88px 이면 16px 이상. 늘어난 14px 은 늘었다 줄었다 하는 칸이 내준다
+ *   (입주사 칸 · 청구 월 모드는 항목 칸 — 대표 정함). 1440 · 사이드바 펼침에서 왼쪽 목록(약 657px) ≥ 최소 650px.
+ */
 const SPLIT_COLS = {
-  month: 'minmax(88px, 1.2fr) minmax(96px, 1fr) 104px 74px 74px 140px',
-  company: '56px minmax(96px, 1fr) 104px 74px 74px 140px',
+  month: 'minmax(88px, 1.2fr) minmax(96px, 1fr) 104px 88px 74px 140px',
+  company: '56px minmax(96px, 1fr) 104px 88px 74px 140px',
 } as const;
 const READONLY_COLS = {
   month: 'minmax(150px, 1.3fr) minmax(140px, 1.2fr) minmax(120px, 0.9fr) 84px 92px',
@@ -74,13 +79,14 @@ export function BillingTable({ items, mode, asOf, readOnly = false, selectedId =
             액션 칸은 없다(줄을 누르면 오른쪽 상세). 계약의 값 셋(예치금 · 이용 시작일 · 이용 종료일)은
             1500px 창에서 넘쳐 오른쪽 상세 머리로 옮겼다(엑셀에는 그대로 있다).
         */}
+        {/* ★ 2026-12-12 디자인 — 머리글 여섯 개 모두 가운데(본문 정렬은 칸마다 따로) */}
         <TableHead sticky className={styles.gridTight}>
-          <span>{mode === 'month' ? '입주사' : '청구 월'}</span>
-          <span>항목</span>
-          <span className={styles.right}>청구액</span>
-          <span>납부기한</span>
-          <span>납부일</span>
-          <span>상태</span>
+          <span className={styles.center}>{mode === 'month' ? '입주사' : '청구 월'}</span>
+          <span className={styles.center}>항목</span>
+          <span className={styles.center}>청구액</span>
+          <span className={styles.center}>납부기한</span>
+          <span className={styles.center}>납부일</span>
+          <span className={styles.center}>상태</span>
         </TableHead>
 
         {items.map((item) => {
@@ -113,8 +119,11 @@ export function BillingTable({ items, mode, asOf, readOnly = false, selectedId =
                   <span className={styles.amount}>{won(item.totalAmount)}</span>
                 )}
               </span>
-              <span className={`${styles.mono} ${styles.sDate}`}>{dotDate(item.dueDate)}</span>
-              <span className={`${styles.mono} ${styles.sDate}`}>{item.lastPaidOn ? dotDate(item.lastPaidOn) : ''}</span>
+              {/* ★ 2026-12-12 디자인 — 납부기한 · 납부일 본문 가운데 */}
+              <span className={`${styles.mono} ${styles.sDate} ${styles.center}`}>{dotDate(item.dueDate)}</span>
+              <span className={`${styles.mono} ${styles.sDate} ${styles.center}`}>
+                {item.lastPaidOn ? dotDate(item.lastPaidOn) : ''}
+              </span>
               <span className={styles.stCell}>
                 <span className={`${styles.badge} ${styles[`st_${st}`]}`}>{STATUS_LABEL[st]}</span>
                 {item.terminated ? <span className={styles.endMark}>해지</span> : null}
