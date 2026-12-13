@@ -734,7 +734,7 @@ function SpacePanel({
                 <span>호실상태</span>
                 <span className={tableCell.center}>주소제공</span>
                 <span className={tableCell.right}>월임대료</span>
-                <span className={tableCell.right}>보증금</span>
+                <span className={tableCell.right}>예치금</span>
                 <span className={tableCell.center}>사용</span>
                 {/*
                   ★★★ 계약 수를 적는 칸은 **없다**(결정 2026-10-03). 호실 관리는
