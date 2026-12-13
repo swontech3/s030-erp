@@ -7,13 +7,21 @@
  * ★ 로고는 **랜딩(`/`)으로 간다**(2026-10-01). 전에는 `/inquiry` 였는데, 목록 화면에서
  *   누르면 같은 화면이라 **아무 일도 안 일어나는 것처럼 보였다.** 공개 영역의 로고는
  *   랜딩으로 가는 것이 통례이고, 랜딩 머리의 로고도 랜딩 맨 위(`#top`)로 간다.
+ * ★ `wide` — 본문만 1120px(머리 · 푸터는 800px 그대로). 문의하기 두 칸 배치가 쓴다(2026-12-13).
+ *   목록 · 글 보기는 넘기지 않으므로 전과 같다.
  */
 import Link from 'next/link';
 import { Icon } from '@/components/ds';
 import styles from './inquiry.module.css';
 import { TEL_HREF, TEL_LABEL } from './inquiry-model';
 
-export function PublicShell({ children }: { children: React.ReactNode }) {
+export function PublicShell({
+  children,
+  wide = false,
+}: {
+  children: React.ReactNode;
+  wide?: boolean;
+}) {
   return (
     <div className={styles.page}>
       <header className={styles.head}>
@@ -34,7 +42,7 @@ export function PublicShell({ children }: { children: React.ReactNode }) {
         </div>
       </header>
 
-      <main className={styles.main}>{children}</main>
+      <main className={wide ? `${styles.main} ${styles.mainWide}` : styles.main}>{children}</main>
 
       <footer className={styles.foot}>
         <div className={styles.footIn}>

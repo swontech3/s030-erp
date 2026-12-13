@@ -210,12 +210,17 @@ export function InquiryForm() {
         </div>
       ) : null}
 
+      {/*
+        ★ 두 칸(768 이상, 2026-12-13) — 왼쪽 문의 내용 · 오른쪽 연락처. 칸 자리는 css 가 정한다.
+          글 순서는 그대로 두어 768 미만에서는 전처럼 연락처 → 문의 내용으로 쌓인다.
+      */}
+      <div className={styles.formCols}>
       {/* ── 연락처 ── */}
-      <div className={`${styles.card} ${styles.sec}`}>
+      <div className={`${styles.card} ${styles.sec} ${styles.colSide}`}>
         <h2 className={styles.secTitle}>연락처</h2>
         <div className={styles.secRule} />
-        <div className={styles.fields}>
-          <label className={styles.field}>
+        <div className={`${styles.fields} ${styles.sideFields}`}>
+          <label className={`${styles.field} ${styles.fName}`}>
             <span className={styles.lab}>
               <span className={styles.reqDot} />
               이름
@@ -231,7 +236,7 @@ export function InquiryForm() {
             {has('name') ? <span className={styles.err}>이름을 입력해 주세요</span> : null}
           </label>
 
-          <label className={styles.field}>
+          <label className={`${styles.field} ${styles.fPhone}`}>
             <span className={styles.lab}>
               연락처
             </span>
@@ -248,7 +253,7 @@ export function InquiryForm() {
             {has('phone') ? <span className={styles.err}>연락처를 확인해 주세요</span> : null}
           </label>
 
-          <label className={styles.field}>
+          <label className={`${styles.field} ${styles.fEmail}`}>
             <span className={styles.lab}>
               이메일
             </span>
@@ -264,7 +269,7 @@ export function InquiryForm() {
             {has('email') ? <span className={styles.err}>이메일 형식을 확인해 주세요</span> : null}
           </label>
 
-          <label className={styles.field}>
+          <label className={`${styles.field} ${styles.fCompany}`}>
             <span className={styles.lab}>
               회사명 <span className={styles.labOpt}>(선택)</span>
             </span>
@@ -279,7 +284,7 @@ export function InquiryForm() {
           </label>
 
           {/* 비밀번호 — 따로 있던 섹션을 연락처 안으로(2026-12-13). 안내 줄은 이름표 괄호로 */}
-          <label className={styles.field}>
+          <label className={`${styles.field} ${styles.fPw}`}>
             <span className={styles.lab}>
               <span className={styles.reqDot} />
               비밀번호 <span className={styles.labNote}>(내 글 · 답변 확인용)</span>
@@ -334,7 +339,7 @@ export function InquiryForm() {
       </div>
 
       {/* ── 문의 내용 ── */}
-      <div className={`${styles.card} ${styles.sec}`}>
+      <div className={`${styles.card} ${styles.sec} ${styles.colMain}`}>
         <h2 className={styles.secTitle}>문의 내용</h2>
         <div className={styles.secRule} />
         <div className={styles.field}>
@@ -385,8 +390,9 @@ export function InquiryForm() {
           </label>
         </div>
       </div>
+      </div>
 
-      <div className={styles.formFoot}>
+      <div className={`${styles.formFoot} ${styles.formFootCenter}`}>
         <Link className={`${styles.btn} ${styles.btnGhost} ${styles.btnXl}`} href="/inquiry">
           취소
         </Link>

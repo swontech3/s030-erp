@@ -147,10 +147,6 @@ export function InquiryList() {
               영업일 1일 내 답변드립니다.
             </p>
           </div>
-          <Link className={`${styles.btn} ${styles.btnPrimary}`} href="/inquiry/new" data-go="write">
-            <Icon name="pencil-line" size={16} />
-            문의하기
-          </Link>
         </div>
 
       {/* 글이 하나도 없으면 검색 카드를 숨긴다 */}
@@ -225,6 +221,14 @@ export function InquiryList() {
           </div>
         </div>
       )}
+
+      {/* [문의하기] — 목록 위 왼쪽, 보통 단추(2026-12-13). 고정 영역 안이라 스크롤해도 손에 있다 */}
+      <div className={styles.listBar}>
+        <Link className={`${styles.btn} ${styles.btnGhost}`} href="/inquiry/new" data-go="write">
+          <Icon name="pencil-line" size={16} />
+          문의하기
+        </Link>
+      </div>
       </div>
 
       {empty ? (
