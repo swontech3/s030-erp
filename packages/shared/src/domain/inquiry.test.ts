@@ -17,6 +17,12 @@ import {
   validateFollowUp,
   validateInquiry,
   type InquiryInput,
+  COOLDOWN_SECONDS,
+  INQUIRY_LIMIT_CATEGORY,
+  NO_CONTACT_DAILY_CODE,
+  noContactDailyLimitOf,
+  spamBlock,
+  spamKeyOf,
 } from './inquiry.ts';
 
 /* ═══════════════════════════════════════════════════════════════════════════
@@ -265,5 +271,71 @@ describe('상수 — 명세와 같은 값인가', () => {
   it('답변은 최대 2회 · 답변자 이름은 고정 문구다', () => {
     expect(MAX_OPERATOR_ANSWERS).toBe(2);
     expect(OPERATOR_DISPLAY_NAME).toBe('에스원비즈 운영담당자');
+  });
+});
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   스팸 제한 — 무엇으로 세나(대표 결정 2026-12-13)
+   연락처 있으면 연락처 숫자 · 없고 이메일 있으면 이메일 · 둘 다 없으면 「없는 글」 전체 합계
+   ═══════════════════════════════════════════════════════════════════════════ */
+describe('spamKeyOf', () => {
+  it('연락처가 있으면 연락처 숫자로 센다 — 이메일이 있어도', () => {
+    expect(spamKeyOf({ phone: '010-2345-6789', email: 'kim@x.co.kr' })).toEqual({ by: 'phone', digits: '01023456789' });
+  });
+
+  it('연락처가 없고 이메일이 있으면 이메일로 센다', () => {
+    expect(spamKeyOf({ phone: '', email: ' kim@x.co.kr ' })).toEqual({ by: 'email', email: 'kim@x.co.kr' });
+  });
+
+  it('둘 다 없으면 「연락처 · 이메일 없는 글」 하나로 묶는다', () => {
+    expect(spamKeyOf({ phone: ' ', email: '' })).toEqual({ by: 'none' });
+  });
+});
+
+describe('noContactDailyLimitOf — 합계 한도는 공통 코드 설명 칸에서 읽는다', () => {
+  const line = (description: string | null) => ({ category: INQUIRY_LIMIT_CATEGORY, code: NO_CONTACT_DAILY_CODE, description });
+
+  it('설명의 숫자를 읽는다', () => {
+    expect(noContactDailyLimitOf([line('20')])).toBe(20);
+    expect(noContactDailyLimitOf([line(' 20 ')])).toBe(20);
+  });
+
+  it('줄이 없거나 숫자가 아니면 null — 소스 기본값은 없다', () => {
+    expect(noContactDailyLimitOf([])).toBeNull();
+    expect(noContactDailyLimitOf([line(null)])).toBeNull();
+    expect(noContactDailyLimitOf([line('')])).toBeNull();
+    expect(noContactDailyLimitOf([line('20건')])).toBeNull();
+    expect(noContactDailyLimitOf([{ ...line('20'), code: 'OTHER' }])).toBeNull();
+  });
+});
+
+describe('spamBlock — 세 경우를 따로 센다', () => {
+  const fresh = { today: 0, secondsSinceLast: null };
+
+  it('연락처 · 이메일은 하루 3건 · 1분 간격(지금 그대로)', () => {
+    for (const key of [{ by: 'phone', digits: '01023456789' }, { by: 'email', email: 'kim@x.co.kr' }] as const) {
+      expect(spamBlock(key, fresh, 20)).toBeNull();
+      expect(spamBlock(key, { today: DAILY_LIMIT - 1, secondsSinceLast: COOLDOWN_SECONDS }, 20)).toBeNull();
+      expect(spamBlock(key, { today: DAILY_LIMIT, secondsSinceLast: 3600 }, 20)).toBe('daily');
+      expect(spamBlock(key, { today: 1, secondsSinceLast: COOLDOWN_SECONDS - 1 }, 20)).toBe('cooldown');
+      // 둘 다 걸리면 하루 한도가 먼저다
+      expect(spamBlock(key, { today: DAILY_LIMIT, secondsSinceLast: 0 }, 20)).toBe('daily');
+    }
+  });
+
+  it('★ 둘 다 없는 글은 합계 한도까지 — 1분 간격은 없다', () => {
+    const none = { by: 'none' } as const;
+    expect(spamBlock(none, { today: 19, secondsSinceLast: 0 }, 20)).toBeNull();
+    expect(spamBlock(none, { today: DAILY_LIMIT, secondsSinceLast: 0 }, 20)).toBeNull();
+    expect(spamBlock(none, { today: 20, secondsSinceLast: 3600 }, 20)).toBe('daily');
+  });
+
+  it('합계 한도는 연락처 · 이메일 제한에 쓰이지 않는다', () => {
+    expect(spamBlock({ by: 'phone', digits: '01023456789' }, { today: 2, secondsSinceLast: null }, 1)).toBeNull();
+    expect(spamBlock({ by: 'email', email: 'kim@x.co.kr' }, { today: 2, secondsSinceLast: null }, 1)).toBeNull();
+  });
+
+  it('합계 한도가 설정되지 않았으면(null) 둘 다 없는 글은 받지 않는다', () => {
+    expect(spamBlock({ by: 'none' }, fresh, null)).toBe('daily');
   });
 });

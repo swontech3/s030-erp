@@ -216,6 +216,59 @@ export async function phoneUsage(
   return { today: rows[0]?.today ?? 0, secondsSinceLast: rows[0]?.since ?? null };
 }
 
+/**
+ * 연락처 없이 이메일만 남긴 손님 — 같은 이메일의 오늘 몇 건 · 직전 등록이 몇 초 전인가(대표 결정 2026-12-13).
+ *
+ * ★ 지운 글은 이메일이 비워져 있어(`purgeInquiry`) 여기서 세지 못한다 — 연락처처럼 남겨 둔 해시가 없다.
+ */
+export async function emailUsage(
+  client: ScopedClient,
+  email: string,
+): Promise<{ today: number; secondsSinceLast: number | null }> {
+  const { rows } = await q<{ today: number; since: number | null }>(
+    client,
+    `SELECT count(*) FILTER (WHERE created_at::date = CURRENT_DATE)::int AS today,
+            EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - max(created_at)))::int AS since
+       FROM public.tb_s080_inquiries
+      WHERE email = $1`,
+    [email],
+  );
+  return { today: rows[0]?.today ?? 0, secondsSinceLast: rows[0]?.since ?? null };
+}
+
+/**
+ * 「연락처 · 이메일 없는 글」 전체의 오늘 몇 건(대표 결정 2026-12-13). 간격은 보지 않는다.
+ *
+ * ★ 지운 글은 `phone_digits` 자리에 해시가 들어 있어 여기서 빠진다(`purgeInquiry`).
+ */
+export async function noContactUsage(
+  client: ScopedClient,
+): Promise<{ today: number; secondsSinceLast: number | null }> {
+  const { rows } = await q<{ today: number }>(
+    client,
+    `SELECT count(*)::int AS today
+       FROM public.tb_s080_inquiries
+      WHERE phone_digits = '' AND email = '' AND created_at::date = CURRENT_DATE`,
+  );
+  return { today: rows[0]?.today ?? 0, secondsSinceLast: null };
+}
+
+/** 문의 등록 제한 공통 코드 줄(`QU_LIMIT`) — 값은 설명 칸이다. */
+export async function listInquiryLimitLines(
+  client: ScopedClient,
+  category: string,
+  useTp: string,
+): Promise<{ category: string; code: string; description: string | null }[]> {
+  const { rows } = await q<{ category: string; code: string; description: string | null }>(
+    client,
+    `SELECT category, code, description
+       FROM public.tb_s080_codes_line
+      WHERE category = $1 AND use_tp = $2 AND is_active`,
+    [category, useTp],
+  );
+  return rows;
+}
+
 export async function insertMessage(
   client: ScopedClient,
   row: {
