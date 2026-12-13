@@ -115,8 +115,9 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export function validateInquiry(input: InquiryInput, typeCodes: readonly string[]): InquiryField[] {
   const bad: InquiryField[] = [];
   if (!input.name.trim()) bad.push('name');
-  if (phoneDigits(input.phone).length < 10) bad.push('phone');
-  if (!EMAIL.test(input.email.trim())) bad.push('email');
+  // ★ 연락처 · 이메일은 필수가 아니다(대표 결정 2026-12-13). 값을 넣었을 때만 형식을 본다.
+  if (input.phone.trim() && phoneDigits(input.phone).length < 10) bad.push('phone');
+  if (input.email.trim() && !EMAIL.test(input.email.trim())) bad.push('email');
   if (!typeCodes.includes(input.type)) bad.push('type');
   const body = input.body.trim();
   if (!body || body.length > BODY_MAX) bad.push('body');

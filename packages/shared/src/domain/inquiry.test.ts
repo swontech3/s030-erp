@@ -119,6 +119,12 @@ describe('validateInquiry', () => {
     expect(validateInquiry({ ...OK, email: 'kim@bridgelab' }, TYPES)).toEqual(['email']);
   });
 
+  it('★ 연락처 · 이메일은 필수가 아니다 — 둘 다 비워도 등록된다(대표 결정 2026-12-13)', () => {
+    expect(validateInquiry({ ...OK, phone: '' }, TYPES)).toEqual([]);
+    expect(validateInquiry({ ...OK, email: '' }, TYPES)).toEqual([]);
+    expect(validateInquiry({ ...OK, phone: '', email: '   ' }, TYPES)).toEqual([]);
+  });
+
   it('★ 문의 유형은 **코드 마스터에 있는 값**이어야 한다 — 화면 밖에서 아무 값이나 오지 않게', () => {
     expect(validateInquiry({ ...OK, type: 'X' }, TYPES)).toEqual(['type']);
     expect(validateInquiry({ ...OK, type: '' }, TYPES)).toEqual(['type']);
@@ -142,7 +148,7 @@ describe('validateInquiry', () => {
     const empty: InquiryInput = {
       name: '', phone: '', email: '', companyName: '', type: '', body: '', password: '', agreed: false,
     };
-    expect(validateInquiry(empty, TYPES)).toEqual(['name', 'phone', 'email', 'type', 'body', 'password', 'agreed']);
+    expect(validateInquiry(empty, TYPES)).toEqual(['name', 'type', 'body', 'password', 'agreed']);
   });
 });
 
