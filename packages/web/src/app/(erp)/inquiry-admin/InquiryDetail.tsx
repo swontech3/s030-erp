@@ -286,10 +286,13 @@ export function InquiryDetail({
                     <div>
                       <div className={styles.roundKey}>연락처</div>
                       <div className={`${styles.roundVal} ${styles.tabular}`}>
-                        <a className={styles.roundTel} href={`tel:${inquiry.phone.replace(/\D/g, '')}`}>
-                          <Icon name="phone" size={14} />
-                          {inquiry.phone}
-                        </a>
+                        {/* ★ 연락처 · 이메일은 선택이다(2026-12-13) — 비었으면 링크를 만들지 않는다 */}
+                        {inquiry.phone ? (
+                          <a className={styles.roundTel} href={`tel:${inquiry.phone.replace(/\D/g, '')}`}>
+                            <Icon name="phone" size={14} />
+                            {inquiry.phone}
+                          </a>
+                        ) : null}
                       </div>
                     </div>
                     <div>
@@ -299,7 +302,7 @@ export function InquiryDetail({
                     <div className={styles.roundWide}>
                       <div className={styles.roundKey}>이메일</div>
                       <div className={styles.roundVal}>
-                        <a href={`mailto:${inquiry.email}`}>{inquiry.email}</a>
+                        {inquiry.email ? <a href={`mailto:${inquiry.email}`}>{inquiry.email}</a> : null}
                       </div>
                     </div>
                   </div>
@@ -399,13 +402,13 @@ export function InquiryDetail({
             <div>
               <div className={styles.infoKey}>연락처</div>
               <div className={`${styles.infoVal} ${styles.tabular}`}>
-                <a href={`tel:${inquiry.phone.replace(/\D/g, '')}`}>{inquiry.phone}</a>
+                {inquiry.phone ? <a href={`tel:${inquiry.phone.replace(/\D/g, '')}`}>{inquiry.phone}</a> : null}
               </div>
             </div>
             <div>
               <div className={styles.infoKey}>이메일</div>
               <div className={styles.infoVal}>
-                <a href={`mailto:${inquiry.email}`}>{inquiry.email}</a>
+                {inquiry.email ? <a href={`mailto:${inquiry.email}`}>{inquiry.email}</a> : null}
               </div>
             </div>
             {/* ★ 회사명은 선택 항목이다 — 비었으면 칸을 **빼고** 그린다(고객 화면과 같다) */}

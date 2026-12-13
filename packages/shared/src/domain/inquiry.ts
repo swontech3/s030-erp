@@ -115,14 +115,79 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export function validateInquiry(input: InquiryInput, typeCodes: readonly string[]): InquiryField[] {
   const bad: InquiryField[] = [];
   if (!input.name.trim()) bad.push('name');
-  if (phoneDigits(input.phone).length < 10) bad.push('phone');
-  if (!EMAIL.test(input.email.trim())) bad.push('email');
+  // ★ 연락처 · 이메일은 필수가 아니다(대표 결정 2026-12-13). 값을 넣었을 때만 형식을 본다.
+  if (input.phone.trim() && phoneDigits(input.phone).length < 10) bad.push('phone');
+  if (input.email.trim() && !EMAIL.test(input.email.trim())) bad.push('email');
   if (!typeCodes.includes(input.type)) bad.push('type');
   const body = input.body.trim();
   if (!body || body.length > BODY_MAX) bad.push('body');
   if (input.password.length < PASSWORD_MIN) bad.push('password');
   if (!input.agreed) bad.push('agreed');
   return bad;
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+   스팸 제한 — 무엇으로 세나 (대표 결정 2026-12-13)
+   ══════════════════════════════════════════════════════════════════════════
+   연락처 · 이메일이 필수가 아니게 되어(같은 날 결정) 연락처 숫자 하나로는 셀 수 없다.
+     · 연락처가 있으면   연락처 숫자 — 하루 `DAILY_LIMIT` · `COOLDOWN_SECONDS` 간격(지금 그대로)
+     · 없고 이메일이 있으면 이메일 — 같은 제한
+     · 둘 다 없으면      「연락처 · 이메일 없는 글」 전체를 합쳐 하루 한도까지 · 간격 없음
+   ★ 합계 한도는 공통 코드에서 읽는다 — 분류 `QU_LIMIT` / 파티션 `000` / 코드값 `NO_CONTACT_DAILY`,
+     값은 **설명 칸**(입금 계좌 `DEPOSIT_ACCT` 와 같은 모양). 소스 기본값은 없다.
+   ★ IP 는 쓰지 않는다 · 문의 표에 칸을 더하지 않는다 · 막을 때의 안내 문구(429 daily · cooldown)는 그대로다.
+   ══════════════════════════════════════════════════════════════════════════ */
+
+export const INQUIRY_LIMIT_CATEGORY = 'QU_LIMIT';
+export const INQUIRY_LIMIT_USE_TP = '000';
+export const NO_CONTACT_DAILY_CODE = 'NO_CONTACT_DAILY';
+
+/** 무엇으로 세나. */
+export type SpamKey =
+  | { by: 'phone'; digits: string }
+  | { by: 'email'; email: string }
+  | { by: 'none' };
+
+export function spamKeyOf(input: { phone: string; email: string }): SpamKey {
+  if (input.phone.trim()) return { by: 'phone', digits: phoneDigits(input.phone) };
+  const email = input.email.trim();
+  if (email) return { by: 'email', email };
+  return { by: 'none' };
+}
+
+/** 「연락처 · 이메일 없는 글」 하루 합계 한도 — 설명 칸의 0 이상 정수. 줄이 없거나 숫자가 아니면 `null`. */
+export function noContactDailyLimitOf(
+  lines: readonly { category: string; code: string; description?: string | null }[],
+): number | null {
+  const raw = lines
+    .find((l) => l.category === INQUIRY_LIMIT_CATEGORY && l.code === NO_CONTACT_DAILY_CODE)
+    ?.description?.trim() ?? '';
+  return /^\d+$/.test(raw) ? Number(raw) : null;
+}
+
+/** 오늘 센 글 수와 직전 글로부터 지난 초. */
+export interface SpamUsage {
+  today: number;
+  secondsSinceLast: number | null;
+}
+
+/**
+ * 막을 이유 — `daily`(오늘은 더 등록할 수 없습니다) · `cooldown`(잠시 후 다시) · `null`(받는다).
+ *
+ * ★ 하루 한도를 먼저 본다 — 둘 다 걸리면 「오늘은 더 등록할 수 없습니다」가 맞는 말이다.
+ * ★ 합계 한도가 설정되지 않았으면(`null`) 둘 다 없는 글은 받지 않는다 — 한도 없이 열어 두지 않는다.
+ */
+export function spamBlock(
+  key: SpamKey,
+  usage: SpamUsage,
+  noContactDailyLimit: number | null,
+): 'daily' | 'cooldown' | null {
+  if (key.by === 'none') {
+    return noContactDailyLimit === null || usage.today >= noContactDailyLimit ? 'daily' : null;
+  }
+  if (usage.today >= DAILY_LIMIT) return 'daily';
+  if (usage.secondsSinceLast !== null && usage.secondsSinceLast < COOLDOWN_SECONDS) return 'cooldown';
+  return null;
 }
 
 /** 추가 질문 — 1자 이상 1000자 이하(03-thread.md §4). */

@@ -33,8 +33,9 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { parseDay } from '@swonbiz/shared/domain/day';
 import {
-  COOLDOWN_SECONDS,
-  DAILY_LIMIT,
+  INQUIRY_LIMIT_CATEGORY,
+  INQUIRY_LIMIT_USE_TP,
+  NO_CONTACT_DAILY_CODE,
   OPERATOR_DISPLAY_NAME,
   PAGE_SIZE,
   TOKEN_TTL_MINUTES,
@@ -42,7 +43,10 @@ import {
   UNLOCK_WINDOW_MINUTES,
   inquiryStatus,
   maskName,
+  noContactDailyLimitOf,
   phoneDigits,
+  spamBlock,
+  spamKeyOf,
   validateFollowUp,
   validateInquiry,
   type MessageKind,
@@ -52,6 +56,7 @@ import {
   clearAttempts,
   countAttempts,
   countInquiries,
+  emailUsage,
   findInquiry,
   findInquiryHead,
   findLiveToken,
@@ -61,7 +66,9 @@ import {
   insertToken,
   listInquiries,
   listInquiryCodes,
+  listInquiryLimitLines,
   listMessages,
+  noContactUsage,
   phoneUsage,
   sweepAttempts,
   sweepTokens,
@@ -185,6 +192,7 @@ export function registerInquiryRoutes(app: FastifyInstance): void {
 
   /* ── 등록 ────────────────────────────────────────────────────────────────
      ★ 스팸은 **연락처 숫자**로 센다(표기가 달라도 같은 사람). 하루 3건 · 1분 간격.
+       연락처가 없으면 이메일 · 둘 다 없으면 「없는 글」 합계(2026-12-13, 아래 `spamBlock`).
      ★ 429 의 `reason` 으로 화면이 배너 두 종을 가른다(02-screens.md §3). */
   app.post<{
     Body: {
@@ -211,16 +219,31 @@ export function registerInquiryRoutes(app: FastifyInstance): void {
     }
 
     const digits = phoneDigits(input.phone);
-    /* ★ 집계 후보가 둘이다 — 살아 있는 글의 숫자와, 운영자가 지운 글에 남은 **해시**.
-       지운 글을 못 세면 「지우고 다시 쓰기」로 하루 3건을 넘길 수 있다(`purgeInquiry`). */
-    const usage = await withCompanyScope(NO_SCOPE, (client) =>
-      phoneUsage(client, [digits, phoneDigitsToken(digits)]),
-    );
-    // ★ 하루 3건을 먼저 본다 — 둘 다 걸리면 「오늘은 더 등록할 수 없습니다」가 맞는 말이다.
-    if (usage.today >= DAILY_LIMIT) {
+    /* ★ 무엇으로 세나(대표 결정 2026-12-13) — 연락처 숫자 → 이메일 → 「연락처 · 이메일 없는 글」 합계.
+       판정은 shared `spamBlock` 하나다. 합계 한도는 공통 코드 `QU_LIMIT/NO_CONTACT_DAILY` 설명 칸.
+       ★ 연락처는 집계 후보가 둘이다 — 살아 있는 글의 숫자와, 운영자가 지운 글에 남은 **해시**.
+         지운 글을 못 세면 「지우고 다시 쓰기」로 하루 3건을 넘길 수 있다(`purgeInquiry`). */
+    const key = spamKeyOf(input);
+    const { usage, noContactLimit } = await withCompanyScope(NO_SCOPE, async (client) => ({
+      usage:
+        key.by === 'phone'
+          ? await phoneUsage(client, [digits, phoneDigitsToken(digits)])
+          : key.by === 'email'
+            ? await emailUsage(client, key.email)
+            : await noContactUsage(client),
+      noContactLimit:
+        key.by === 'none'
+          ? noContactDailyLimitOf(await listInquiryLimitLines(client, INQUIRY_LIMIT_CATEGORY, INQUIRY_LIMIT_USE_TP))
+          : null,
+    }));
+    if (key.by === 'none' && noContactLimit === null) {
+      req.log.warn(`[inquiry] 공통 코드 ${INQUIRY_LIMIT_CATEGORY}/${NO_CONTACT_DAILY_CODE} 가 없어 연락처 · 이메일 없는 글을 받지 않습니다`);
+    }
+    const blocked = spamBlock(key, usage, noContactLimit);
+    if (blocked === 'daily') {
       return reply.code(429).send({ error: 'too_many', reason: 'daily', message: '오늘은 더 등록할 수 없습니다' });
     }
-    if (usage.secondsSinceLast !== null && usage.secondsSinceLast < COOLDOWN_SECONDS) {
+    if (blocked === 'cooldown') {
       return reply.code(429).send({ error: 'too_many', reason: 'cooldown', message: '잠시 후 다시 등록해 주세요' });
     }
 

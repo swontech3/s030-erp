@@ -233,7 +233,6 @@ export function InquiryForm() {
 
           <label className={styles.field}>
             <span className={styles.lab}>
-              <span className={styles.reqDot} />
               연락처
             </span>
             <input
@@ -251,7 +250,6 @@ export function InquiryForm() {
 
           <label className={styles.field}>
             <span className={styles.lab}>
-              <span className={styles.reqDot} />
               이메일
             </span>
             <input
