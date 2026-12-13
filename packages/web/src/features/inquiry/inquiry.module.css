@@ -1116,12 +1116,22 @@
 }
 
 @media (min-width: 768px) {
-  /* 왼쪽 문의 내용 · 오른쪽 연락처 — 글 순서는 연락처가 먼저라 칸 자리로 바꿔 놓는다 */
+  /* 본문 맨 위 32 → 24(1440 × 900 첫 화면에 [문의 등록]까지, 대표 정함) */
+  .mainWide {
+    padding-top: 24px;
+  }
+
+  /* 왼쪽 문의 내용 4.5 · 오른쪽 연락처 5.5 — 글 순서는 연락처가 먼저라 칸 자리로 바꿔 놓는다 */
   .formCols {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 4.5fr) minmax(0, 5.5fr);
     column-gap: 16px;
     align-items: stretch;
+  }
+
+  /* 섹션 사이 여백 — 카드 위 16 → 8 */
+  .formCols > .sec {
+    margin-top: 8px;
   }
 
   .colMain {
@@ -1159,14 +1169,36 @@
     order: 5;
   }
 
-  /* 아래 가운데 [문의 등록][취소] — 등록이 폭을 다 가져가지 않는다 */
+  /* 아래 가운데 [문의 등록][취소] — 등록이 폭을 다 가져가지 않는다. 단추 줄 위 24 → 16 */
   .formFootCenter {
+    margin-top: 16px;
     justify-content: center;
   }
 
   .formFootCenter .grow {
     flex: 0 0 auto;
     order: -1;
+  }
+}
+
+/*
+ * 오른쪽 칸 두 줄 — 이름 · 회사명 / 연락처 · 이메일 · 비밀번호(대표 정함 2026-12-13).
+ * ★ 1080 이상에서만 — 그보다 좁으면 세 칸이 160px 밑으로 내려가 위의 auto-fit(200px)로 둔다.
+ */
+@media (min-width: 1080px) {
+  .sideFields {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+
+  .fName,
+  .fCompany {
+    grid-column: span 3;
+  }
+
+  .fPhone,
+  .fEmail,
+  .fPw {
+    grid-column: span 2;
   }
 }
 
