@@ -11,7 +11,7 @@
  * ★ 경로가 `/api/codes-admin/**` 다. `/api/codes` 는 **소비용 조회**(계약 폼이 읽는
  *   `GET /codes`)라 겹치면 안 된다 — 이름을 가르는 이유가 그것뿐이다.
  */
-import { codeBizTpOptions, type CodeBizTp } from '@swonbiz/shared/domain/code-biz-tp';
+import { codeBizTpOf, codeBizTpOptions, isLockedBizTp, type CodeBizTp } from '@swonbiz/shared/domain/code-biz-tp';
 
 /** 분류(머리) — `tb_s080_code_masters`. */
 export interface CodeMaster {
@@ -20,6 +20,8 @@ export interface CodeMaster {
   name: string;
   description: string | null;
   isSystem: boolean;
+  /** 업무구분 공통 코드값 — `BBIYONG` · `ERP` · `COMMON`(분류 표 `biz_tp` 칸). 만들 때만 정한다. */
+  bizTp: string;
   partitionCount: number;
   /** 이 분류 아래 **전 파티션** 코드 수 합. */
   lineCount: number;
@@ -163,7 +165,8 @@ export const loadMasterLines = (category: string): Promise<MasterLinesPage> =>
 
 // ── 분류 ──────────────────────────────────────────────────────────────────
 
-export const createMaster = (input: { category: string; name: string; description: string }) =>
+/** 새 분류 — `bizTp`(업무구분 코드값 BBIYONG · ERP · COMMON)는 만들 때만 보낸다. 수정은 받지 않는다. */
+export const createMaster = (input: { category: string; name: string; description: string; bizTp: string }) =>
   call<{ category: string }>('/api/codes-admin/masters', json('POST', input));
 
 export const saveMaster = (category: string, input: { name: string; description: string }) =>
@@ -302,18 +305,26 @@ export function masterBlockReason(m: CodeMaster): string | null {
 }
 
 // =============================================================================
-// 주인 — 삐용 · ERP (통합 방 · 대표 결정 2026-11-18)
+// 업무구분 — 에스원 · ERP · 공통 (대표 결정 2026-12-13 코드관리 통일화)
 // =============================================================================
 /*
- * ★★ 주인은 **그 코드가 어느 표에서 왔는지**로 정한다 — 삐용 `tb_s020_code010` 이면 삐용,
- *    ERP `tb_s080_code_*` 이면 ERP. 화면이 따로 적어 두는 표가 없다(근거 : s09-mail
- *    `docs/코드주인_나누기_20261118.md`).
- * ★ 삐용 주인 코드는 삐용 화면 API 로 보고 고친다(`/api/codes-admin/bbiyong/**` → 삐용 명세 118).
- *   볼 수 있는지 · 고칠 수 있는지는 **삐용이** 정한다 — 거절하면 그 문구가 그대로 온다(409).
- * ★ 삐용 코드에는 지우기 · 새 종류 만들기가 없다 — 지우는 대신 「사용 안 함」, 다시 켜는 「다시 사용」.
+ * ★★ 업무구분은 분류 표 칸 값(`tb_s080_code_masters.biz_tp`)이다 — 그룹웨어 코드도 ERP 표로 옮겨 와
+ *    이 화면은 ERP 표 하나만 본다. 숨김 분류는 서버가 트리에서 빼고 내려보낸다.
+ * ★ 에스원 · 공통 분류의 값은 지우기 · 코드값 바꾸기가 막힌다(서버가 409). 화면은 같은 판정
+ *   (`isLockedBizTp`)으로 단추를 잠그고 안내한다. 이름 · 순서 · 사용여부는 바꿀 수 있다.
  */
 
 export type CodeOwner = CodeBizTp;
+
+/** 분류의 화면 업무구분 — 모르는 값이면 `erp`(새 분류의 기본값과 같다). */
+export const masterOwner = (m: CodeMaster): CodeOwner => codeBizTpOf(m.bizTp) ?? 'erp';
+
+/** 이 분류의 값이 잠겼는가(지우기 · 코드값 바꾸기 막음). */
+export const masterLocked = (m: CodeMaster | null | undefined): boolean => isLockedBizTp(m?.bizTp);
+
+/** 잠긴 분류의 안내 문구 — 단추 옆 · 폼 칸 아래에 적는다. */
+export const LOCKED_BIZ_TP_TEXT =
+  '에스원 · 공통 업무구분 분류의 코드값은 지우거나 코드값을 바꿀 수 없습니다. 이름 · 순서 · 사용여부만 바꿀 수 있습니다';
 
 /**
  * ★ 화면 이름은 「업무구분」(2026-11-19). 선택지 · 딱지 글자는 화면에 두지 않고 ERP 공통 코드
@@ -326,81 +337,3 @@ export async function loadBizTpOptions(): Promise<BizTpOption[]> {
   const body = await call<{ codes?: { category: string; code: string; name: string | null }[] }>('/api/codes');
   return codeBizTpOptions(body.codes ?? []);
 }
-
-/** 삐용 종류 한 줄(명세 118 의 1). `category` 는 삐용의 묶음(대개 `000`)이다. */
-export interface BbiyongCodeType {
-  category: string;
-  cdTp: string;
-  cdTpMeaning: string;
-  valueCnt: number;
-  useCnt: number;
-}
-
-/** 삐용 값 한 줄(명세 118 의 2) — 사용 안 함 줄도 온다. */
-export interface BbiyongCodeValue {
-  category: string;
-  cdTp: string;
-  cdTpMeaning: string;
-  cdV: string;
-  cdVMeaning: string;
-  sortSeq: number | null;
-  useYn: 'Y' | 'N';
-}
-
-/** 왼쪽 목록 한 줄 — 주인을 함께 든다. `key` 는 주인까지 넣어 겹치지 않게 한다(같은 이름이 두 표에 있을 수 있다). */
-export type CodeTypeRow =
-  | { owner: 'erp'; key: string; code: string; name: string; count: number; master: CodeMaster }
-  | { owner: 'bbiyong'; key: string; code: string; name: string; count: number; type: BbiyongCodeType };
-
-/** 삐용 묶음이 `000` 이 아니면 종류 옆에 적는다 — 같은 종류가 다른 묶음에 있을 수 있다. */
-export const bbiyongTypeLabel = (t: { category: string; cdTp: string }): string =>
-  t.category === '000' ? t.cdTp : `${t.cdTp} · 묶음 ${t.category}`;
-
-export function codeTypeRows(masters: readonly CodeMaster[], bbiyong: readonly BbiyongCodeType[]): CodeTypeRow[] {
-  const rows: CodeTypeRow[] = [
-    ...masters.map((m): CodeTypeRow => ({ owner: 'erp', key: `erp:${m.category}`, code: m.category, name: m.name, count: m.lineCount, master: m })),
-    ...bbiyong.map((t): CodeTypeRow => ({
-      owner: 'bbiyong',
-      key: `bbiyong:${t.category}:${t.cdTp}`,
-      code: bbiyongTypeLabel(t),
-      name: t.cdTpMeaning,
-      count: t.valueCnt,
-      type: t,
-    })),
-  ];
-  return rows.sort((a, b) => a.code.localeCompare(b.code) || a.owner.localeCompare(b.owner));
-}
-
-export const loadBbiyongTypes = (): Promise<{ types: BbiyongCodeType[] }> => call('/api/codes-admin/bbiyong/types');
-
-export const loadBbiyongValues = (t: { category: string; cdTp: string }): Promise<{ values: BbiyongCodeValue[] }> =>
-  call(`/api/codes-admin/bbiyong/values?${new URLSearchParams({ category: t.category, cdTp: t.cdTp }).toString()}`);
-
-export interface BbiyongValueInput {
-  category: string;
-  cdTp: string;
-  cdV: string;
-  cdVMeaning: string;
-  /** 비우면 삐용이 정한다(추가는 맨 뒤, 수정은 지금 순서 그대로). */
-  sortSeq: string;
-}
-
-const bbiyongWriteBody = (v: BbiyongValueInput) => ({
-  category: v.category,
-  cdTp: v.cdTp,
-  cdV: v.cdV.trim(),
-  cdVMeaning: v.cdVMeaning.trim(),
-  ...(v.sortSeq.trim() === '' ? {} : { sortSeq: v.sortSeq.trim() }),
-});
-
-export const addBbiyongValue = (v: BbiyongValueInput): Promise<{ message: string }> =>
-  call('/api/codes-admin/bbiyong/values', json('POST', bbiyongWriteBody(v)));
-
-export const saveBbiyongValue = (v: BbiyongValueInput): Promise<{ message: string }> =>
-  call('/api/codes-admin/bbiyong/values', json('PATCH', bbiyongWriteBody(v)));
-
-export const unuseBbiyongValue = (v: BbiyongCodeValue): Promise<{ message: string }> =>
-  call('/api/codes-admin/bbiyong/values/unuse', json('PATCH', { category: v.category, cdTp: v.cdTp, cdV: v.cdV }));
-
-export const reuseBbiyongValue = (v: BbiyongCodeValue): Promise<{ message: string }> =>
-  call('/api/codes-admin/bbiyong/values/reuse', json('PATCH', { category: v.category, cdTp: v.cdTp, cdV: v.cdV }));

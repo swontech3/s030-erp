@@ -64,6 +64,10 @@ export interface MasterRow {
   name: string;
   description: string | null;
   is_system: boolean;
+  /** 업무구분 — `BBIYONG` · `ERP` · `COMMON`(코드관리 통일화 2026-12-13). */
+  biz_tp: string;
+  /** 숨김 — 서버만 읽는 분류. 코드 관리 · 소비 조회에 보이지 않는다. */
+  is_hidden: boolean;
   partition_count: number;
   line_count: number;
 }
@@ -101,6 +105,7 @@ export async function listMasters(client: ScopedClient): Promise<MasterRow[]> {
   const { rows } = await q<MasterRow>(
     client,
     `SELECT m.code_id, m.build_id, m.category, m.name, m.description, m.is_system,
+            m.biz_tp, m.is_hidden,
             (SELECT count(*)::int FROM public.tb_s080_code_categories cc
               WHERE cc.build_id = m.build_id AND cc.category = m.category) AS partition_count,
             (SELECT count(*)::int FROM public.tb_s080_codes_line l
@@ -224,7 +229,7 @@ export async function findMaster(
 ): Promise<MasterRow | null> {
   const { rows } = await q<MasterRow>(
     client,
-    `SELECT code_id, build_id, category, name, description, is_system,
+    `SELECT code_id, build_id, category, name, description, is_system, biz_tp, is_hidden,
             0 AS partition_count, 0 AS line_count
        FROM public.tb_s080_code_masters
       WHERE build_id = $1 AND category = $2`,
@@ -387,14 +392,15 @@ export interface MasterPatch {
  */
 export async function insertMaster(
   client: ScopedClient,
-  input: { buildId: string; category: string; patch: MasterPatch; actor: string },
+  input: { buildId: string; category: string; patch: MasterPatch; bizTp: string; actor: string },
 ): Promise<void> {
   await q(
     client,
     `INSERT INTO public.tb_s080_code_masters
-       (code_id, build_id, category, name, description, is_system, updated_at, created_by, updated_by)
-     VALUES ($1, $2, $3, $4, $5, false, CURRENT_TIMESTAMP, $6, $6)`,
-    [newId(), input.buildId, input.category, input.patch.name, input.patch.description, input.actor],
+       (code_id, build_id, category, name, description, is_system, biz_tp, is_hidden,
+        updated_at, created_by, updated_by)
+     VALUES ($1, $2, $3, $4, $5, false, $6, false, CURRENT_TIMESTAMP, $7, $7)`,
+    [newId(), input.buildId, input.category, input.patch.name, input.patch.description, input.bizTp, input.actor],
   );
   await q(
     client,

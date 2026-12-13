@@ -24,8 +24,7 @@ import type { FastifyInstance } from 'fastify';
 import { requireSession } from '../session/hook.ts';
 import { withCompanyScope, type CompanyScope } from '../db/withCompanyScope.ts';
 import { listCodes, listSpaces, type CodeSpec } from '../db/lookups.ts';
-import { sharedCodes } from '../bbiyong/index.ts';
-import { SHARED_CODE_TYPES } from '../bbiyong/sharedCodes.ts';
+import { listSharedCodes } from '../bbiyong/sharedCodes.ts';
 import { DEPOSIT_ACCOUNT_CATEGORY, DEPOSIT_ACCOUNT_USE_TP } from '@swonbiz/shared/domain/deposit-account';
 import { CODE_BIZ_TP_CATEGORY, CODE_BIZ_TP_USE_TP } from '@swonbiz/shared/domain/code-biz-tp';
 import {
@@ -63,7 +62,8 @@ const CONTRACT_FORM_CODES: readonly CodeSpec[] = [
   { category: 'ACCESS_ROUTE', useTp: '000' },
   /*
    * ★ 이메일 도메인(EMAIL_DOMAIN)은 **여기 없다**(2026-11-18) — 주인이 삐용이라 ERP 표가 아니라 삐용에서 받는다.
-   *   아래 `SHARED_CODE_TYPES`(이메일 도메인 · 국가 · 시간대)가 같은 응답 모양으로 붙인다.
+   *   아래 `listSharedCodes`(이메일 도메인 · 국가 · 시간대)가 같은 응답 모양으로 붙인다.
+   *   ★ 2026-12-13 코드관리 통일화 — 그 셋도 이제 ERP 표(업무구분 COMMON)에서 읽는다(`bbiyong/sharedCodes.ts`).
    */
   /**
    * 회원구분(섹션 1). **공통 파티션 `000` 의 법인 형태 5종이다** — 표기위치(앞/뒤)는
@@ -155,21 +155,15 @@ export function registerLookupRoutes(app: FastifyInstance): void {
       return reply.code(403).send({ error: 'forbidden', message: '코드 목록은 운영사만 조회할 수 있습니다' });
     }
 
-    const rows = await withCompanyScope(scopeOf(session), (client) =>
-      listCodes(client, CONTRACT_FORM_CODES),
-    );
     /*
-     * ★★ 같이 쓰는 코드(주인 삐용, 2026-11-18) — 삐용 서버 키 주소로 받은 것. 못 받으면 마지막으로 받은 값,
-     *    그것도 없으면 빈 목록이다(`bbiyong/sharedCodes.ts`) — 삐용이 멈춰도 이 응답은 나간다.
-     *    모양은 ERP 코드와 같다: 분류 = 삐용 종류(cd_tp) · 코드 = 코드값 · 이름 = 코드값 이름 · 설명 없음.
+     * ★★ 같이 쓰는 코드(이메일 도메인 · 국가 · 시간대) — 2026-12-13 부터 ERP 표(업무구분 COMMON)에서 읽는다
+     *    (`bbiyong/sharedCodes.ts`). 모양은 그대로: 분류 = 종류 · 코드 = 코드값 · 이름 = 코드값 이름 · 설명 없음.
+     * ★ 숨김 분류(is_hidden) 줄은 `listCodes` 가 뺀다.
      */
-    const shared = (
-      await Promise.all(
-        SHARED_CODE_TYPES.map(async (cdTp) =>
-          (await sharedCodes.values(cdTp, req.log)).map((v) => ({ category: cdTp, code: v.cdV, name: v.cdVMeaning, description: null })),
-        ),
-      )
-    ).flat();
+    const { rows, shared } = await withCompanyScope(scopeOf(session), async (client) => ({
+      rows: await listCodes(client, CONTRACT_FORM_CODES),
+      shared: await listSharedCodes(client),
+    }));
     return reply.send({
       codes: [...rows.map((c) => ({ category: c.category, code: c.code, name: c.name, description: c.description })), ...shared],
     });

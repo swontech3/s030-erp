@@ -16,7 +16,7 @@
  *    `doc/CODE_MASTER_ANALYSIS.md` §B 가 정의한 개념 이름이고, 바꾸면 그 문서와
  *    마이그레이션 013 의 주석이 전부 어긋난다.
  *
- * ★ 왼쪽 규격은 **문의상담(s030200080)과 같다** — 420px · 검색 영역과 목록을 가르는
+ * ★ 왼쪽 규격은 **문의상담(s030200080)과 같다** — 검색 영역과 목록을 가르는
  *   아래 테두리 · 목록 독립 스크롤(`codes.module.css` 머리말에 가져온 숫자를 적어 뒀다).
  *
  * ★ [분류코드 추가] 는 **왼쪽 검색 영역 맨 위, 전체 폭**이다(사용자 결정). 분류코드는
@@ -42,6 +42,15 @@
  *
  * ★ 2026-11-19: 화면 이름 「주인」 → 「업무구분」 · 선택지와 딱지 글자는 공통 코드 `CODE_BIZ_TP`(일회용 40)에서
  *   읽는다 · 삐용 줄도 ERP 줄과 같은 칸 · 같은 배치(딱지 폭 고정 · 끝의 [수정] · [삭제] 자리는 잠가 둔다).
+ *
+ * =============================================================================
+ * ★★ 2026-12-13 (대표 결정) — 코드관리 통일화
+ * =============================================================================
+ * 그룹웨어(에스원) 코드를 ERP 코드 표로 옮겼다 — 이 화면은 **ERP 표 하나만** 본다(삐용 갈래 · BbiyongPanel 을 지웠다).
+ * 업무구분은 분류 칸 값(`bizTp`: 에스원 · ERP · 공통)이다. 숨김 분류는 서버가 빼고 내려보낸다.
+ * 에스원 · 공통 분류의 코드값은 [삭제] · 코드값 바꾸기를 잠그고 안내한다(서버도 409) — 이름 · 순서 · 사용여부는 된다.
+ * 배치(디자인 방): 왼쪽 : 오른쪽 = 4.5 : 5.5(왼쪽 최소 420px) · 왼쪽 검색 한 줄
+ *   [업무구분 ▾][분류코드 · 이름 검색][초기화][조회] n건 — 업무구분도 [조회](또는 Enter)를 눌러야 걸린다.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button, Icon, Table, TableEmpty, TableHead, TableRow, tableCell, type IconName } from '@/components/ds';
@@ -51,16 +60,16 @@ import { BTN_XS } from '@/features/billing/BillingTable';
 import { cf } from '@/features/facility/ModalShell';
 import {
   CodesError,
-  codeTypeRows,
-  loadBbiyongTypes,
+  LOCKED_BIZ_TP_TEXT,
   loadBizTpOptions,
   loadMasterLines,
   loadTree,
   lineBlockReason,
   lineUseTpLabel,
   masterBlockReason,
+  masterLocked,
+  masterOwner,
   usageText,
-  type BbiyongCodeType,
   type BizTpOption,
   type CodeLine,
   type CodeMaster,
@@ -68,7 +77,6 @@ import {
   type CodePartition,
 } from './codes-model';
 import { codeBizTpLabel } from '@swonbiz/shared/domain/code-biz-tp';
-import { BbiyongPanel } from './BbiyongPanel';
 import { MasterDialog } from './MasterDialog';
 import { PartitionDialog } from './PartitionDialog';
 import { LineDialog } from './LineDialog';
@@ -81,9 +89,6 @@ type Dialog =
   | { kind: 'partition'; category: string; partition: CodePartition | null }
   | { kind: 'line'; category: string; line: CodeLine | null }
   | { kind: 'delete'; target: DeleteTarget };
-
-/** 삐용 종류 줄의 잠근 [수정] · [삭제] 안내 — 삐용 API 에 종류 고치기 · 지우기가 없다. */
-const BBIYONG_TYPE_LOCKED = '삐용 종류는 여기서 고치거나 지울 수 없습니다 — 코드값은 오른쪽에서 고칩니다';
 
 /** 오른쪽 검색 조건. */
 const EMPTY_FILTER = { useTp: '', code: '', name: '' };
@@ -103,14 +108,8 @@ export function CodesView() {
   const [masters, setMasters] = useState<CodeMaster[]>([]);
   const [partitions, setPartitions] = useState<CodePartition[]>([]);
   const [lines, setLines] = useState<CodeLine[]>([]);
-  /** 고른 분류코드(ERP 주인). `null` 이면 오른쪽은 빈 상태다. */
+  /** 고른 분류코드. `null` 이면 오른쪽은 빈 상태다. */
   const [category, setCategory] = useState<string | null>(null);
-  /** 삐용 주인 종류(2026-11-18). 고른 것은 ERP 분류(`category`)와 둘 중 하나뿐이다. */
-  const [bbiyongTypes, setBbiyongTypes] = useState<BbiyongCodeType[]>([]);
-  const [bbiyongError, setBbiyongError] = useState<string | null>(null);
-  const [bbiyongKey, setBbiyongKey] = useState<string | null>(null);
-  /** 왼쪽 [업무구분] 걸러 보기 — 빈 값은 전체. 고르면 바로 걸린다. */
-  const [owner, setOwner] = useState<'' | CodeOwner>('');
   /** 업무구분 선택지 · 딱지 글자 — ERP 공통 코드 `CODE_BIZ_TP`(2026-11-19). 못 읽으면 빈 목록. */
   const [bizTps, setBizTps] = useState<BizTpOption[]>([]);
   const [dialog, setDialog] = useState<Dialog | null>(null);
@@ -119,31 +118,26 @@ export function CodesView() {
   /** ★ 코드값 표만 따로 「불러오는 중」을 둔다 — 왼쪽 목록은 그대로 있어야 한다. */
   const [linesBusy, setLinesBusy] = useState(false);
 
-  /* 왼쪽 검색 — ★ [조회] 를 눌러야 적용된다(레거시와 같다). */
-  const [inputKey, setInputKey] = useState('');
-  const [inputName, setInputName] = useState('');
-  const [appliedKey, setAppliedKey] = useState('');
-  const [appliedName, setAppliedName] = useState('');
+  /*
+   * 왼쪽 검색 — ★ [조회](또는 Enter)를 눌러야 적용된다(레거시와 같다). 업무구분도 같다(2026-12-13).
+   *   검색 칸 하나가 분류코드와 분류코드명을 함께 찾는다(대소문자 무시).
+   */
+  const [inputOwner, setInputOwner] = useState<'' | CodeOwner>('');
+  const [inputQ, setInputQ] = useState('');
+  const [appliedOwner, setAppliedOwner] = useState<'' | CodeOwner>('');
+  const [appliedQ, setAppliedQ] = useState('');
+  const applySearch = () => {
+    setAppliedOwner(inputOwner);
+    setAppliedQ(inputQ.trim());
+  };
 
   /* 오른쪽 검색 — 사용타입 · 코드값 · 코드값 이름. */
   const [filterInput, setFilterInput] = useState(EMPTY_FILTER);
   const [filter, setFilter] = useState(EMPTY_FILTER);
 
-  /** ★ 삐용 종류는 따로 받는다 — 삐용을 못 읽어도 ERP 코드는 보여야 한다. */
-  const refreshBbiyong = useCallback(async () => {
-    try {
-      const b = await loadBbiyongTypes();
-      setBbiyongTypes(b.types);
-      setBbiyongError(null);
-    } catch (err) {
-      setBbiyongTypes([]);
-      setBbiyongError(`삐용 코드를 불러오지 못했습니다 — ${err instanceof CodesError ? err.message : '연결 오류'}`);
-    }
-  }, []);
-
   const refreshTree = useCallback(async () => {
     try {
-      const [t] = await Promise.all([loadTree(), refreshBbiyong()]);
+      const t = await loadTree();
       setMasters(t.masters);
       setError(null);
     } catch (err) {
@@ -151,7 +145,7 @@ export function CodesView() {
     } finally {
       setLoading(false);
     }
-  }, [refreshBbiyong]);
+  }, []);
 
   const refreshLines = useCallback(async (cat: string | null) => {
     if (!cat) {
@@ -208,22 +202,15 @@ export function CodesView() {
   const masterOf = (cat: string) => masters.find((m) => m.category === cat) ?? null;
   const partitionOf = (useTp: string) => partitions.find((p) => p.useTp === useTp) ?? null;
 
-  /** 왼쪽 — ERP 분류 + 삐용 종류에 조회 조건 · 주인을 건 것. 키는 대소문자 무시, 이름은 그대로. */
-  const allRows = useMemo(() => codeTypeRows(masters, bbiyongTypes), [masters, bbiyongTypes]);
-  const shownRows = useMemo(
-    () =>
-      allRows.filter((r) => {
-        if (owner && r.owner !== owner) return false;
-        if (appliedKey && !r.code.toLowerCase().includes(appliedKey.toLowerCase())) return false;
-        if (appliedName && !r.name.includes(appliedName)) return false;
-        return true;
-      }),
-    [allRows, owner, appliedKey, appliedName],
-  );
-  const bbiyongType = useMemo(() => {
-    for (const r of allRows) if (r.owner === 'bbiyong' && r.key === bbiyongKey) return r.type;
-    return null;
-  }, [allRows, bbiyongKey]);
+  /** 왼쪽 — 분류에 조회 조건 · 업무구분을 건 것. 검색어는 분류코드 · 분류코드명을 함께, 대소문자 무시. */
+  const shownMasters = useMemo(() => {
+    const q = appliedQ.toLowerCase();
+    return masters.filter((m) => {
+      if (appliedOwner && masterOwner(m) !== appliedOwner) return false;
+      if (q && !m.category.toLowerCase().includes(q) && !m.name.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [masters, appliedOwner, appliedQ]);
 
   /** 오른쪽 — 조회 조건이 걸린 코드값들. */
   const shownLines = useMemo(
@@ -238,6 +225,8 @@ export function CodesView() {
   );
 
   const master = category ? masterOf(category) : null;
+  /** 에스원 · 공통 분류 — 코드값 [삭제] · 코드값 바꾸기 잠금(2026-12-13). */
+  const bizLocked = masterLocked(master);
 
   return (
     <div className={styles.page}>
@@ -247,60 +236,56 @@ export function CodesView() {
 
       <div className={styles.body}>
         {/* ══════════ 좌측 · 분류코드 목록 ══════════ */}
-        <aside className={styles.tree}>
+        <aside className={`${styles.tree} ${view.treeSplit}`}>
           <div className={styles.treeHead}>
-            {/* ★★ 넷이 한 줄이다 — 입력 둘이 남는 폭을 나눠 갖는다. */}
+            {/*
+              ★★ 한 줄 — [업무구분 ▾][분류코드 · 이름 검색][초기화][조회] n건(디자인 방 2026-12-13).
+                 업무구분도 [조회](또는 Enter)를 눌러야 걸린다. 선택지는 공통 코드 CODE_BIZ_TP.
+            */}
             <div className={styles.searchRow}>
+              <select
+                className={`${cf.input} ${view.ownerSelect}`}
+                value={inputOwner}
+                aria-label="업무구분"
+                onChange={(e) => setInputOwner(e.target.value as '' | CodeOwner)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') applySearch();
+                }}
+              >
+                <option value="">전체</option>
+                {bizTps.map((o) => (
+                  <option key={o.tp} value={o.tp}>
+                    {o.name}
+                  </option>
+                ))}
+              </select>
               <input
                 className={`${cf.input} ${styles.searchInput}`}
-                value={inputKey}
-                onChange={(e) => setInputKey(e.target.value)}
+                value={inputQ}
+                onChange={(e) => setInputQ(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    setAppliedKey(inputKey.trim());
-                    setAppliedName(inputName.trim());
-                  }
+                  if (e.key === 'Enter') applySearch();
                 }}
-                placeholder="분류코드"
-                aria-label="분류코드"
+                placeholder="분류코드 · 분류코드명"
+                aria-label="분류코드 · 분류코드명"
               />
-              <input
-                className={`${cf.input} ${styles.searchInput}`}
-                value={inputName}
-                onChange={(e) => setInputName(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    setAppliedKey(inputKey.trim());
-                    setAppliedName(inputName.trim());
-                  }
-                }}
-                placeholder="분류코드명"
-                aria-label="분류코드명"
-              />
-              {/* ★ 2026-11-25 일관성 — 삐용 검색 줄 : 오른쪽 끝 [초기화][조회](보통 단추) 다음 「n건」 */}
+              {/* ★ 2026-11-25 일관성 — 오른쪽 끝 [초기화][조회](보통 단추) 다음 「n건」. [초기화]는 비우고 바로 적용 */}
               <Button
                 variant="ghost"
                 size="sm"
                 onClick={() => {
-                  setInputKey('');
-                  setInputName('');
-                  setAppliedKey('');
-                  setAppliedName('');
+                  setInputOwner('');
+                  setInputQ('');
+                  setAppliedOwner('');
+                  setAppliedQ('');
                 }}
               >
                 초기화
               </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  setAppliedKey(inputKey.trim());
-                  setAppliedName(inputName.trim());
-                }}
-              >
+              <Button variant="ghost" size="sm" onClick={applySearch}>
                 조회
               </Button>
-              <ListNote>{loading ? '' : `${shownRows.length}건`}</ListNote>
+              <ListNote>{loading ? '' : `${shownMasters.length}건`}</ListNote>
             </div>
 
             {/*
@@ -318,25 +303,10 @@ export function CodesView() {
               >
                 분류코드 추가
               </Button>
-              {/* ★ 업무구분 걸러 보기(2026-11-18 · 이름 2026-11-19) — 고르면 바로 걸린다. 선택지는 공통 코드 CODE_BIZ_TP. */}
-              <select
-                className={`${cf.input} ${view.ownerSelect}`}
-                value={owner}
-                aria-label="업무구분"
-                onChange={(e) => setOwner(e.target.value as '' | CodeOwner)}
-              >
-                <option value="">업무구분 전체</option>
-                {bizTps.map((o) => (
-                  <option key={o.tp} value={o.tp}>
-                    {o.name}
-                  </option>
-                ))}
-              </select>
             </div>
           </div>
 
           <div className={styles.treeBody}>
-            {bbiyongError ? <p className={styles.error}>{bbiyongError}</p> : null}
             {/*
               ★ 2026-11-25 일관성 — 카드형 줄 → 공통 표(Table). 보이던 것(딱지 · 분류코드 · 이름 · 건수 · [수정][삭제])을 칸으로 그대로.
               ★★ 분류코드와 이름만 — 사용타입은 보이지 않는다(사용자 지시).
@@ -353,66 +323,29 @@ export function CodesView() {
               </TableHead>
               {loading ? (
                 <LoadingBar />
-              ) : shownRows.length === 0 ? (
-                <TableEmpty>{allRows.length === 0 ? '분류코드가 없습니다' : '조회 결과가 없습니다'}</TableEmpty>
+              ) : shownMasters.length === 0 ? (
+                <TableEmpty>{masters.length === 0 ? '분류코드가 없습니다' : '조회 결과가 없습니다'}</TableEmpty>
               ) : (
-                shownRows.map((r) => {
-                  /* ★ 업무구분 딱지 — 폭을 맞춰 두 종류의 코드 · 이름이 같은 자리에서 시작한다(2026-11-19). */
-                  const ownerTag = (
-                    <span>
-                      <span
-                        className={`${styles.tag} ${styles.bizTpTag} ${r.owner === 'bbiyong' ? styles.tagOn : styles.tagOff}`}
-                        title="업무구분"
-                      >
-                        {codeBizTpLabel(r.owner, bizTps)}
-                      </span>
-                    </span>
-                  );
-                  if (r.owner === 'bbiyong') {
-                    /*
-                     * ★ 삐용 종류 — 고르기만. 종류 수정 · 삭제는 삐용 API 에 없다.
-                     * ★ ERP 줄과 같은 칸 · 같은 배치(2026-11-19) — 끝의 [수정] · [삭제] 자리를 두고 잠근다.
-                     */
-                    const on = bbiyongKey === r.key;
-                    return (
-                      <TableRow
-                        key={r.key}
-                        className={`${view.nodeGrid}${on ? ` ${styles.nodeOn}` : ''}`}
-                        selected={on}
-                        onClick={() => {
-                          setCategory(null);
-                          setBbiyongKey(r.key);
-                        }}
-                      >
-                        {ownerTag}
-                        <span className={`${styles.nodeKey} ${view.codeCell}`}>{r.code}</span>
-                        <span className={styles.nodeLabel}>{r.name}</span>
-                        <span className={`${styles.nodeCount} ${tableCell.right}`}>{r.count}</span>
-                        <span className={view.nodeActions} role="presentation" onClick={(e) => e.stopPropagation()}>
-                          <Button variant="ghost" size="sm" style={BTN_XS} disabled title={BBIYONG_TYPE_LOCKED}>
-                            수정
-                          </Button>
-                          <Button variant="danger" size="sm" style={BTN_XS} disabled title={BBIYONG_TYPE_LOCKED}>
-                            삭제
-                          </Button>
-                        </span>
-                      </TableRow>
-                    );
-                  }
-                  const m = r.master;
+                shownMasters.map((m) => {
+                  const owner = masterOwner(m);
                   const why = masterBlockReason(m);
                   const on = category === m.category;
                   return (
                     <TableRow
-                      key={r.key}
+                      key={m.category}
                       className={`${view.nodeGrid}${on ? ` ${styles.nodeOn}` : ''}`}
                       selected={on}
-                      onClick={() => {
-                        setBbiyongKey(null);
-                        setCategory(m.category);
-                      }}
+                      onClick={() => setCategory(m.category)}
                     >
-                      {ownerTag}
+                      {/* ★ 업무구분 딱지 — 폭을 맞춰 코드 · 이름이 같은 자리에서 시작한다(2026-11-19). */}
+                      <span>
+                        <span
+                          className={`${styles.tag} ${styles.bizTpTag} ${owner === 'erp' ? styles.tagOff : styles.tagOn}`}
+                          title="업무구분"
+                        >
+                          {codeBizTpLabel(owner, bizTps)}
+                        </span>
+                      </span>
                       <span className={`${styles.nodeKey} ${view.codeCell}`}>{m.category}</span>
                       <span className={styles.nodeLabel}>{m.name}</span>
                       <span className={`${styles.nodeCount} ${tableCell.right}`}>{m.lineCount}</span>
@@ -453,14 +386,12 @@ export function CodesView() {
         </aside>
 
         {/* ══════════ 우측 · 코드값 ══════════ */}
-        <section className={styles.panel}>
+        <section className={`${styles.panel} ${view.panelSplit}`}>
           {/* ★ 코드값을 받아 오는 동안 칸 맨 위에 막대(공통 로딩바 · 2026-11-15). 표는 비워 둔다. */}
           {master !== null && linesBusy ? <LoadingBar /> : null}
           {error ? <p className={styles.error}>{error}</p> : null}
 
-          {bbiyongType !== null ? (
-            <BbiyongPanel type={bbiyongType} onChanged={() => void refreshBbiyong()} />
-          ) : master === null ? (
+          {master === null ? (
             <PanelEmpty
               icon="settings"
               lead="분류코드를 고르세요"
@@ -555,6 +486,12 @@ export function CodesView() {
                   코드값 추가
                 </Button>
               </div>
+              {/* ★ 에스원 · 공통 분류 — [삭제] · 코드값 바꾸기를 잠근 이유(2026-12-13). */}
+              {bizLocked ? (
+                <p className={styles.blocked} role="status">
+                  {LOCKED_BIZ_TP_TEXT}
+                </p>
+              ) : null}
 
               <div className={styles.tableWrap}>
                 {/* ★ 2026-11-25 일관성 — 공통 표(Table · 머리글 아쿠아). 칸 폭은 LINE_COLS */}
@@ -572,7 +509,7 @@ export function CodesView() {
                     <TableEmpty>{lines.length === 0 ? '코드값이 없습니다' : '조회 결과가 없습니다'}</TableEmpty>
                   ) : (
                     shownLines.map((l) => {
-                      const why = lineBlockReason(l);
+                      const why = bizLocked ? LOCKED_BIZ_TP_TEXT : lineBlockReason(l);
                       return (
                         <TableRow key={l.lineId} className={`${view.lineGrid}${l.isActive ? '' : ` ${view.rowOff}`}`} muted={!l.isActive}>
                           <span>
@@ -667,7 +604,7 @@ export function CodesView() {
 
       {/* ── 팝업 ───────────────────────────────────────────────────────── */}
       {dialog?.kind === 'master' ? (
-        <MasterDialog master={dialog.master} onClose={() => setDialog(null)} onSaved={afterWrite} />
+        <MasterDialog master={dialog.master} bizTpOptions={bizTps} onClose={() => setDialog(null)} onSaved={afterWrite} />
       ) : null}
       {dialog?.kind === 'partition' ? (
         <PartitionDialog
@@ -682,6 +619,7 @@ export function CodesView() {
           category={dialog.category}
           partitions={partitions}
           line={dialog.line}
+          bizLocked={bizLocked}
           onClose={() => setDialog(null)}
           onSaved={afterWrite}
         />

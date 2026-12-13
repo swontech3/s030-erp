@@ -38,6 +38,7 @@ import {
   codeLockReason,
   codeLocked,
   createLine,
+  LOCKED_BIZ_TP_TEXT,
   saveLine,
   type CodeLine,
   type CodePartition,
@@ -55,11 +56,16 @@ interface Props {
   partitions: readonly CodePartition[];
   /** `null` 이면 신규다. */
   line: CodeLine | null;
+  /**
+   * 에스원 · 공통 업무구분 분류인가(2026-12-13 코드관리 통일화) — 기존 코드값의 **코드값 칸**을 잠근다.
+   * 이름 · 순서 · 사용여부는 연다. 판정은 서버(`routes/codes.ts`)가 다시 한다.
+   */
+  bizLocked?: boolean;
   onClose: () => void;
   onSaved: () => void;
 }
 
-export function LineDialog({ category, partitions, line, onClose, onSaved }: Props) {
+export function LineDialog({ category, partitions, line, bizLocked = false, onClose, onSaved }: Props) {
   const [form, setForm] = useState({
     /* 신규는 공통(000)을 기본으로 — 24개 분류가 그것 하나뿐이다. */
     useTp: line?.useTp ?? partitions.find((p) => p.useTp === '000')?.useTp ?? partitions[0]?.useTp ?? '000',
@@ -75,7 +81,9 @@ export function LineDialog({ category, partitions, line, onClose, onSaved }: Pro
 
   /** 신규는 잠글 것이 없다. 수정이면 쓰임·앱 상수·시스템 여부로 잠근다. */
   const locked = line !== null && codeLocked(line);
-  const lockWhy = line !== null ? codeLockReason(line) : null;
+  const lockWhy = line !== null ? (codeLockReason(line) ?? (bizLocked ? LOCKED_BIZ_TP_TEXT : null)) : null;
+  /** 코드값 칸 — 쓰임 · 앱 상수에 더해 에스원 · 공통 분류이면 잠근다. */
+  const codeFieldLocked = locked || (line !== null && bizLocked);
 
   const set = (key: 'code' | 'name' | 'description' | 'sortOrder') =>
     (e: { target: { value: string } }) =>
@@ -173,7 +181,7 @@ export function LineDialog({ category, partitions, line, onClose, onSaved }: Pro
             value={form.code}
             onChange={set('code')}
             placeholder="R1"
-            disabled={locked}
+            disabled={codeFieldLocked}
             autoFocus={line === null}
           />
         </Field>

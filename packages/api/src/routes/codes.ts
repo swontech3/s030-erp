@@ -37,7 +37,7 @@
  */
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { requireSession } from '../session/hook.ts';
-import { withCompanyScope, type CompanyScope } from '../db/withCompanyScope.ts';
+import { withCompanyScope, type CompanyScope, type ScopedClient } from '../db/withCompanyScope.ts';
 import {
   countCategoryLines,
   countCodeUsage,
@@ -69,6 +69,7 @@ import {
   type UsageHit,
 } from '../db/codes.ts';
 import { CODE_USAGE, pinnedRefFor, usageRefsFor } from '@swonbiz/shared/domain/code-usage';
+import { CODE_BIZ_TP_CODES, isLockedBizTp } from '@swonbiz/shared/domain/code-biz-tp';
 
 const OPERATOR = 'operator';
 
@@ -179,11 +180,30 @@ const CODE_RE = /^\S{1,20}$/;
 // 응답 모양
 // =============================================================================
 
+/** 새 분류의 업무구분으로 받는 값 — `BBIYONG` · `ERP` · `COMMON`. 안 오면 `ERP`. */
+const BIZ_TP_VALUES: readonly string[] = Object.values(CODE_BIZ_TP_CODES);
+
+/**
+ * 코드 관리가 다루는 분류 — **숨김 분류(`is_hidden`)는 없는 것으로 본다**(대표 결정 2026-12-13).
+ * 트리에서 빠지고, 그 분류의 값 조회·쓰기 주소도 404 로 막는다.
+ */
+async function findVisibleMaster(client: ScopedClient, category: string): Promise<MasterRow | null> {
+  const m = await findMaster(client, BUILD_ID, category);
+  return m && !m.is_hidden ? m : null;
+}
+
+/** 에스원 · 공통 분류의 값을 지우거나 코드값을 바꾸려 할 때의 문구. */
+const lockedText = (what: '코드값' | '삭제'): string =>
+  `에스원 · 공통 업무구분 분류의 코드값은 ${what === '삭제' ? '지울' : '코드값을 바꿀'} 수 없습니다. ` +
+  '이름 · 순서 · 사용여부만 바꿀 수 있습니다';
+
 const toMaster = (m: MasterRow) => ({
   category: m.category,
   name: m.name,
   description: m.description,
   isSystem: m.is_system,
+  /** 업무구분 공통 코드값(`BBIYONG` · `ERP` · `COMMON`). */
+  bizTp: m.biz_tp,
   partitionCount: m.partition_count,
   lineCount: m.line_count,
 });
@@ -242,9 +262,11 @@ export function registerCodeRoutes(app: FastifyInstance): void {
       categories: await listCategories(client),
     }));
 
+    /* ★ 숨김 분류(서버만 읽는 JWT 만료 등)는 그 사용타입까지 함께 뺀다. */
+    const hidden = new Set(data.masters.filter((m) => m.is_hidden).map((m) => m.category));
     return reply.send({
-      masters: data.masters.map(toMaster),
-      categories: data.categories.map(toCategory),
+      masters: data.masters.filter((m) => !m.is_hidden).map(toMaster),
+      categories: data.categories.filter((c) => !hidden.has(c.category)).map(toCategory),
     });
   });
 
@@ -262,6 +284,7 @@ export function registerCodeRoutes(app: FastifyInstance): void {
 
       const { category, useTp } = req.params;
       const result = await withCompanyScope(OPERATOR_SCOPE, async (client) => {
+        if (!(await findVisibleMaster(client, category))) return null;
         const found = await findCategory(client, BUILD_ID, category, useTp);
         if (!found) return null;
         return {
@@ -303,7 +326,7 @@ export function registerCodeRoutes(app: FastifyInstance): void {
 
       const { category } = req.params;
       const result = await withCompanyScope(OPERATOR_SCOPE, async (client) => {
-        const master = await findMaster(client, BUILD_ID, category);
+        const master = await findVisibleMaster(client, category);
         if (!master) return null;
         const all = await listCategories(client);
         return {
@@ -344,11 +367,20 @@ export function registerCodeRoutes(app: FastifyInstance): void {
   // 머리 (분류)
   // ===========================================================================
 
-  app.post<{ Body: { category?: string; name?: string; description?: string } }>(
+  /**
+   * 새 분류. ★ 업무구분(`bizTp`: `BBIYONG` · `ERP` · `COMMON`)은 **만들 때만** 정한다 — 안 오면 `ERP`.
+   *   수정(PATCH)은 업무구분을 받지 않는다(대표 결정 2026-12-13).
+   */
+  app.post<{ Body: { category?: string; name?: string; description?: string; bizTp?: string } }>(
     '/codes-admin/masters',
     async (req, reply) => {
       const session = requireSession(req);
       if (session.role !== OPERATOR) return forbidden(reply);
+
+      const bizTp = text(req.body?.bizTp) ?? CODE_BIZ_TP_CODES.erp;
+      if (!BIZ_TP_VALUES.includes(bizTp)) {
+        return badRequest(reply, `업무구분은 ${BIZ_TP_VALUES.join(' · ')} 가운데 하나입니다`);
+      }
 
       const category = text(req.body?.category)?.toUpperCase() ?? null;
       const name = text(req.body?.name);
@@ -368,6 +400,7 @@ export function registerCodeRoutes(app: FastifyInstance): void {
           buildId: BUILD_ID,
           category,
           patch: { name, description: text(req.body?.description) },
+          bizTp,
           actor: actorOf(session),
         });
         return true;
@@ -388,14 +421,15 @@ export function registerCodeRoutes(app: FastifyInstance): void {
       const name = text(req.body?.name);
       if (!name) return badRequest(reply, '분류코드명을 입력해 주세요');
 
-      const changed = await withCompanyScope(OPERATOR_SCOPE, (client) =>
-        updateMaster(client, {
+      const changed = await withCompanyScope(OPERATOR_SCOPE, async (client) => {
+        if (!(await findVisibleMaster(client, req.params.category))) return 0;
+        return updateMaster(client, {
           buildId: BUILD_ID,
           category: req.params.category,
           patch: { name, description: text(req.body?.description) },
           actor: actorOf(session),
-        }),
-      );
+        });
+      });
       if (changed === 0) return notFound(reply, '분류코드');
       return reply.send({ category: req.params.category });
     },
@@ -427,7 +461,7 @@ export function registerCodeRoutes(app: FastifyInstance): void {
 
       const { category } = req.params;
       const result = await withCompanyScope(OPERATOR_SCOPE, async (client) => {
-        const master = await findMaster(client, BUILD_ID, category);
+        const master = await findVisibleMaster(client, category);
         if (!master) return { kind: 'missing' as const };
 
         const { partitions, lines } = await countMasterPartitions(client, BUILD_ID, category);
@@ -477,7 +511,7 @@ export function registerCodeRoutes(app: FastifyInstance): void {
     if (!name) return badRequest(reply, '사용타입 이름을 입력해 주세요');
 
     const result = await withCompanyScope(OPERATOR_SCOPE, async (client) => {
-      if (!(await findMaster(client, BUILD_ID, category))) return 'no-master' as const;
+      if (!(await findVisibleMaster(client, category))) return 'no-master' as const;
       if (await findCategory(client, BUILD_ID, category, useTp)) return 'duplicate' as const;
       await insertCategory(client, {
         buildId: BUILD_ID,
@@ -507,15 +541,16 @@ export function registerCodeRoutes(app: FastifyInstance): void {
     if (!name) return badRequest(reply, '사용타입 이름을 입력해 주세요');
 
     const { category, useTp } = req.params;
-    const changed = await withCompanyScope(OPERATOR_SCOPE, (client) =>
-      updateCategory(client, {
+    const changed = await withCompanyScope(OPERATOR_SCOPE, async (client) => {
+      if (!(await findVisibleMaster(client, category))) return 0;
+      return updateCategory(client, {
         buildId: BUILD_ID,
         category,
         useTp,
         patch: { name, description: text(req.body?.description) },
         actor: actorOf(session),
-      }),
-    );
+      });
+    });
     if (changed === 0) return notFound(reply, '사용타입');
     return reply.send({ category, useTp });
   });
@@ -546,6 +581,7 @@ export function registerCodeRoutes(app: FastifyInstance): void {
       }
 
       const result = await withCompanyScope(OPERATOR_SCOPE, async (client) => {
+        if (!(await findVisibleMaster(client, category))) return { kind: 'missing' as const };
         const found = await findCategory(client, BUILD_ID, category, useTp);
         if (!found) return { kind: 'missing' as const };
 
@@ -589,6 +625,7 @@ export function registerCodeRoutes(app: FastifyInstance): void {
     if (sortOrder !== null && sortOrder < 0) return badRequest(reply, '순서는 0 이상입니다');
 
     const result = await withCompanyScope(OPERATOR_SCOPE, async (client) => {
+      if (!(await findVisibleMaster(client, category))) return 'no-partition' as const;
       if (!(await findCategory(client, BUILD_ID, category, useTp))) return 'no-partition' as const;
       if (await findLineByCode(client, BUILD_ID, category, useTp, code)) return 'duplicate' as const;
 
@@ -653,11 +690,16 @@ export function registerCodeRoutes(app: FastifyInstance): void {
     const result = await withCompanyScope(OPERATOR_SCOPE, async (client) => {
       const line = await findLine(client, req.params.id);
       if (!line) return { kind: 'missing' as const };
+      const master = await findVisibleMaster(client, line.category);
+      if (!master) return { kind: 'missing' as const };
 
       const code = nextCode ?? line.code;
       const isActive = req.body?.isActive ?? line.is_active;
       const codeChanging = code !== line.code;
       const turningOff = line.is_active && !isActive;
+
+      /* ⓪ 에스원 · 공통 분류 — 코드값은 바꾸지 못한다(이름 · 순서 · 사용여부는 된다). */
+      if (codeChanging && isLockedBizTp(master.biz_tp)) return { kind: 'locked' as const };
 
       /* ③ 앱이 박아 둔 코드값 — 자료가 없어도 막는다. */
       if (codeChanging || turningOff) {
@@ -707,6 +749,8 @@ export function registerCodeRoutes(app: FastifyInstance): void {
     switch (result.kind) {
       case 'missing':
         return notFound(reply, '코드값');
+      case 'locked':
+        return inUse(reply, lockedText('코드값'));
       case 'pinned':
         return inUse(
           reply,
@@ -742,6 +786,10 @@ export function registerCodeRoutes(app: FastifyInstance): void {
     const result = await withCompanyScope(OPERATOR_SCOPE, async (client) => {
       const line = await findLine(client, req.params.id);
       if (!line) return { kind: 'missing' as const };
+      const master = await findVisibleMaster(client, line.category);
+      if (!master) return { kind: 'missing' as const };
+      /* 에스원 · 공통 분류의 값은 지우지 못한다 — 쓰지 않으려면 사용여부를 끈다. */
+      if (isLockedBizTp(master.biz_tp)) return { kind: 'locked' as const };
 
       const pinned = pinnedRefFor(line.category, line.use_tp, line.code);
       if (pinned) {
@@ -758,6 +806,8 @@ export function registerCodeRoutes(app: FastifyInstance): void {
     switch (result.kind) {
       case 'missing':
         return notFound(reply, '코드값');
+      case 'locked':
+        return inUse(reply, lockedText('삭제'));
       case 'pinned':
         return inUse(
           reply,
