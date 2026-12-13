@@ -477,7 +477,8 @@ export function InquiryAdminView({ codes, inApp = false }: Props) {
             문의상담관리
           </h1>
           {/* ★ 앱 안 상세면 감춘다 — 한 건을 보는데 「접수 N건」은 뜻이 없다(3-마 덧붙임 3) */}
-          {showHeadNote(layout, selectedId) ? <p className={styles.sub}>{headNote}</p> : null}
+          {/* ★ PC 는 지웠다 — 건수는 검색 줄 「n건」 하나(디자인 방 2026-12-13). 앱 안은 종전대로 showHeadNote 를 따른다 */}
+          {layout.phone && showHeadNote(layout, selectedId) ? <p className={styles.sub}>{headNote}</p> : null}
         </div>
       </div>
 
@@ -485,6 +486,71 @@ export function InquiryAdminView({ codes, inApp = false }: Props) {
         {/* ══════════ 좌측 · 문의 목록 ══════════ */}
         <div className={styles.list}>
           <div className={styles.listHead}>
+            {layout.phone ? null : (
+              /*
+               * ★ PC 한 줄 — [유형 ▾][상태 ▾][이름 · 연락처 검색][초기화] n건(디자인 방 2026-12-13).
+               *   거르기는 전처럼 고르는 즉시 · 검색어는 250ms 뒤. [조회]는 없다(대표 정함).
+               *   [초기화] = 유형 · 검색어 비우고 상태는 처음 값(접수, initialStatus).
+               */
+              <div className={`${styles.searchRow} ${styles.pcSearchRow}`}>
+                <select
+                  className={`${styles.pcSelect} ${styles.pcType}`}
+                  value={type ?? ''}
+                  aria-label="문의 유형"
+                  onChange={(e) => setType(e.target.value || null)}
+                >
+                  <option value="">유형 전체</option>
+                  {codes.types.map((t) => (
+                    <option key={t.code} value={t.code}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+                {/* ★ 상태 목록은 코드 마스터(QU_ST)에서 온다 — 칩과 같은 출처 · 「접수」를 박지 않는다 */}
+                <select
+                  className={`${styles.pcSelect} ${styles.pcStatus}`}
+                  value={status ?? ''}
+                  aria-label="상태"
+                  onChange={(e) => setStatus(e.target.value || null)}
+                >
+                  {codes.statuses.map((s) => (
+                    <option key={s.code} value={s.code}>
+                      {s.name}
+                    </option>
+                  ))}
+                  <option value="">상태 전체</option>
+                </select>
+                <span className={`${styles.searchWrap} ${styles.pcSearch}`}>
+                  <span className={styles.searchIcon}>
+                    <Icon name="search" size={16} />
+                  </span>
+                  <input
+                    className={styles.search}
+                    placeholder="이름, 연락처 검색"
+                    value={keyword}
+                    onChange={(e) => setKeyword(e.target.value)}
+                  />
+                </span>
+                {/* ★ 검색칸이 126px 밑이 되면(1000건부터) [초기화] · n건이 함께 다음 줄로(대표 정함 2026-12-13) */}
+                <span className={styles.pcTail}>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setType(null);
+                    setKeyword('');
+                    setStatus(initialStatus(layout, null));
+                  }}
+                >
+                  초기화
+                </Button>
+                <span className={styles.count}>{total}건</span>
+                </span>
+              </div>
+            )}
+            {/* ★ 아래 두 줄은 앱 안(휴대폰 모양)만 — 종전 그대로 */}
+            {layout.phone ? (
+            <>
             <div className={styles.searchRow}>
               {/* ★ 앱 안은 감춘다 — 검색 조건은 유형 하나(결재함 목록과 같은 배치 · 2026-11-17) */}
               {layout.keywordSearch ? (
@@ -534,6 +600,8 @@ export function InquiryAdminView({ codes, inApp = false }: Props) {
 
               {layout.typeInSearchRow ? null : typeSelect}
             </div>
+            ) : null}
+            </>
             ) : null}
           </div>
 
