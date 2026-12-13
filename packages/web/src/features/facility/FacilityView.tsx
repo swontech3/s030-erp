@@ -39,6 +39,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Button, Icon, Table, TableHead, TableRow, tableCell, type IconName } from '@/components/ds';
 import { BTN_XS } from '@/features/billing/BillingTable';   // ★ 2026-11-25 정한 것 5 — 줄 안 작은 단추 30px(코드 관리와 같은 방식)
 import { LoadingBar } from '@/components/patterns/LoadingBar';
+import { listBizAddrOf, listDepositOf } from '@swonbiz/shared/domain/space-list-display';
 import {
   FacilityError,
   area,
@@ -759,13 +760,16 @@ function SpacePanel({
                   <span className={tableCell.ellipsis}>{codeName(codes, 'ROOM_TP', s.roomType)}</span>
                   <span className={tableCell.ellipsis}>{codeName(codes, 'ROOM_ST', s.status)}</span>
                   <span className={tableCell.center}>
-                    {/* ★ 날값 Y/N 이 아니다 — 같은 표의 「사용」과 같은 태그로 그린다. */}
-                    <span className={`${styles.tag} ${s.bizAddrAvailable ? styles.tagOn : styles.tagOff}`}>
-                      {s.bizAddrAvailable ? '제공' : '안 함'}
+                    {/* ★ 날값 Y/N 이 아니다 — 같은 표의 「사용」과 같은 태그로 그린다.
+                        ★ 2026-12-13 대표 결정 — 입주 + 지금 계약이 비상주면 「제공」, 그 밖은 호실 체크 값(`listBizAddrOf`) */}
+                    <span className={`${styles.tag} ${listBizAddrOf(s) ? styles.tagOn : styles.tagOff}`}>
+                      {listBizAddrOf(s) ? '제공' : '안 함'}
                     </span>
                   </span>
                   <span className={`${tableCell.right} ${styles.num}`}>{money(s.standardFee)}</span>
-                  <span className={`${tableCell.right} ${styles.num}`}>{money(s.deposit)}</span>
+                  {/* ★ 2026-12-13 대표 결정 — 입주 호실은 지금 계약의 예치금, 아니면 빈칸(`listDepositOf`).
+                      호실의 `deposit`(계약 기본값)은 호실 등록 창에서만 보인다 */}
+                  <span className={`${tableCell.right} ${styles.num}`}>{money(listDepositOf(s))}</span>
                   <span className={tableCell.center}>
                     <span className={`${styles.tag} ${s.isActive ? styles.tagOn : styles.tagOff}`}>
                       {s.isActive ? '사용' : '사용 안 함'}

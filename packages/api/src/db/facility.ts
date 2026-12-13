@@ -318,6 +318,14 @@ export interface SpaceAdminRow {
    */
   live_contracts: number;
   all_contracts: number;
+  /**
+   * ★ 2026-12-13 대표 결정 — 호실관리 목록 「예치금」 · 「주소제공」 표시용(`domain/space-list-display`).
+   *   지금 계약 = 이 호실에 걸린 **확정(confirmed)** 계약(호실상태 「입주중」 규칙과 같다 — `spaceStatus.ts`).
+   *   예치금 · 계약구분은 그 계약이 **딱 하나**일 때만 그 계약의 이 호실 줄 값이고, 아니면 null 이다.
+   */
+  current_contracts: number;
+  current_deposit: number | null;
+  current_room_type: string | null;
 }
 
 /**
@@ -336,8 +344,17 @@ export async function listSpacesOfFloor(client: ScopedClient, floorId: string): 
                JOIN public.tb_s080_contracts k ON k.contract_id = cs.contract_id
               WHERE cs.space_id = s.space_id AND k.status = ANY($2::text[])) AS live_contracts,
             (SELECT count(*)::int FROM public.tb_s080_contract_spaces cs
-              WHERE cs.space_id = s.space_id) AS all_contracts
+              WHERE cs.space_id = s.space_id) AS all_contracts,
+            cur.current_contracts, cur.current_deposit, cur.current_room_type
        FROM public.tb_s080_spaces s
+       CROSS JOIN LATERAL (
+         SELECT count(DISTINCT cs.contract_id)::int AS current_contracts,
+                CASE WHEN count(DISTINCT cs.contract_id) = 1 THEN sum(cs.deposit)::int END AS current_deposit,
+                CASE WHEN count(DISTINCT cs.contract_id) = 1 THEN min(cs.room_type) END AS current_room_type
+           FROM public.tb_s080_contract_spaces cs
+           JOIN public.tb_s080_contracts k ON k.contract_id = cs.contract_id
+          WHERE cs.space_id = s.space_id AND k.status = 'confirmed'
+       ) cur
       WHERE s.floor_id = $1
       ORDER BY s.room_type, s.room_name NULLS LAST, s.space_id`,
     [floorId, LIVE_STATUSES],

@@ -186,6 +186,10 @@ const toSpace = (r: SpaceAdminRow) => ({
   /** 화면이 「지울 수 없음」을 **누르기 전에** 알려 주는 근거다. */
   liveContracts: r.live_contracts,
   allContracts: r.all_contracts,
+  /** ★ 2026-12-13 — 목록 「예치금」 · 「주소제공」 표시용(`domain/space-list-display`). 호실 자료가 아니다. */
+  currentContracts: r.current_contracts,
+  currentDeposit: r.current_deposit,
+  currentRoomType: r.current_room_type,
 });
 
 const toFacility = (r: FacilityRow) => ({
