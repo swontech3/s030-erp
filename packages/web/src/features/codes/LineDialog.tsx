@@ -38,7 +38,6 @@ import {
   codeLockReason,
   codeLocked,
   createLine,
-  LOCKED_BIZ_TP_TEXT,
   saveLine,
   type CodeLine,
   type CodePartition,
@@ -81,8 +80,9 @@ export function LineDialog({ category, partitions, line, bizLocked = false, onCl
 
   /** 신규는 잠글 것이 없다. 수정이면 쓰임·앱 상수·시스템 여부로 잠근다. */
   const locked = line !== null && codeLocked(line);
-  const lockWhy = line !== null ? (codeLockReason(line) ?? (bizLocked ? LOCKED_BIZ_TP_TEXT : null)) : null;
-  /** 코드값 칸 — 쓰임 · 앱 상수에 더해 에스원 · 공통 분류이면 잠근다. */
+  /* ★ 2026-12-13 대표 결정 — 그룹웨어 · 공통 분류의 잠금 안내 띠는 뺐다(코드값 칸 잠금은 그대로). */
+  const lockWhy = line !== null ? codeLockReason(line) : null;
+  /** 코드값 칸 — 쓰임 · 앱 상수에 더해 그룹웨어 · 공통 분류이면 잠근다. */
   const codeFieldLocked = locked || (line !== null && bizLocked);
 
   const set = (key: 'code' | 'name' | 'description' | 'sortOrder') =>

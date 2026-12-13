@@ -32,9 +32,8 @@ import { BTN_XS } from '@/features/billing/BillingTable';
 import { Field, cf } from '@/features/facility/ModalShell';
 import {
   CodesError,
-  LOCKED_PARTITION_TEXT,
   createPartition,
-  partitionBlockReason,
+  partitionDeleteReason,
   removePartition,
   savePartition,
   type CodePartition,
@@ -45,13 +44,13 @@ interface Props {
   category: string;
   /** `null` 이면 신규다. */
   partition: CodePartition | null;
-  /** 에스원 · 공통 분류 — 사용타입 삭제를 잠근다(2026-12-13). 서버도 409 로 막는다. */
-  bizLocked?: boolean;
+  /** 분류의 업무구분 — 그룹웨어 · 공통이면 사용타입 000 · APB 삭제를 잠근다(2026-12-13). 서버도 409 로 막는다. */
+  bizTp?: string | null;
   onClose: () => void;
   onSaved: () => void;
 }
 
-export function PartitionDialog({ category, partition, bizLocked = false, onClose, onSaved }: Props) {
+export function PartitionDialog({ category, partition, bizTp = null, onClose, onSaved }: Props) {
   const [form, setForm] = useState({
     useTp: partition?.useTp ?? '',
     name: partition?.name ?? '',
@@ -62,7 +61,7 @@ export function PartitionDialog({ category, partition, bizLocked = false, onClos
   const [blocked, setBlocked] = useState<string | null>(null);
 
   /** 미리 아는 삭제 차단 사유. 서버가 다시 판정한다. */
-  const deleteWhy = partition ? (bizLocked ? LOCKED_PARTITION_TEXT : partitionBlockReason(partition)) : null;
+  const deleteWhy = partition ? partitionDeleteReason(bizTp, partition) : null;
 
   const set = (key: keyof typeof form) => (e: { target: { value: string } }) =>
     setForm((f) => ({ ...f, [key]: e.target.value }));

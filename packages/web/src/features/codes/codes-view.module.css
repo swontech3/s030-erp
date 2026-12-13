@@ -87,11 +87,10 @@ div.rowOff * {
   color: var(--text-caption);
 }
 
-/* 표 위 단추 줄 — 등록(보통 단추) 왼쪽 */
-.listBar {
+/* 분류 제목줄 오른쪽 끝 단추 — [사용타입 추가] · [코드값 추가](2026-12-13 · 종전 표 위 왼쪽 .listBar) */
+.headActions {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: 14px;
 }

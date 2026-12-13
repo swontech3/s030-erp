@@ -11,7 +11,13 @@
  * ★ 경로가 `/api/codes-admin/**` 다. `/api/codes` 는 **소비용 조회**(계약 폼이 읽는
  *   `GET /codes`)라 겹치면 안 된다 — 이름을 가르는 이유가 그것뿐이다.
  */
-import { codeBizTpOf, codeBizTpOptions, isLockedBizTp, type CodeBizTp } from '@swonbiz/shared/domain/code-biz-tp';
+import {
+  codeBizTpOf,
+  codeBizTpOptions,
+  isLockedBizTp,
+  isLockedPartition,
+  type CodeBizTp,
+} from '@swonbiz/shared/domain/code-biz-tp';
 
 /** 분류(머리) — `tb_s080_code_masters`. */
 export interface CodeMaster {
@@ -322,13 +328,22 @@ export const masterOwner = (m: CodeMaster): CodeOwner => codeBizTpOf(m.bizTp) ??
 /** 이 분류의 값이 잠겼는가(지우기 · 코드값 바꾸기 막음). */
 export const masterLocked = (m: CodeMaster | null | undefined): boolean => isLockedBizTp(m?.bizTp);
 
-/** 잠긴 분류의 안내 문구 — 단추 옆 · 폼 칸 아래에 적는다. */
+/**
+ * 잠긴 분류의 코드값 [삭제] 를 막은 까닭 — 잠긴 단추의 풍선 글(title)로만 쓴다.
+ * ★ 2026-12-13 대표 결정 — 화면의 잠금 안내 띠는 뺐다.
+ */
 export const LOCKED_BIZ_TP_TEXT =
-  '에스원 · 공통 업무구분 분류의 코드값은 지우거나 코드값을 바꿀 수 없습니다. 이름 · 순서 · 사용여부만 바꿀 수 있습니다. ' +
-  '사용타입도 더하거나 지울 수 없습니다';
+  '그룹웨어 · 공통 업무구분 분류의 코드값은 지우거나 코드값을 바꿀 수 없습니다. 이름 · 순서 · 사용여부만 바꿀 수 있습니다';
 
-/** 잠긴 분류의 사용타입 [추가] · [삭제] 를 막은 까닭(2026-12-13 — 그룹웨어 뷰가 000 · APB 만 되돌려 내준다). */
-export const LOCKED_PARTITION_TEXT = '에스원 · 공통 업무구분 분류의 사용타입은 더하거나 지울 수 없습니다';
+/** 그룹웨어 · 공통 분류의 사용타입 000 · APB [삭제] 를 막은 까닭(2026-12-13 — 그룹웨어 뷰가 000 · APB 만 되돌려 내준다). */
+export const LOCKED_PARTITION_TEXT =
+  '그룹웨어 · 공통 업무구분 분류의 사용타입 000 · APB 는 지울 수 없습니다. 새로 만든 사용타입은 지울 수 있습니다';
+
+/** 이 사용타입을 지우지 못하는 까닭 — 업무구분 잠금(000 · APB)까지. 000 은 모든 분류의 규칙이 먼저다(서버와 같은 순서). */
+export function partitionDeleteReason(bizTp: string | null | undefined, p: CodePartition): string | null {
+  if (p.useTp !== '000' && isLockedPartition(bizTp, p.useTp)) return LOCKED_PARTITION_TEXT;
+  return partitionBlockReason(p);
+}
 
 /**
  * ★ 화면 이름은 「업무구분」(2026-11-19). 선택지 · 딱지 글자는 화면에 두지 않고 ERP 공통 코드
