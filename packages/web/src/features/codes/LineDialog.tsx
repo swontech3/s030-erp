@@ -228,15 +228,8 @@ export function LineDialog({ category, partitions, line, bizLocked = false, onCl
         </Field>
       </div>
 
-      {lockWhy ? (
-        <p className={styles.blocked}>{lockWhy}</p>
-      ) : (
-        <p className={styles.formNote}>
-          코드값은 공백 없이 1~20자입니다. <b>이름은 언제나 바꿀 수 있고</b>, 고치면 이 코드를
-          쓰는 화면에 바로 반영됩니다. 코드값과 사용여부는 업무 자료가 쓰고 있으면 바꿀 수
-          없습니다 — 자료가 코드값으로만 연결돼 있어서입니다.
-        </p>
-      )}
+      {/* ★ 2026-12-13 대표 결정 — 아래 안내 글(공백 없이 1~20자 …)은 뺐다. 잠금 까닭은 그대로 보인다. */}
+      {lockWhy ? <p className={styles.blocked}>{lockWhy}</p> : null}
     </Dialog>
   );
 }

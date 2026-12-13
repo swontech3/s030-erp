@@ -69,7 +69,6 @@ import {
   masterLocked,
   LOCKED_BIZ_TP_TEXT,
   masterOwner,
-  usageText,
   type BizTpOption,
   type CodeLine,
   type CodeMaster,
@@ -523,15 +522,11 @@ export function CodesView() {
                           </span>
                           <span className={styles.code}>{l.code}</span>
                           <span>
-                            {/* ★ 「시스템」 딱지를 뺐다(사용자 지시 2026-10-03). */}
+                            {/*
+                              ★ 「시스템」 딱지를 뺐다(사용자 지시 2026-10-03).
+                              ★ 2026-12-13 대표 결정 — 이름만 보인다(「앱이 직접 씀」 · 쓰임 딱지 뺌). 잠금 동작은 그대로.
+                            */}
                             {l.name}
-                            {l.pinnedBy ? (
-                              <span className={`${styles.tag} ${styles.tagWarn}`} title={l.pinnedBy}>
-                                앱이 직접 씀
-                              </span>
-                            ) : l.usage.length > 0 ? (
-                              <span className={`${styles.tag} ${styles.tagWarn}`}>{usageText(l.usage)}</span>
-                            ) : null}
                           </span>
                           <span className={`${styles.num} ${tableCell.right}`}>{l.sortOrder}</span>
                           <span className={tableCell.center}>

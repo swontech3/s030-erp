@@ -164,7 +164,7 @@ export function PartitionDialog({ category, partition, bizTp = null, onClose, on
             autoFocus={partition !== null}
           />
         </Field>
-        <Field label="설명 — 어느 화면이 쓰는가" full>
+        <Field label="비고" full>
           <input
             className={cf.input}
             value={form.description}
@@ -174,13 +174,7 @@ export function PartitionDialog({ category, partition, bizTp = null, onClose, on
         </Field>
       </div>
 
-      <p className={styles.formNote}>
-        사용타입 번호는 숫자 3자입니다(`000` 이 공통). 사용타입은 서로 <b>독립된 목록</b>이라{' '}
-        `001` 은 `000` 의 코드값을 물려받지 않습니다 — 필요한 코드값을 그 사용타입에 다시
-        넣어야 합니다. 이름은 <b>사용타입이 무엇인지</b>를, 설명은 <b>어느 화면이 쓰는지</b>를
-        적습니다.
-        {partition ? ' 사용타입 번호는 바꿀 수 없습니다.' : ''}
-      </p>
+      {/* ★ 2026-12-13 대표 결정 — 아래 안내 글(사용타입 번호는 숫자 3자 …)과 칸 이름 「설명 — 어느 화면이 쓰는가」→「비고」. */}
 
       {/*
         ★★ 삭제는 여기 있다 — 들어오는 길이 코드값 표의 사용타입 글자뿐이라
