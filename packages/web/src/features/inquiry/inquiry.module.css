@@ -1102,3 +1102,77 @@
   text-decoration: none;
   white-space: nowrap;
 }
+
+/*
+ * ══ 문의하기 두 칸 (2026-12-13) ═══════════════════════════════════════════════
+ *
+ * ★ 새 class 만 쓴다 — 목록 · 글 보기와 함께 쓰는 규칙(.main · .sec · .fields · .formFoot)은
+ *   그대로다. 문의하기 화면만 PublicShell `wide` 로 본문을 넓힌다(머리 · 푸터는 800px).
+ * ★ 768 미만은 아래 규칙이 하나도 걸리지 않아 전처럼 한 줄로 쌓인다
+ *   (연락처 → 문의 내용 · [취소][문의 등록]).
+ */
+.mainWide {
+  max-width: 1120px;
+}
+
+@media (min-width: 768px) {
+  /* 왼쪽 문의 내용 · 오른쪽 연락처 — 글 순서는 연락처가 먼저라 칸 자리로 바꿔 놓는다 */
+  .formCols {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    column-gap: 16px;
+    align-items: stretch;
+  }
+
+  .colMain {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .colSide {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  /* 오른쪽 칸 안 — 이름 · 회사명 / 연락처 · 이메일 / 비밀번호 (칸이 좁으면 한 줄에 하나) */
+  .sideFields {
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  }
+
+  .fName {
+    order: 1;
+  }
+
+  .fCompany {
+    order: 2;
+  }
+
+  .fPhone {
+    order: 3;
+  }
+
+  .fEmail {
+    order: 4;
+  }
+
+  .fPw {
+    order: 5;
+  }
+
+  /* 아래 가운데 [문의 등록][취소] — 등록이 폭을 다 가져가지 않는다 */
+  .formFootCenter {
+    justify-content: center;
+  }
+
+  .formFootCenter .grow {
+    flex: 0 0 auto;
+    order: -1;
+  }
+}
+
+/* 문의 목록 [문의하기] — 검색 카드 아래 · 표 바로 위 왼쪽(2026-12-13). 제목 줄 오른쪽에서 옮김 */
+.listBar {
+  margin-top: 12px;
+  display: flex;
+  justify-content: flex-start;
+}
