@@ -68,6 +68,7 @@ import {
   lineUseTpLabel,
   masterBlockReason,
   masterLocked,
+  LOCKED_PARTITION_TEXT,
   masterOwner,
   usageText,
   type BizTpOption,
@@ -469,10 +470,13 @@ export function CodesView() {
                   여기에는 더하는 것만 남는다 — 오른쪽은 고른 분류코드의 **속**을 다룬다.
               */}
               <div className={view.listBar}>
+                {/* ★ 에스원 · 공통 분류는 사용타입을 더하지 못한다(2026-12-13) — 서버도 409 */}
                 <Button
                   size="sm"
                   variant="ghost"
                   iconLeft={<Icon name="plus" size={16} />}
+                  disabled={bizLocked}
+                  title={bizLocked ? LOCKED_PARTITION_TEXT : undefined}
                   onClick={() => setDialog({ kind: 'partition', category: master.category, partition: null })}
                 >
                   사용타입 추가
@@ -610,6 +614,7 @@ export function CodesView() {
         <PartitionDialog
           category={dialog.category}
           partition={dialog.partition}
+          bizLocked={bizLocked}
           onClose={() => setDialog(null)}
           onSaved={afterWrite}
         />
