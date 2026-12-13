@@ -69,7 +69,7 @@ import {
   type UsageHit,
 } from '../db/codes.ts';
 import { CODE_USAGE, pinnedRefFor, usageRefsFor } from '@swonbiz/shared/domain/code-usage';
-import { CODE_BIZ_TP_CODES, isLockedBizTp } from '@swonbiz/shared/domain/code-biz-tp';
+import { CODE_BIZ_TP_CODES, isLockedBizTp, isLockedPartition } from '@swonbiz/shared/domain/code-biz-tp';
 
 const OPERATOR = 'operator';
 
@@ -192,18 +192,18 @@ async function findVisibleMaster(client: ScopedClient, category: string): Promis
   return m && !m.is_hidden ? m : null;
 }
 
-/** 에스원 · 공통 분류의 값을 지우거나 코드값을 바꾸려 할 때의 문구. */
+/** 그룹웨어 · 공통 분류의 값을 지우거나 코드값을 바꾸려 할 때의 문구. */
 const lockedText = (what: '코드값' | '삭제'): string =>
-  `에스원 · 공통 업무구분 분류의 코드값은 ${what === '삭제' ? '지울' : '코드값을 바꿀'} 수 없습니다. ` +
+  `그룹웨어 · 공통 업무구분 분류의 코드값은 ${what === '삭제' ? '지울' : '코드값을 바꿀'} 수 없습니다. ` +
   '이름 · 순서 · 사용여부만 바꿀 수 있습니다';
 
 /**
- * 에스원 · 공통 분류의 사용타입을 더하거나 지우려 할 때의 문구(대표 결정 2026-12-13).
- * 그룹웨어 뷰가 사용타입 000 · APB 만 되돌려 내주므로 사용타입은 이관된 그대로 둔다.
+ * 그룹웨어 · 공통 분류의 사용타입 000 · APB 를 지우려 할 때의 문구(대표 결정 2026-12-13).
+ * 그룹웨어 뷰가 사용타입 000 · APB 만 되돌려 내주므로 그 둘은 남긴다. 새로 만든 사용타입은 지울 수 있다.
  */
-const lockedPartitionText = (what: '추가' | '삭제'): string =>
-  `에스원 · 공통 업무구분 분류의 사용타입은 ${what === '삭제' ? '지울' : '더할'} 수 없습니다. ` +
-  '사용타입 이름 · 설명과 코드값 추가 · 이름 · 순서 · 사용여부는 바꿀 수 있습니다';
+const LOCKED_PARTITION_DELETE_TEXT =
+  '그룹웨어 · 공통 업무구분 분류의 사용타입 000 · APB 는 지울 수 없습니다. ' +
+  '새로 만든 사용타입은 지울 수 있습니다';
 
 const toMaster = (m: MasterRow) => ({
   category: m.category,
@@ -519,10 +519,7 @@ export function registerCodeRoutes(app: FastifyInstance): void {
     if (!name) return badRequest(reply, '사용타입 이름을 입력해 주세요');
 
     const result = await withCompanyScope(OPERATOR_SCOPE, async (client) => {
-      const master = await findVisibleMaster(client, category);
-      if (!master) return 'no-master' as const;
-      /* 에스원 · 공통 분류에는 사용타입을 더하지 못한다(2026-12-13). */
-      if (isLockedBizTp(master.biz_tp)) return 'locked' as const;
+      if (!(await findVisibleMaster(client, category))) return 'no-master' as const;
       if (await findCategory(client, BUILD_ID, category, useTp)) return 'duplicate' as const;
       await insertCategory(client, {
         buildId: BUILD_ID,
@@ -535,7 +532,6 @@ export function registerCodeRoutes(app: FastifyInstance): void {
     });
 
     if (result === 'no-master') return notFound(reply, '분류코드');
-    if (result === 'locked') return inUse(reply, lockedPartitionText('추가'));
     if (result === 'duplicate') {
       return conflict(reply, `이미 있는 사용타입입니다: ${category}/${useTp}`);
     }
@@ -595,8 +591,8 @@ export function registerCodeRoutes(app: FastifyInstance): void {
       const result = await withCompanyScope(OPERATOR_SCOPE, async (client) => {
         const master = await findVisibleMaster(client, category);
         if (!master) return { kind: 'missing' as const };
-        /* 에스원 · 공통 분류의 사용타입은 지우지 못한다(2026-12-13). */
-        if (isLockedBizTp(master.biz_tp)) return { kind: 'locked' as const };
+        /* 그룹웨어 · 공통 분류의 사용타입 000 · APB 는 지우지 못한다 — 새로 만든 것은 지운다(2026-12-13). */
+        if (isLockedPartition(master.biz_tp, useTp)) return { kind: 'locked' as const };
         const found = await findCategory(client, BUILD_ID, category, useTp);
         if (!found) return { kind: 'missing' as const };
 
@@ -608,7 +604,7 @@ export function registerCodeRoutes(app: FastifyInstance): void {
       });
 
       if (result.kind === 'missing') return notFound(reply, '사용타입');
-      if (result.kind === 'locked') return inUse(reply, lockedPartitionText('삭제'));
+      if (result.kind === 'locked') return inUse(reply, LOCKED_PARTITION_DELETE_TEXT);
       if (result.kind === 'blocked') {
         return inUse(
           reply,
@@ -714,7 +710,7 @@ export function registerCodeRoutes(app: FastifyInstance): void {
       const codeChanging = code !== line.code;
       const turningOff = line.is_active && !isActive;
 
-      /* ⓪ 에스원 · 공통 분류 — 코드값은 바꾸지 못한다(이름 · 순서 · 사용여부는 된다). */
+      /* ⓪ 그룹웨어 · 공통 분류 — 코드값은 바꾸지 못한다(이름 · 순서 · 사용여부는 된다). */
       if (codeChanging && isLockedBizTp(master.biz_tp)) return { kind: 'locked' as const };
 
       /* ③ 앱이 박아 둔 코드값 — 자료가 없어도 막는다. */
@@ -804,7 +800,7 @@ export function registerCodeRoutes(app: FastifyInstance): void {
       if (!line) return { kind: 'missing' as const };
       const master = await findVisibleMaster(client, line.category);
       if (!master) return { kind: 'missing' as const };
-      /* 에스원 · 공통 분류의 값은 지우지 못한다 — 쓰지 않으려면 사용여부를 끈다. */
+      /* 그룹웨어 · 공통 분류의 값은 지우지 못한다 — 쓰지 않으려면 사용여부를 끈다. */
       if (isLockedBizTp(master.biz_tp)) return { kind: 'locked' as const };
 
       const pinned = pinnedRefFor(line.category, line.use_tp, line.code);

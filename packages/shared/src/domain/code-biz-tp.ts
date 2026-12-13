@@ -77,3 +77,12 @@ export function codeBizTpLabel(tp: CodeBizTp, options: readonly { tp: CodeBizTp;
 export function isLockedBizTp(bizTp: string | null | undefined): boolean {
   return bizTp === CODE_BIZ_TP_CODES.bbiyong || bizTp === CODE_BIZ_TP_CODES.common;
 }
+
+/**
+ * 지우지 못하는 사용타입인가 — 그룹웨어(`BBIYONG`) · 공통(`COMMON`) 분류의 사용타입 000 · APB
+ * (그룹웨어 뷰가 되돌려 내주는 것, `GROUPWARE_CATEGORY_TO_USE_TP`). 대표 결정 2026-12-13 —
+ * 사용타입 추가 · 새로 만든 사용타입 삭제는 허용한다. ★ 판정은 서버, 화면은 같은 함수로 [삭제] 를 잠근다.
+ */
+export function isLockedPartition(bizTp: string | null | undefined, useTp: string): boolean {
+  return isLockedBizTp(bizTp) && Object.values(GROUPWARE_CATEGORY_TO_USE_TP).includes(useTp);
+}

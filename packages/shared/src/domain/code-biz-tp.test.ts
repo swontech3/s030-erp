@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { CODE_BIZ_TP_CATEGORY, codeBizTpLabel, codeBizTpOf, codeBizTpOptions, isLockedBizTp } from './code-biz-tp';
+import {
+  CODE_BIZ_TP_CATEGORY,
+  codeBizTpLabel,
+  codeBizTpOf,
+  codeBizTpOptions,
+  isLockedBizTp,
+  isLockedPartition,
+} from './code-biz-tp';
 import { PINNED_CODES } from './code-usage';
 
 describe('업무구분(CODE_BIZ_TP) — 코드 관리 왼쪽 목록', () => {
@@ -46,5 +53,23 @@ describe('잠긴 업무구분(isLockedBizTp) — 에스원 · 공통 분류의 �
     expect(isLockedBizTp('')).toBe(false);
     expect(isLockedBizTp(null)).toBe(false);
     expect(isLockedBizTp(undefined)).toBe(false);
+  });
+});
+
+describe('지우지 못하는 사용타입(isLockedPartition) — 그룹웨어 · 공통 분류의 000 · APB', () => {
+  it('BBIYONG · COMMON 의 000 · APB 는 잠김', () => {
+    expect(isLockedPartition('BBIYONG', '000')).toBe(true);
+    expect(isLockedPartition('BBIYONG', 'APB')).toBe(true);
+    expect(isLockedPartition('COMMON', '000')).toBe(true);
+    expect(isLockedPartition('COMMON', 'APB')).toBe(true);
+  });
+  it('BBIYONG · COMMON 에 새로 만든 사용타입은 열림', () => {
+    expect(isLockedPartition('BBIYONG', '001')).toBe(false);
+    expect(isLockedPartition('COMMON', '002')).toBe(false);
+  });
+  it('ERP · 빈 업무구분은 열림(000 은 서버가 따로 막는다)', () => {
+    expect(isLockedPartition('ERP', 'APB')).toBe(false);
+    expect(isLockedPartition('ERP', '001')).toBe(false);
+    expect(isLockedPartition(null, 'APB')).toBe(false);
   });
 });

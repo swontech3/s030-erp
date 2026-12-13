@@ -60,7 +60,6 @@ import { BTN_XS } from '@/features/billing/BillingTable';
 import { cf } from '@/features/facility/ModalShell';
 import {
   CodesError,
-  LOCKED_BIZ_TP_TEXT,
   loadBizTpOptions,
   loadMasterLines,
   loadTree,
@@ -68,9 +67,8 @@ import {
   lineUseTpLabel,
   masterBlockReason,
   masterLocked,
-  LOCKED_PARTITION_TEXT,
+  LOCKED_BIZ_TP_TEXT,
   masterOwner,
-  usageText,
   type BizTpOption,
   type CodeLine,
   type CodeMaster,
@@ -414,6 +412,28 @@ export function CodesView() {
                     <p className={styles.panelSub}>{master.description}</p>
                   ) : null}
                 </div>
+                {/*
+                  ★ 2026-12-13 대표 결정 — [사용타입 추가] · [코드값 추가] 는 분류 제목줄 오른쪽 끝(위치만 · 모양 그대로).
+                    종전: 검색 줄 아래 표 위 왼쪽(2026-11-25 일관성). 분류코드 수정 · 삭제는 왼쪽 목록의 줄에 있다.
+                */}
+                <div className={view.headActions}>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    iconLeft={<Icon name="plus" size={16} />}
+                    onClick={() => setDialog({ kind: 'partition', category: master.category, partition: null })}
+                  >
+                    사용타입 추가
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    iconLeft={<Icon name="plus" size={16} />}
+                    onClick={() => setDialog({ kind: 'line', category: master.category, line: null })}
+                  >
+                    코드값 추가
+                  </Button>
+                </div>
               </div>
 
               {/* 오른쪽 검색 — 사용타입 · 코드값 · 코드값 이름 */}
@@ -464,39 +484,6 @@ export function CodesView() {
                 <ListNote>{linesBusy ? '' : `${shownLines.length}건`}</ListNote>
               </div>
 
-              {/*
-                ★ 2026-11-25 일관성 — 등록 = 보통 단추 · 표 위 왼쪽(종전 제목 줄 오른쪽 주 단추 둘).
-                ★ 분류코드 수정·삭제는 **왼쪽 목록의 줄로 옮겼다**(사용자 지시 2026-10-03).
-                  여기에는 더하는 것만 남는다 — 오른쪽은 고른 분류코드의 **속**을 다룬다.
-              */}
-              <div className={view.listBar}>
-                {/* ★ 에스원 · 공통 분류는 사용타입을 더하지 못한다(2026-12-13) — 서버도 409 */}
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  iconLeft={<Icon name="plus" size={16} />}
-                  disabled={bizLocked}
-                  title={bizLocked ? LOCKED_PARTITION_TEXT : undefined}
-                  onClick={() => setDialog({ kind: 'partition', category: master.category, partition: null })}
-                >
-                  사용타입 추가
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  iconLeft={<Icon name="plus" size={16} />}
-                  onClick={() => setDialog({ kind: 'line', category: master.category, line: null })}
-                >
-                  코드값 추가
-                </Button>
-              </div>
-              {/* ★ 에스원 · 공통 분류 — [삭제] · 코드값 바꾸기를 잠근 이유(2026-12-13). */}
-              {bizLocked ? (
-                <p className={styles.blocked} role="status">
-                  {LOCKED_BIZ_TP_TEXT}
-                </p>
-              ) : null}
-
               <div className={styles.tableWrap}>
                 {/* ★ 2026-11-25 일관성 — 공통 표(Table · 머리글 아쿠아). 칸 폭은 LINE_COLS */}
                 <Table cols={LINE_COLS}>
@@ -535,15 +522,11 @@ export function CodesView() {
                           </span>
                           <span className={styles.code}>{l.code}</span>
                           <span>
-                            {/* ★ 「시스템」 딱지를 뺐다(사용자 지시 2026-10-03). */}
+                            {/*
+                              ★ 「시스템」 딱지를 뺐다(사용자 지시 2026-10-03).
+                              ★ 2026-12-13 대표 결정 — 이름만 보인다(「앱이 직접 씀」 · 쓰임 딱지 뺌). 잠금 동작은 그대로.
+                            */}
                             {l.name}
-                            {l.pinnedBy ? (
-                              <span className={`${styles.tag} ${styles.tagWarn}`} title={l.pinnedBy}>
-                                앱이 직접 씀
-                              </span>
-                            ) : l.usage.length > 0 ? (
-                              <span className={`${styles.tag} ${styles.tagWarn}`}>{usageText(l.usage)}</span>
-                            ) : null}
                           </span>
                           <span className={`${styles.num} ${tableCell.right}`}>{l.sortOrder}</span>
                           <span className={tableCell.center}>
@@ -614,7 +597,7 @@ export function CodesView() {
         <PartitionDialog
           category={dialog.category}
           partition={dialog.partition}
-          bizLocked={bizLocked}
+          bizTp={master?.bizTp ?? null}
           onClose={() => setDialog(null)}
           onSaved={afterWrite}
         />
