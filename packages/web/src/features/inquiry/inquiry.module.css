@@ -755,6 +755,23 @@
   color: var(--color-danger);
 }
 
+/* 비밀번호 이름표 괄호 — 작고 보통 굵기, 회색(2026-12-13) */
+.labNote {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+/*
+ * 개인정보 동의 묶음 — 연락처 섹션 안(2026-12-13). 따로 있던 카드 대신
+ * 투명 테두리를 두어 동의 오류 때 전처럼 이 묶음만 붉게(.isErr) 한다.
+ */
+.agreeBox {
+  margin-top: 18px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+}
+
 .errBanner {
   margin-top: 20px;
   display: flex;
