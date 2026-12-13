@@ -77,6 +77,13 @@ export interface Space {
   liveContracts: number;
   /** 종료·취소까지 포함한 **이력 전체**. ★ 0 이 아니면 지울 수 없다. */
   allContracts: number;
+  /**
+   * ★ 2026-12-13 대표 결정 — 목록 「예치금」 · 「주소제공」 표시용(`@swonbiz/shared/domain/space-list-display`).
+   *   지금 계약(확정) 수 · 그 계약이 하나일 때의 이 호실 줄 예치금 · 계약구분. 호실 자료가 아니다.
+   */
+  currentContracts: number;
+  currentDeposit: number | null;
+  currentRoomType: string | null;
 }
 
 export interface MeetingRoom {
