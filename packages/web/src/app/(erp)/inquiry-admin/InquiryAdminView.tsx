@@ -531,7 +531,7 @@ export function InquiryAdminView({ codes, inApp = false }: Props) {
                     onChange={(e) => setKeyword(e.target.value)}
                   />
                 </span>
-                {/* ★ 검색칸이 160px 밑이 되면 [초기화] · n건이 함께 다음 줄로(대표 정함 2026-12-13) */}
+                {/* ★ 검색칸이 126px 밑이 되면(1000건부터) [초기화] · n건이 함께 다음 줄로(대표 정함 2026-12-13) */}
                 <span className={styles.pcTail}>
                 <Button
                   variant="ghost"

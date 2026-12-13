@@ -1322,7 +1322,7 @@
   flex-wrap: wrap;
 }
 
-/* 유형 약 110 · 상태 약 100 — 긴 이름은 상자 안에서 「…」(대표 정함 2026-12-13) */
+/* 유형 100 · 상태 92 — 긴 이름은 상자 안에서 「…」(대표 정함 2026-12-13) */
 .pcType,
 .pcStatus {
   overflow: hidden;
@@ -1331,17 +1331,17 @@
 }
 
 .pcType {
-  width: 110px;
-}
-
-.pcStatus {
   width: 100px;
 }
 
-/* 검색칸 최소 160px — 모자라면 아래 .pcTail 이 다음 줄로 */
+.pcStatus {
+  width: 92px;
+}
+
+/* 검색칸 최소 126px — 모자라면 아래 .pcTail 이 다음 줄로 */
 .pcSearch {
-  flex: 1 1 160px;
-  min-width: 160px;
+  flex: 1 1 126px;
+  min-width: 126px;
 }
 
 .pcTail {
