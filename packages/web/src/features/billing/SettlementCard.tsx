@@ -209,10 +209,12 @@ export function SettleDialog({ s, onClose, onDone }: { s: Settlement; onClose: (
   };
   /** 계산 내역 마지막 줄 금액 — 환불액 칸도 이 글자 그대로 보인다. */
   const netText = dir.kind === 'none' ? '₩0' : won(dir.amount);
+  /** 날짜 칸 이름 — 받을 돈이면 「납부일」, 환불 · 0원이면 「지급일」(보이는 이름만 · 저장 값은 같은 paidOn — 2026-12-12 디자인) */
+  const dateLabel = dir.kind === 'charge' ? '납부일' : '지급일';
 
   const submit = async () => {
     if (!processedOn) {
-      setError('지급일을 입력해 주세요');
+      setError(`${dateLabel}을 입력해 주세요`);
       return;
     }
     setBusy(true);
@@ -302,7 +304,7 @@ export function SettleDialog({ s, onClose, onDone }: { s: Settlement; onClose: (
           <div className={sd.pair}>
             <label className={cf.field}>
               <span className={cf.label}>
-                지급일 <span className={cf.req}>*</span>
+                {dateLabel} <span className={cf.req}>*</span>
               </span>
               <input type="date" className={cf.input} value={processedOn} onChange={(e) => setProcessedOn(e.target.value)} />
             </label>
