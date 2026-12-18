@@ -550,7 +550,7 @@ export function LoginView({ inApp }: { inApp: boolean }) {
                 transition: 'color var(--dur) var(--ease-out)',
               }}
             >
-              무료 상담 신청
+              상담 신청
               <Icon name="arrow-up-right" size={14} />
             </a>
           </div>
