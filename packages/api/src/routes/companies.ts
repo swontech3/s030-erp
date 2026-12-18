@@ -74,7 +74,7 @@ function asBadRequest(err: unknown, reply: FastifyReply): FastifyReply | never {
 }
 
 /** 응답 모양 — DB 의 snake_case 를 그대로 내보내지 않는다. */
-function toCompany(row: CompanyRow) {
+export function toCompany(row: CompanyRow) {
   return {
     companyId: row.company_id,
     buildId: row.build_id,
@@ -100,13 +100,15 @@ function toCompany(row: CompanyRow) {
      *
      * ★ `linked` 판정은 `orgId` 로 한다 — `status` 는 「왜 아직 아닌가」를 말하는
      *   값이고, 둘이 어긋나면 `orgId` 를 믿는다(마이그레이션 031 주석).
+     * ★★ 2026-12-18 — 단, 번호가 있어도 `link_status` 가 `pending` 이면(퇴실 · 재입주 실패) `pending` 과 사유를 준다.
+     *    늘 `linked` 를 주면 계약 폼을 다시 열 때 배너가 사라져 [다시 시도]를 누를 길이 없다(굿피플디엑스).
      */
     bbiyong: {
       orgId: row.link_s020_org_id,
       orgCode: row.link_org_code,
-      status: row.link_s020_org_id !== null ? 'linked' : (row.link_status ?? null),
-      /** ★ 운영자에게 그대로 보여주는 문구다. 연결된 뒤에는 비어 있다. */
-      reason: row.link_s020_org_id !== null ? null : row.link_failed_reason,
+      status: row.link_s020_org_id !== null && row.link_status !== 'pending' ? 'linked' : (row.link_status ?? null),
+      /** ★ 운영자에게 그대로 보여주는 문구다. 연결된 뒤에는 비어 있다(대기 중이면 남긴다). */
+      reason: row.link_s020_org_id !== null && row.link_status !== 'pending' ? null : row.link_failed_reason,
     },
   };
 }
