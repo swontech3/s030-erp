@@ -184,7 +184,7 @@ export async function registerOrgForCompany(args: {
     console.error(`[bbiyong] 회사 등록 중 예기치 못한 실패 company=${companyId}: ${(err as Error).message}`);
     return {
       kind: 'pending',
-      reason: '삐용 회사 등록이 끝나지 않았습니다. 잠시 후 다시 시도해 주세요',
+      reason: '그룹웨어 회사 등록 처리가 끝나지 않았습니다. 잠시 후 다시 시도해 주세요',
     };
   }
 }
@@ -218,18 +218,32 @@ async function bizInfoAfterRegister(
      여기서 던지면 그 응답이 500 이 되어 운영자가 업무가 안 된 줄 안다.
    ══════════════════════════════════════════════════════════════════════════ */
 
-/** `callBbiyong` 을 거쳐 한 번 부른다. 예기치 못한 실패도 대기로 바꾼다(등록과 같은 catch). */
+/**
+ * `callBbiyong` 을 거쳐 한 번 부른다. 예기치 못한 실패도 대기로 바꾼다(등록과 같은 catch).
+ *
+ * ★★ 2026-12-18 — 그 실패를 **`savePending` 으로 그 회사에 적는다**(`applyOp` 의 삐용 장애와 같은 길).
+ *    전에는 로그만 남겨 `link_status` 가 `linked` 로 남았고, [다시 시도]가 「고칠 것 없음」(`already`)으로
+ *    끝나 놓친 재입주를 되찾을 길이 없었다(굿피플디엑스 — 재계약 확정 때 세션 만료).
+ * ★ 사유를 적다가 또 실패해도 **던지지 않는다** — 계약 업무는 이미 커밋됐다(위 ★). 로그만 남긴다.
+ */
 async function callOrFail(
   label: string,
   companyId: string,
   session: ErpSession,
+  actor: string,
   run: (accessToken: string) => Promise<OrgLinkResult>,
 ): Promise<OrgLinkResult> {
   try {
     return await callBbiyong(session.erpSid, run);
   } catch (err) {
     console.error(`[bbiyong] ${label} 중 예기치 못한 실패 company=${companyId}: ${(err as Error).message}`);
-    return { kind: 'pending', reason: `삐용 ${label}이 끝나지 않았습니다. 잠시 후 다시 시도해 주세요` };
+    const reason = `그룹웨어 ${label} 처리가 끝나지 않았습니다. 잠시 후 다시 시도해 주세요`;
+    try {
+      await dbStore(companyId, actor).savePending(reason, true);
+    } catch (saveErr) {
+      console.error(`[bbiyong] ${label} 실패 사유를 적지 못했다 company=${companyId}: ${(saveErr as Error).message}`);
+    }
+    return { kind: 'pending', reason };
   }
 }
 
@@ -240,7 +254,7 @@ export function moduleOffForCompany(args: {
   actor: string;
 }): Promise<OrgLinkResult> {
   const { companyId, session, actor } = args;
-  return callOrFail('퇴실', companyId, session, (accessToken) =>
+  return callOrFail('퇴실', companyId, session, actor, (accessToken) =>
     moduleOffOrg(dbStore(companyId, actor), bbiyongOrg, accessToken),
   );
 }
@@ -252,7 +266,7 @@ export function moduleOnForCompany(args: {
   actor: string;
 }): Promise<OrgLinkResult> {
   const { companyId, session, actor } = args;
-  return callOrFail('재입주', companyId, session, (accessToken) =>
+  return callOrFail('재입주', companyId, session, actor, (accessToken) =>
     moduleOnOrg(dbStore(companyId, actor), bbiyongOrg, accessToken),
   );
 }

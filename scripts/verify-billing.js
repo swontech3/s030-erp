@@ -51,6 +51,14 @@ function check(label, ok, detail) {
 const TAG = `verify-billing-${Date.now()}`;
 /** 서류 없이 만든 임시 회사 — 8번 전용. 끝나면 지운다. */
 const TEMP_COMPANY = `VB-${String(Date.now()).slice(-10)}`;
+/**
+ * ★★ 2026-12-18 검증 전용 회사 — **실제 회사를 고르지 않는다.** 예전에는 「서류 2개 이상 · company_id 첫째」
+ *    회사를 골랐고, 그게 실제 입주사(굿피플디엑스)였다 — 검증의 확정 · 종료가 그 회사에 삐용 퇴실 · 재입주를
+ *    보내려 했고 살아 있는 계약 수를 잠깐씩 바꿨다. 이 회사는 **삐용 연결이 없어** 퇴실 · 재입주를 보낼 곳이 없다.
+ * ★ 확정에 필요한 서류는 대표자 신분증 한 장이다(회원구분 비움 — `missingDocsMessage`). 첨부 기록만 넣고
+ *   스토리지에는 아무것도 올리지 않는다. 끝나면 첨부 기록 · 회사를 지운다(TEMP_COMPANY 와 같은 방식).
+ */
+const VERIFY_COMPANY = `VBC-${String(Date.now()).slice(-10)}`;
 
 const operatorSession = (companyId) => ({
   s020MemberId: 1,
@@ -90,17 +98,6 @@ const json = (res) => {
   );
   const BUILD_ID = buildRows[0]?.build_id;
 
-  // ★ 서류가 있는 회사여야 확정이 통과한다. 없는 회사는 8번이 따로 만든다.
-  const { rows: companyRows } = await asOperator((c) =>
-    c.query(
-      `SELECT c.company_id
-         FROM public.tb_s080_companies c
-        WHERE (SELECT count(*) FROM public.tb_cm_file f WHERE f.target_id = c.company_id) >= 2
-        ORDER BY c.company_id LIMIT 1`,
-    ),
-  );
-  const COMPANY = companyRows[0]?.company_id;
-
   /* ★ **아무도 안 쓰는** 비상주 호실을 고른다. 비상주는 한 호실에 한 회사라
      가장 빡빡하고, 그래서 겹침이 있으면 준비 단계부터 막힌다. */
   const { rows: spaceRows } = await asOperator((c) =>
@@ -117,12 +114,28 @@ const json = (res) => {
     ),
   );
 
-  if (!BUILD_ID || !COMPANY || spaceRows.length < 37) {
-    console.error(
-      `✘ 준비 부족 — build=${BUILD_ID} company=${COMPANY} 빈비상주=${spaceRows.length}(37 필요)`,
-    );
+  if (!BUILD_ID || spaceRows.length < 37) {
+    console.error(`✘ 준비 부족 — build=${BUILD_ID} 빈비상주=${spaceRows.length}(37 필요)`);
     process.exit(1);
   }
+
+  // ★ 서류가 있는 회사여야 확정이 통과한다 — 검증 전용 회사를 만들고 신분증 첨부 기록 한 줄을 넣는다(위 VERIFY_COMPANY).
+  //   서류 없는 회사는 10번이 따로 만든다(TEMP_COMPANY).
+  const COMPANY = await asOperator(async (c) => {
+    const { rows } = await c.query(`SELECT operator_id FROM public.tb_s080_buildings WHERE build_id = $1`, [BUILD_ID]);
+    await c.query(
+      `INSERT INTO public.tb_s080_companies (company_id, build_id, company_name, updated_at)
+       VALUES ($1, $2, $3, now())`,
+      [VERIFY_COMPANY, BUILD_ID, `검증 전용 회사 ${TAG}`],
+    );
+    await c.query(
+      `INSERT INTO public.tb_cm_file
+         (id, target_type, target_id, file_purpose, original_name, storage_path, file_size, mime_type, operator_id, created_by)
+       VALUES ($1, 'COMPANY', $2, 'CEO_ID', 'verify.pdf', $3, 0, 'application/pdf', $4, 'verify-billing')`,
+      [randomUUID(), VERIFY_COMPANY, `verify-billing/${VERIFY_COMPANY}/verify.pdf`, rows[0]?.operator_id],
+    );
+    return VERIFY_COMPANY;
+  });
   console.log(`준비 — build=${BUILD_ID} company=${COMPANY} 빈 비상주 ${spaceRows.length}실\n`);
 
   let spaceCursor = 0;
@@ -1312,6 +1325,8 @@ const json = (res) => {
         [TAG],
       );
       await c.query(`DELETE FROM public.tb_s080_companies WHERE company_id = $1`, [TEMP_COMPANY]);
+      await c.query(`DELETE FROM public.tb_cm_file WHERE target_type = 'COMPANY' AND target_id = $1`, [VERIFY_COMPANY]);
+      await c.query(`DELETE FROM public.tb_s080_companies WHERE company_id = $1`, [VERIFY_COMPANY]);
       return {
         payments: payments.rowCount,
         invoices: invoices.rowCount,
@@ -1337,12 +1352,13 @@ const json = (res) => {
       settlements: (await c.query(`SELECT count(*)::int n FROM public.tb_s080_settlements WHERE contract_id = ANY($1::text[])`, [mine])).rows[0].n,
       deposits: (await c.query(`SELECT count(*)::int n FROM public.tb_s080_deposit_ledger WHERE contract_id = ANY($1::text[])`, [mine])).rows[0].n,
       lines: (await c.query(`SELECT count(*)::int n FROM public.tb_s080_invoice_lines l JOIN public.tb_s080_invoices i ON i.invoice_id = l.invoice_id WHERE i.contract_id = ANY($1::text[])`, [mine])).rows[0].n,
-      company: (await c.query(`SELECT count(*)::int n FROM public.tb_s080_companies WHERE company_id = $1`, [TEMP_COMPANY])).rows[0].n,
+      company: (await c.query(`SELECT count(*)::int n FROM public.tb_s080_companies WHERE company_id = ANY($1::text[])`, [[TEMP_COMPANY, VERIFY_COMPANY]])).rows[0].n,
+      files: (await c.query(`SELECT count(*)::int n FROM public.tb_cm_file WHERE target_type = 'COMPANY' AND target_id = $1`, [VERIFY_COMPANY])).rows[0].n,
     }));
     check(
       '★ 검증 데이터가 하나도 안 남았다',
       left.contracts === 0 && left.invoices === 0 && left.payments === 0 &&
-        left.settlements === 0 && left.deposits === 0 && left.lines === 0 && left.company === 0,
+        left.settlements === 0 && left.deposits === 0 && left.lines === 0 && left.company === 0 && left.files === 0,
       JSON.stringify(left),
     );
     /*
@@ -1387,6 +1403,8 @@ const json = (res) => {
       }
       await c.query(`DELETE FROM public.tb_s080_contracts WHERE memo = $1`, [TAG]);
       await c.query(`DELETE FROM public.tb_s080_companies WHERE company_id = $1`, [TEMP_COMPANY]);
+      await c.query(`DELETE FROM public.tb_cm_file WHERE target_type = 'COMPANY' AND target_id = $1`, [VERIFY_COMPANY]);
+      await c.query(`DELETE FROM public.tb_s080_companies WHERE company_id = $1`, [VERIFY_COMPANY]);
     });
     await closePool();
   } catch (cleanupErr) {

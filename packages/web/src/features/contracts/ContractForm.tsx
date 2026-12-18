@@ -1197,7 +1197,7 @@ export function ContractForm({
             <div className={styles.linkPending} role="status" data-bbiyong-link="pending">
               <Icon name="circle-alert" size={16} />
               <span>
-                <b>삐용 연동 대기</b> — 계약은 확정됐습니다. {link.reason ?? '삐용에 회사를 만들지 못했습니다.'}
+                <b>그룹웨어 연동 대기</b> — 계약은 확정됐습니다. {link.reason ?? '그룹웨어에 회사를 만들지 못했습니다.'}
               </span>
               {/* 배너 안의 단추는 한 줄 높이(32px)에 맞춘다 — 머리 단추(40px)는 여기서 너무 크다. */}
               <Button
