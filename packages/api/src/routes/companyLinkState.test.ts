@@ -18,8 +18,8 @@ describe('toCompany — bbiyong 연결 상태', () => {
     });
   });
   it('★★ 번호 있음 · pending(퇴실 · 재입주 실패) → pending 과 사유', () => {
-    const r = row({ link_s020_org_id: 5, link_org_code: 'Z02', link_status: 'pending', link_failed_reason: '삐용 재입주이 끝나지 않았습니다' });
-    expect(toCompany(r).bbiyong).toEqual({ orgId: 5, orgCode: 'Z02', status: 'pending', reason: '삐용 재입주이 끝나지 않았습니다' });
+    const r = row({ link_s020_org_id: 5, link_org_code: 'Z02', link_status: 'pending', link_failed_reason: '그룹웨어 재입주 처리가 끝나지 않았습니다' });
+    expect(toCompany(r).bbiyong).toEqual({ orgId: 5, orgCode: 'Z02', status: 'pending', reason: '그룹웨어 재입주 처리가 끝나지 않았습니다' });
   });
   it('번호 없음 · pending(등록 실패) → pending 과 사유 (그대로)', () => {
     expect(toCompany(row({ link_status: 'pending', link_failed_reason: '값이 비었습니다' })).bbiyong).toEqual({

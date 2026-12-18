@@ -51,7 +51,7 @@ describe('callOrFail — 예기치 못한 실패도 「연동 대기」로 남�
   it('★★ 재입주 중 세션 만료 → pending 으로 답하고 그 회사에 사유를 적는다', async () => {
     calls.bbiyong.fail = RELOGIN;
     const result = await moduleOnForCompany({ companyId: 'co-1', session, actor: '7' });
-    expect(result).toEqual({ kind: 'pending', reason: '삐용 재입주이 끝나지 않았습니다. 잠시 후 다시 시도해 주세요' });
+    expect(result).toEqual({ kind: 'pending', reason: '그룹웨어 재입주 처리가 끝나지 않았습니다. 잠시 후 다시 시도해 주세요' });
     expect(calls.pending).toEqual([{ companyId: 'co-1', reason: result.kind === 'pending' ? result.reason : '', actor: '7' }]);
   });
 

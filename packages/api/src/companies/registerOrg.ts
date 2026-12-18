@@ -184,7 +184,7 @@ export async function registerOrgForCompany(args: {
     console.error(`[bbiyong] 회사 등록 중 예기치 못한 실패 company=${companyId}: ${(err as Error).message}`);
     return {
       kind: 'pending',
-      reason: '삐용 회사 등록이 끝나지 않았습니다. 잠시 후 다시 시도해 주세요',
+      reason: '그룹웨어 회사 등록 처리가 끝나지 않았습니다. 잠시 후 다시 시도해 주세요',
     };
   }
 }
@@ -237,7 +237,7 @@ async function callOrFail(
     return await callBbiyong(session.erpSid, run);
   } catch (err) {
     console.error(`[bbiyong] ${label} 중 예기치 못한 실패 company=${companyId}: ${(err as Error).message}`);
-    const reason = `삐용 ${label}이 끝나지 않았습니다. 잠시 후 다시 시도해 주세요`;
+    const reason = `그룹웨어 ${label} 처리가 끝나지 않았습니다. 잠시 후 다시 시도해 주세요`;
     try {
       await dbStore(companyId, actor).savePending(reason, true);
     } catch (saveErr) {
