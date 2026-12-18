@@ -34,7 +34,7 @@ import {
   saveRepMemberLink,
 } from '../db/companies.ts';
 import { syncMembersForCompany } from './syncMembers.ts';
-import { pushBizInfoAfterRegister, type CompanyOrgSyncResult } from './companyOrgSync.ts';
+import { pushBizInfoAfterRegister, pushCompanyOrg, type CompanyOrgSyncResult } from './companyOrgSync.ts';
 import {
   bbiyongOrg,
   linkOrg,
@@ -43,6 +43,7 @@ import {
   type OrgLinkResult,
   type OrgLinkStore,
 } from '../bbiyong/index.ts';
+import type { BbiyongOrg, OrgOpOutcome } from '../bbiyong/types.ts';
 import { callBbiyong } from '../session/bbiyongToken.ts';
 
 /**
@@ -361,4 +362,124 @@ export async function onContractConfirmed(args: {
 
   // 종료됐던 회사가 다시 들어왔다. ★ 회사를 다시 만들지 않는다.
   return moduleOnForCompany(args);
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+   [그룹웨어 동기화] — 계약 폼 단추(대표 결정 2026-12-18)
+   ══════════════════════════════════════════════════════════════════════════
+   지금 ERP 상태에 그룹웨어를 맞춘다. ★ 이미 있는 함수만 이어 쓴다(새 그룹웨어 API 없음):
+
+     연결 없음                → 등록(`registerOrgForCompany`)
+     연결 + 살아 있는 계약    → 재입주(`moduleOn` — 삭제된 회사를 되살림) → 회사 정보(`erp-patch-org`, 값 있는 칸만)
+     연결 + 계약 없음         → 회사 정보 → 퇴실(`moduleOff`)
+
+   ★★ 순서가 계약 유무로 갈리는 이유 — 그룹웨어는 삭제 표시된(퇴실된) 회사에 회사 수정 · 퇴실을
+      「단체코드 … 인 회사가 없습니다」(404)로 거부한다(S021100010ErpLogic.find). 그래서 되살릴 때는
+      재입주가 먼저, 끌 때는 회사 정보가 먼저다.
+   ★★ 계약 없음 + 404 = **이미 퇴실된 회사**로 보고 성공으로 끝낸다(대표 결정 2026-12-18). 회사 정보가
+      404 면 퇴실은 보내지 않는다. 404 가 아닌 실패는 지금처럼 pending 이다.
+   ★ [다시 시도](`retryBbiyongForCompany`)와 달리 「고칠 것 없음」 가드가 없다 — 사람이 맞추라고 누른 단추다.
+     자동 재시도(`retrySweep`)는 그대로 `retryBbiyongForCompany` 를 쓴다.
+   ★ 성공하면 linked(`saveLinked` — 남은 대기 사유를 지운다), 실패하면 pending 과 사유(`savePending`).
+   ══════════════════════════════════════════════════════════════════════════ */
+
+/** 퇴실에서 404(회사 없음)를 「이미 꺼짐」으로 읽는 어댑터 — [그룹웨어 동기화] 전용. 나머지는 그대로 넘긴다. */
+function goneMeansOff(org: BbiyongOrg): BbiyongOrg {
+  return new Proxy(org, {
+    get(target, prop) {
+      if (prop === 'moduleOff') {
+        return async (orgCode: string, accessToken: string): Promise<OrgOpOutcome> => {
+          const out = await target.moduleOff(orgCode, accessToken);
+          if (out.kind === 'rejected' && out.notFound) {
+            console.log(`[bbiyong] 그룹웨어 동기화 — orgCode=${orgCode} 퇴실 → 회사 없음(이미 퇴실, 성공으로 친다)`);
+            return { kind: 'ok' };
+          }
+          return out;
+        };
+      }
+      const value = Reflect.get(target, prop, target);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+}
+
+type SyncPatch = { kind: 'ok' } | { kind: 'gone' | 'failed'; reason: string };
+
+/** 회사 정보 다시 보내기 — `pushCompanyOrg` 그대로(값 있는 칸만). 그룹웨어 404 만 따로 알아본다. */
+async function patchForSync(companyId: string, orgCode: string, session: ErpSession): Promise<SyncPatch> {
+  const company = await withCompanyScope(OPERATOR_SCOPE, (client) => findCompany(client, companyId));
+  if (!company) return { kind: 'ok' };
+  let gone = false;
+  const org: BbiyongOrg = new Proxy(bbiyongOrg, {
+    get(target, prop) {
+      if (prop === 'patchOrg') {
+        return async (...a: Parameters<BbiyongOrg['patchOrg']>): Promise<OrgOpOutcome> => {
+          const out = await target.patchOrg(...a);
+          gone = out.kind === 'rejected' && out.notFound === true;
+          return out;
+        };
+      }
+      const value = Reflect.get(target, prop, target);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+  const pushed = await pushCompanyOrg(
+    session,
+    orgCode,
+    {
+      companyName: company.company_name,
+      bizNumber: company.biz_number,
+      corpNumber: company.corp_number,
+      businessType: company.business_type,
+      businessItem: company.business_item,
+    },
+    { org, call: callBbiyong },
+  );
+  if (pushed?.kind === 'failed') return { kind: gone ? 'gone' : 'failed', reason: pushed.reason };
+  return { kind: 'ok' };
+}
+
+export async function syncGroupwareForCompany(args: {
+  companyId: string;
+  session: ErpSession;
+  actor: string;
+}): Promise<OrgLinkResult> {
+  const { companyId, session, actor } = args;
+
+  const found = await withCompanyScope(OPERATOR_SCOPE, (client) => readOrgLinkTarget(client, companyId));
+  if (!found) return { kind: 'not_found' };
+
+  if (found.link_s020_org_id === null || !found.link_org_code) {
+    return registerOrgForCompany(args);
+  }
+
+  const orgId = found.link_s020_org_id;
+  const orgCode = found.link_org_code;
+  const store = dbStore(companyId, actor);
+  const pendingOf = async (reason: string): Promise<OrgLinkResult> => {
+    await store.savePending(reason, true);
+    return { kind: 'pending', reason };
+  };
+
+  if (found.live_contract_count > 0) {
+    // 되살림이 먼저다 — 삭제 표시된 회사는 회사 수정이 404 다.
+    const on = await moduleOnForCompany(args);
+    if (on.kind !== 'synced') return on;
+    const patched = await patchForSync(companyId, orgCode, session);
+    if (patched.kind === 'ok') return on;
+    // ★ 계약이 있는데 404 — 재입주가 막 되살린 회사라 「이미 퇴실」이 아니다. 실패다.
+    return pendingOf(patched.reason);
+  }
+
+  // 계약 없음 — 회사 정보가 먼저다(퇴실 뒤에는 404).
+  const patched = await patchForSync(companyId, orgCode, session);
+  if (patched.kind === 'failed') return pendingOf(patched.reason);
+  if (patched.kind === 'gone') {
+    console.log(`[bbiyong] 그룹웨어 동기화 — orgCode=${orgCode} 회사 수정 → 회사 없음(이미 퇴실, 퇴실은 보내지 않는다)`);
+    await store.saveLinked({ orgId, orgCode });
+    return { kind: 'synced', op: 'off' };
+  }
+  return callOrFail('퇴실', companyId, session, actor, (accessToken) =>
+    moduleOffOrg(store, goneMeansOff(bbiyongOrg), accessToken),
+  );
 }

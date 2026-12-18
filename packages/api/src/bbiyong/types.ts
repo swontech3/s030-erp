@@ -398,8 +398,12 @@ export type CreateOrgOutcome =
  */
 export type OrgOpOutcome =
   | { kind: 'ok' }
-  /** `message` 는 **운영자에게 그대로 보여줄 문구**다. */
-  | { kind: 'rejected'; message: string; retryable: boolean };
+  /**
+   * `message` 는 **운영자에게 그대로 보여줄 문구**다.
+   * `notFound` — 그룹웨어가 「단체코드 … 인 회사가 없습니다」(404)로 거부했다. 삭제 표시된(퇴실된) 회사도
+   *   회사 수정 · 퇴실에서는 이렇게 온다. ★ [그룹웨어 동기화]만 「이미 퇴실」로 읽는다(대표 결정 2026-12-18).
+   */
+  | { kind: 'rejected'; message: string; retryable: boolean; notFound?: true };
 
 /**
  * 입주사 회사 정보 → 삐용 회사 수정(`erp-patch-org`, 결정 2026-10-23) — 회사명 · 사업자번호 · 법인번호 ·
