@@ -46,7 +46,7 @@ import {
   type CompanyRow,
   type MemberRow,
 } from '../db/companies.ts';
-import { retryBbiyongForCompany } from '../companies/registerOrg.ts';
+import { syncGroupwareForCompany } from '../companies/registerOrg.ts';
 import { pushCompanyOrg, type CompanyOrgValues } from '../companies/companyOrgSync.ts';
 import { syncMembersForCompany } from '../companies/syncMembers.ts';
 import { needsHumanHand } from '../bbiyong/retryPolicy.ts';
@@ -610,8 +610,13 @@ export function registerCompanyRoutes(app: FastifyInstance): void {
     },
   );
 
-  // ── 삐용 연동 다시 시도 (3-2) ───────────────────────────────────────────
+  // ── 그룹웨어 동기화 (3-2 · 2026-12-18) ─────────────────────────────────
   /**
+   * ★★ 2026-12-18 대표 결정 — 계약 폼의 「연동 대기」 배너 · [다시 시도]를 지우고 [그룹웨어 동기화] 단추가
+   *    이 라우트를 부른다(`syncGroupwareForCompany`). 지금 ERP 상태에 그룹웨어를 맞춘다 — 연결 없음은 등록,
+   *    연결 있음은 회사 정보 다시 보내기 + 재입주 · 퇴실. 「고칠 것 없음」(`already`) 가드가 없다.
+   *    아래 옛 설명 중 [다시 시도]는 이 단추로 읽는다. 자동 재시도(`retrySweep`)는 그대로 `retryBbiyongForCompany`.
+   *
    * 실패한 삐용 연동을 **다시 시도한다** — 등록 · 퇴실 · 재입주.
    *
    * =============================================================================
@@ -649,7 +654,7 @@ export function registerCompanyRoutes(app: FastifyInstance): void {
     const session = requireSession(req);
     if (session.role !== OPERATOR) return forbidden(reply);
 
-    const result = await retryBbiyongForCompany({
+    const result = await syncGroupwareForCompany({
       companyId: req.params.id,
       session,
       actor: String(session.s020MemberId),

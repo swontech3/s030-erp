@@ -266,6 +266,8 @@ export function parseOrgOp(body: unknown, label: string): OrgOpOutcome {
     kind: 'rejected',
     message: massage ?? `삐용이 ${label}을 거절했습니다. 삐용 담당자에게 확인이 필요합니다`,
     retryable: false,
+    // ★ 2026-12-18 「회사가 없습니다」(삭제 표시 포함) — 표시만 한다. 읽는 곳은 [그룹웨어 동기화] 하나다.
+    ...(status === 404 ? { notFound: true as const } : {}),
   };
 }
 

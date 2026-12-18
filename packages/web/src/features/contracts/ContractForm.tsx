@@ -235,6 +235,8 @@ interface Props {
    *   자기 것으로 세면 열어서 그대로 저장할 때 자기 호실이 목록에서 사라진다.
    */
   spaceHolders: SpaceHolder[];
+  /** ★ 2026-12-18 운영사인가 — [그룹웨어 동기화] 단추는 운영사에게만(확정 · 종료 계약). */
+  operator?: boolean;
 }
 
 const TITLES: Record<Mode, string> = {
@@ -313,6 +315,7 @@ export function ContractForm({
   spaces,
   codes,
   spaceHolders,
+  operator = false,
 }: Props) {
   const router = useRouter();
   const status = contract?.status ?? null;
@@ -376,17 +379,9 @@ export function ContractForm({
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   /**
-   * 삐용 연동 상태(3-2). 서버가 준 값으로 시작하고, 확정·재시도가 그 자리에서 갱신한다.
-   *
-   * ★ 서버 값으로 **시작하는** 것이 중요하다. 확정 응답만 보고 배너를 띄우면 새로
-   *   고치는 순간 사라지고, 「계약은 됐는데 연결은 아직」인 회사가 조용히 남는다.
-   */
-  const [link, setLink] = useState<BbiyongLinkState | null>(company?.bbiyong ?? null);
-  /**
    * 연동 대상 회사. 저장된 계약이면 그 계약의 회사이고, 없으면 폼이 받은 회사다.
    *
-   * ★ 새로 만드는 계약(둘 다 `null`)에서는 배너가 뜨지 않는다 — 확정하면 `router.replace`
-   *   로 저장된 계약 화면으로 넘어가고, 그때 서버 값으로 다시 판정된다.
+   * ★ 2026-12-18 [그룹웨어 동기화] 단추가 이 회사를 맞춘다(연동 대기 배너는 지웠다 — 대표 결정).
    */
   const linkCompanyId = contract?.companyId ?? companyId;
 
@@ -819,7 +814,6 @@ export function ContractForm({
     // ★ 저장할 때마다 다시 보낸다 — 성공 · 안 보냄이면 앞의 실패 배너를 지운다.
     setCompanySyncWarning(data.companySync?.kind === 'failed' ? data.companySync.reason : null);
     applySavedMembers(kept, data);
-    applyLink(data);
     setPendingDocs({});
     setOtherDocs([]);
     setRemovedDocs([]);
@@ -830,32 +824,12 @@ export function ContractForm({
   }
 
   /**
-   * 확정 응답의 삐용 연동 결과를 배너에 반영한다.
-   *
-   * ★ 확정이 아닌 응답에는 `bbiyong` 이 없다(`null`). 그때는 **건드리지 않는다** —
-   *   덮어쓰면 임시저장 한 번으로 「연동 대기」 배너가 사라진다.
+   * ★ 2026-12-18 [그룹웨어 동기화] — 지금 ERP 상태에 그룹웨어를 맞춘다(대표 결정 · 서버 `syncGroupwareForCompany`).
+   *   연결 없음 → 등록(살아 있는 계약이 없으면 보내지 않고 성공) · 연결 있음 → 회사 정보 다시 보내기 + 재입주(계약 있음) · 퇴실(계약 없음).
+   *   결과는 알림 한 줄 — 성공 「그룹웨어 동기화를 마쳤습니다」 · 실패는 서버 사유 그대로.
+   * ★ 예전 「연동 대기」 배너 · [다시 시도]를 대신한다. 이 단추는 이 화면에만 있다(한 업무 한 화면).
    */
-  function applyLink(data: { bbiyong?: string | null; bbiyongReason?: string | null }): void {
-    if (!data.bbiyong) return;
-    setLink((prev) => ({
-      orgId: prev?.orgId ?? null,
-      orgCode: prev?.orgCode ?? null,
-      status: data.bbiyong === 'pending' ? 'pending' : 'linked',
-      reason: data.bbiyongReason ?? null,
-    }));
-  }
-
-  /**
-   * [다시 시도] — 삐용 회사 등록을 한 번 더.
-   *
-   * ★★ 이 버튼은 **이 화면에만 있다.** 삐용 회사 생성은 계약 확정의 뒷부분이고,
-   *    확정을 누르는 자리가 여기다. 입주사 목록은 「미연동」을 보여 주기만 한다
-   *    (`CLAUDE.md` 한 업무 한 화면).
-   *
-   * ★ 서버가 멱등이다 — 이미 연결된 회사는 `already` 로 답하고 삐용을 부르지 않는다.
-   *   두 번 눌러 회사가 둘 만들어지는 일이 없다.
-   */
-  const retryLink = (forCompany: string) =>
+  const syncGroupware = (forCompany: string) =>
     run(async () => {
       const res = await fetch(`/api/companies/${encodeURIComponent(forCompany)}/bbiyong-link`, {
         method: 'POST',
@@ -865,28 +839,11 @@ export function ContractForm({
       const data = (await res.json().catch(() => ({}))) as {
         message?: string;
         bbiyong?: string;
-        orgCode?: string | null;
-        orgId?: number | null;
         reason?: string | null;
       };
-      if (!res.ok) throw new Error(data.message ?? '다시 시도하지 못했습니다');
-
-      /*
-       * ★ [다시 시도] 는 등록만이 아니다 — 회사 상태에 따라 퇴실·재입주도 한다
-       *   (`retryBbiyongForCompany`). `pending` 만이 아직이고 나머지는 다 끝난 것이다:
-       *     linked  새로 등록했다        already  이미 등록돼 있었다
-       *     synced  퇴실·재입주를 보냈다  skipped  보낼 것이 없었다
-       * ★★ 목록에 없는 값이 와도 **대기로 떨어지지 않게** `pending` 만 본다. 서버가
-       *    결과 종류를 더 늘렸을 때 화면이 멀쩡한 회사에 배너를 띄우지 않는다.
-       */
-      const done = data.bbiyong !== 'pending';
-      setLink({
-        orgId: data.orgId ?? null,
-        orgCode: data.orgCode ?? link?.orgCode ?? null,
-        status: done ? 'linked' : 'pending',
-        reason: done ? null : (data.reason ?? null),
-      });
-      notify(done ? '삐용에 반영했습니다' : (data.reason ?? '아직 연결하지 못했습니다'));
+      if (!res.ok) throw new Error(data.message ?? '그룹웨어 동기화를 하지 못했습니다');
+      // ★ `pending` 만이 실패다 — 목록에 없는 값이 와도 실패로 떨어지지 않게 그것만 본다.
+      notify(data.bbiyong === 'pending' ? (data.reason ?? '그룹웨어 동기화를 하지 못했습니다') : '그룹웨어 동기화를 마쳤습니다');
     });
 
   const run = async (fn: () => Promise<void>) => {
@@ -983,7 +940,7 @@ export function ContractForm({
         /*
          * ★ 2026-12-05 — 첨부 먼저 저장소에, 그다음 회사 · 직원 · 계약 · 첨부 기록 · 확정(서류 검사 · 청구서 · 예치금)을
          *   요청 하나 · 트랜잭션 하나로(`saveAll`). 실패하면 아무것도 남지 않고 화면에 그대로 남는다.
-         *   삐용 연동 결과는 그 응답이 들고 온다(`applyLink`).
+         *   삐용 연동 결과는 그 응답이 들고 온다(연동 대기 배너는 2026-12-18 지웠다 — [그룹웨어 동기화]).
          */
         try {
           const { id, notices } = await saveAll('confirmed');
@@ -1065,6 +1022,13 @@ export function ContractForm({
 
   /** ★ 2026-12-05 [첨부파일 (n)] + 첨부파일 popup(공통 부품) — 예전 「첨부 서류」 섹션 자리 */
   const attachDraft: AttachDraft = { pending: pendingDocs, others: otherDocs, removed: removedDocs };
+  /** ★ 2026-12-18 [그룹웨어 동기화] — [저장] 바로 뒤(저장 없는 종료 계약은 줄 끝) · 확정 · 종료 · 운영사만. */
+  const syncButton =
+    operator && !renewal && (mode === 'confirmed' || mode === 'terminated') && linkCompanyId ? (
+      <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => syncGroupware(linkCompanyId)}>
+        그룹웨어 동기화
+      </Button>
+    ) : null;
   const attachButton = (
     <ContractAttach
       // ★ 저장한 뒤 다시 그려 첨부 목록을 새로 받는다
@@ -1162,7 +1126,9 @@ export function ContractForm({
                 >
                   {def.status ? contractStatusName(statusNames, def.status) : def.label}
                 </Button>
+                {key === 'save' ? syncButton : null}
                 {i === keys.length - 1 && !keys.some((k) => SAVE_KEYS.includes(k)) ? attachButton : null}
+                {i === keys.length - 1 && !keys.includes('save') ? syncButton : null}
                 </Fragment>
               );
             })}
@@ -1176,40 +1142,6 @@ export function ContractForm({
             <div className={styles.saveError} role="alert">
               <Icon name="circle-alert" size={16} />
               <span>{saveError}</span>
-            </div>
-          ) : null}
-
-          {/*
-            ══════════════════════════════════════════════════════════════════
-            ★★ 삐용 연동 대기 (3-2)
-            ══════════════════════════════════════════════════════════════════
-            계약 확정은 삐용을 기다리지 않는다 — 삐용이 죽어도 계약은 확정되고 청구서도
-            만들어진다(대표 결정 2026-09-30). 그 대가로 **「계약은 됐는데 삐용 연결은
-            아직」인 상태가 존재한다.** 이 배너가 그 상태의 유일한 출구다. 없으면 아무도
-            모르고 지나가고, 그 회사 대표는 영원히 로그인할 수 없다.
-
-            ★ 사유는 서버가 준 문구를 **그대로** 쓴다 — 무엇을 고쳐야 하는지가 거기 있다
-              (값이 비었는지, 권한이 없는지, 삐용이 안 떠 있는지).
-            ★ 연결된 뒤에는 배너가 사라진다. 단체코드를 읽기 전용으로 보여주는 것은
-              입주사 상세(3-4)의 일이다 — 여기는 계약 화면이다.
-          */}
-          {link?.status === 'pending' && linkCompanyId ? (
-            <div className={styles.linkPending} role="status" data-bbiyong-link="pending">
-              <Icon name="circle-alert" size={16} />
-              <span>
-                <b>그룹웨어 연동 대기</b> — 계약은 확정됐습니다. {link.reason ?? '그룹웨어에 회사를 만들지 못했습니다.'}
-              </span>
-              {/* 배너 안의 단추는 한 줄 높이(32px)에 맞춘다 — 머리 단추(40px)는 여기서 너무 크다. */}
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                style={{ height: 32, padding: '0 12px', fontSize: 'var(--text-micro-size)', flex: '0 0 auto' }}
-                disabled={busy}
-                onClick={() => retryLink(linkCompanyId)}
-              >
-                다시 시도
-              </Button>
             </div>
           ) : null}
 

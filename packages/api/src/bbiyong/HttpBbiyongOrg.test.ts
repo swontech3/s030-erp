@@ -405,6 +405,12 @@ describe('HttpBbiyongOrg — ⑥ 퇴실 · 재입주 · 수정 (회신 2026-10-0
     if (out.kind === 'rejected') expect(out.message).toContain('단체관리');
   });
 
+  it('★ 2026-12-18 404 「회사가 없습니다」는 notFound 표시를 단다 — 문구는 그룹웨어 것 그대로', () => {
+    const out = parseOrgOp({ result: 'fail', status: 404, massage: '단체코드 Z02 인 회사가 없습니다.' }, '퇴실');
+    expect(out).toEqual({ kind: 'rejected', message: '단체코드 Z02 인 회사가 없습니다.', retryable: false, notFound: true });
+    expect(parseOrgOp({ result: 'fail', status: 400, massage: '켜진 기능이 없습니다.' }, '퇴실')).not.toHaveProperty('notFound');
+  });
+
   it('★ 깨진 응답도 던지지 않는다 — rejected 다', async () => {
     expect(parseOrgOp(null, '퇴실').kind).toBe('rejected');
     expect(parseOrgOp({ result: 'success', status: '200' }, '퇴실').kind).toBe('rejected');

@@ -28,7 +28,7 @@
  */
 import { notFound } from 'next/navigation';
 import { callApi } from '@/lib/api';
-import { readSid, requireScreen } from '@/lib/session';
+import { getMe, readSid, requireScreen } from '@/lib/session';
 import {
   ContractForm,
   type CompanyResponse,
@@ -53,6 +53,8 @@ export default async function ContractFormPage({
   const { id } = await params;
   const { companyId, renewFrom } = await searchParams;
   const sid = await readSid();
+  // ★ 2026-12-18 [그룹웨어 동기화] 단추는 운영사에게만 — 다른 화면과 같은 판정(`me.role`).
+  const me = await getMe();
 
   /*
    * 호실·코드·입주 현황은 두 경로 다 필요하다 — 같이 부른다.
@@ -161,6 +163,7 @@ export default async function ContractFormPage({
        *   화면이 느슨해지는 쪽이고, 저장할 때 서버가 같은 함수로 다시 막는다.
        */
       spaceHolders={holdersRes.ok ? holdersRes.body.holders : []}
+      operator={me?.role === 'operator'}
     />
   );
 }
