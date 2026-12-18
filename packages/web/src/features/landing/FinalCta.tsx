@@ -41,7 +41,7 @@ export function FinalCta() {
                 className={`${styles.bigBtn} ${styles.bigBtnWide}`}
                 href={inquiryHref('상담')}
               >
-                무료 상담 신청
+                문의상담 신청
                 <Icon name="arrow-right" size={18} />
               </a>
               <a className={styles.telBtnInverse} href={TEL_HREF}>
