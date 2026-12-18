@@ -44,9 +44,10 @@ import {
 import { computeClawback, type ClawbackResult } from './contract-clawback.ts';
 import {
   computeTerminationSettlement,
+  usagePeriod,
   type TerminationSettlementResult,
 } from './contract-settlement.ts';
-import { toDay } from './day.ts';
+import { monthAnniversary, toDay } from './day.ts';
 
 /**
  * 청구 줄이 **어디서 온 금액인가** — 코드 `PAY_ITEM`.
@@ -372,14 +373,12 @@ function yearMonthIndex(yearMonth: string): number {
 /**
  * 시작일 + n개월 — 월납 청구서 한 장이 **덮기 시작하는 날**.
  *
- * ★ 없는 날짜는 그 달 말일로 내린다 — `calcEndDate` · `usage-period.ts` 와 같은 규칙이다.
- *   31일 시작이면 2월 장은 2월 28(29)일부터다.
+ * ★ `monthAnniversary`(`day.ts`) 하나로 센다 — `calcEndDate` · `usage-period.ts` ·
+ *   정산(`usagePeriod`)과 같은 함수다. 말일 시작이면 말일 기준이라(대표 결정 2026-12-18)
+ *   01-31 시작의 둘째 장은 03-01 부터다.
  */
 function sheetCoverageStart(startDate: Date, offset: number): Date {
-  const year = startDate.getUTCFullYear();
-  const month = startDate.getUTCMonth() + offset;
-  const last = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
-  return new Date(Date.UTC(year, month, Math.min(startDate.getUTCDate(), last)));
+  return monthAnniversary(startDate, offset);
 }
 
 /**
@@ -564,26 +563,41 @@ export function planTerminationChanges(args: {
     };
   }
 
-  // ── 월납: 뒤 달은 취소, 해지 달은 일할, 앞 달은 그대로 ────────────────────
-  const termIndex = terminatedDate.getUTCFullYear() * 12 + terminatedDate.getUTCMonth();
-  const isFreeSheet = (row: ExistingInvoice) =>
-    freeMonths > 0 && yearMonthIndex(row.yearMonth) - startIndex >= periodMonths;
+  // ── 월납: 뒤 장은 취소, 해지 장은 일할, 앞 장은 그대로 ────────────────────
+  /*
+   * ★★★ 해지 장 = 시작 달 + 온전한 달 수 (대표 결정 2026-12-18). 해지일의 **달력 달**로
+   *    고르지 않는다 — 장 하나는 시작일 기준 한 달(예 12-15 ~ 01-14)을 덮으므로, 달력 달로
+   *    고르면 15일 시작 계약의 06-10 해지가 아직 시작 안 한 6월 장을 일할하고, 다음 해
+   *    01-10 해지는 덮는 장(2027-12)을 놓친다. 정산과 같은 함수(`usagePeriod`)로 센다.
+   *
+   * ★ 남은 일수가 0 이면(기념일 전날 해지) 그 장은 시작도 안 했다 — 일할하지 않고 취소한다.
+   */
+  const used = usagePeriod({ startDate, terminateDate: terminatedDate });
+  const termOffset = used.fullUsedMonths;
+  const offsetOf = (row: ExistingInvoice) => yearMonthIndex(row.yearMonth) - startIndex;
+  const isFreeSheet = (row: ExistingInvoice) => freeMonths > 0 && offsetOf(row) >= periodMonths;
 
   /*
-   * ★ 뒤 달은 취소한다. 무상 장은 **해지 달과 같은 달이어도** 시작 전이면 취소한다 —
+   * ★ 뒤 장은 취소한다. 무상 장은 시작 전이면 취소한다(12-12 결정의 판정 그대로) —
    *   15일 시작 계약을 무상 장의 달 10일에 끝내는 경우다(유료 끝날이 14일이라 중도해지).
    */
   const cancelInvoiceIds = live
-    .filter((row) => yearMonthIndex(row.yearMonth) > termIndex || isUnstartedFreeSheet(row))
+    .filter(
+      (row) =>
+        offsetOf(row) > termOffset ||
+        (offsetOf(row) === termOffset && used.usedDays === 0) ||
+        isUnstartedFreeSheet(row),
+    )
     .map((row) => row.invoiceId);
 
   /*
    * ★★ 일할은 **유료 장에만** 한다. 무상 장은 줄 금액이 0 이어야 하고(DB CHECK
    *    `ck_s080_invoice_lines_free`), 해지 달 몫은 정산(`rentNet`)에 이미 들어 있다.
    */
-  const termSheet = live.find(
-    (row) => yearMonthIndex(row.yearMonth) === termIndex && !isFreeSheet(row),
-  );
+  const termSheet =
+    used.usedDays === 0
+      ? undefined
+      : live.find((row) => offsetOf(row) === termOffset && !isFreeSheet(row));
 
   return {
     untouched: false,

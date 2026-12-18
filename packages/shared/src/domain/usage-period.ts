@@ -3,14 +3,15 @@
  *
  * 정산 카드와 정산서가 계약 기간 옆에 적는다 — 「2026.09.01 ~ 2026.11.15 (2개월 15일)」.
  *
- * ★★ 달을 세는 규칙은 계약 종료일(`calcEndDate`)과 **같다.** 시작일에 N개월을 더한 날
- *    (없는 날짜는 그 달 말일)의 **전날**까지가 N개월이다. 그래서 계약을 다 채우고 끝낸
- *    사람은 언제나 「계약 개월수」가 나온다 — 01.31 시작 1개월은 02.27 까지다.
+ * ★★ 달을 세는 규칙은 계약 종료일(`calcEndDate`)과 **같다** — 둘 다 `monthAnniversary`
+ *    (`day.ts`) 하나로 센다. 시작일에 N개월을 더한 날의 **전날**까지가 N개월이다. 그래서
+ *    계약을 다 채우고 끝낸 사람은 언제나 「계약 개월수」가 나온다 — 01.31 시작 1개월은
+ *    02.28 까지다(말일 시작은 말일 기준, 대표 결정 2026-12-18).
  *    여기서 규칙을 따로 세우면 정산서의 이용 기간이 계약서의 기간과 다른 말을 한다.
  *
  * 날짜는 `YYYY-MM-DD` 문자열로 받고 UTC 로 센다 — 시간대가 끼어들 자리가 없다(`day.ts`).
  */
-import { parseDay } from './day.ts';
+import { monthAnniversary, parseDay } from './day.ts';
 import { usagePeriod as settlementUsagePeriod } from './contract-settlement.ts';
 
 export interface UsedPeriod {
@@ -19,14 +20,6 @@ export interface UsedPeriod {
 }
 
 const DAY_MS = 86_400_000;
-
-/** 시작일 + n개월. 없는 날짜는 그 달 말일(`calcEndDate` 와 같은 규칙). */
-function addMonthsClamped(start: Date, n: number): Date {
-  const y = start.getUTCFullYear();
-  const m = start.getUTCMonth() + n;
-  const last = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
-  return new Date(Date.UTC(y, m, Math.min(start.getUTCDate(), last)));
-}
 
 function requireDay(iso: string, label: string): Date {
   const at = parseDay(iso);
@@ -44,9 +37,9 @@ export function usedPeriod(startIso: string, endIso: string): UsedPeriod {
   // 종료일자 **다음 날** — N개월째 날이 이 날 이하면 N개월을 다 쓴 것이다.
   const stop = end.getTime() + DAY_MS;
   let months = 0;
-  while (addMonthsClamped(start, months + 1).getTime() <= stop) months += 1;
+  while (monthAnniversary(start, months + 1).getTime() <= stop) months += 1;
 
-  const days = Math.round((stop - addMonthsClamped(start, months).getTime()) / DAY_MS);
+  const days = Math.round((stop - monthAnniversary(start, months).getTime()) / DAY_MS);
   return { months, days };
 }
 

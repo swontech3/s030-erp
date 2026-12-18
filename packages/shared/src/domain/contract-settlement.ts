@@ -33,6 +33,8 @@
  *     늘 0 인 칸을 두면 언젠가 누가 그 0 을 믿는다.)
  */
 
+import { monthAnniversary } from "./day.ts";
+
 export type SettleType = "refund" | "charge" | "none";
 
 export type TerminationSettlementInput = {
@@ -113,12 +115,9 @@ export function trimSettlementNet(net: number, unit = SETTLE_TRIM_UNIT): number 
   return net < 0 ? -abs : abs;
 }
 
-/** 해당 연·월(0-based month)의 일수 */
-function daysInMonth(year: number, month0: number): number {
-  return new Date(Date.UTC(year, month0 + 1, 0)).getUTCDate();
-}
+const DAY_MS = 86_400_000;
 
-/** 일할 금액 = round(월정상액 × 사용일수 / 그달일수) */
+/** 일할 금액 = round(월정상액 × 사용일수 / 그 장의 일수) */
 function proratedDaily(monthlyTotal: number, usedDays: number, monthDays: number): number {
   if (monthDays <= 0) return 0;
   return Math.round((monthlyTotal * usedDays) / monthDays);
@@ -126,11 +125,11 @@ function proratedDaily(monthlyTotal: number, usedDays: number, monthDays: number
 
 /** 실제로 쓴 기간 — 시작일부터의 경과 기간이다. */
 export type UsagePeriod = {
-  /** 해지 달 이전에 온전히 지나간 달 수. */
+  /** 온전히 쓴 달 수 — 시작일 + n개월 ≤ 해지 다음 날인 가장 큰 n. */
   fullUsedMonths: number;
-  /** 해지 달에 쓴 날 수. */
+  /** 마지막 기념일부터 해지일까지 쓴 날 수(둘 다 포함). 기념일 전날 해지면 0. */
   usedDays: number;
-  /** 해지 달의 일수. */
+  /** 일할 분모 — 해지일이 든 청구 장이 덮는 기간의 일수(예 12-15 ~ 01-14 = 31). */
   monthDays: number;
   /** 사용 기간(개월, 소수) = `fullUsedMonths + usedDays / monthDays`. */
   usedMonths: number;
@@ -143,23 +142,30 @@ export type UsagePeriod = {
  *    기간을 봐야 한다. 두 벌로 세면 한쪽만 고쳐져 두 금액이 서로 다른 기간을 쓴다 —
  *    그게 「이중으로 받거나 빠지는」 모양이다.
  *
- * ★ 같은 달에 시작하고 끝나면 **시작일부터 해지일까지**(둘 다 포함), 다른 달이면
- *   그 달 1일부터 해지일까지다.
+ * ★★★ **시작일 기준 달**로 센다 (대표 결정 2026-12-18). 레거시는 달력 달(해지 달 1일부터)로
+ *    셌는데, 그러면 달 중간 시작 계약이 해지 달에 (시작일 − 1)일을 두 번 센다 —
+ *    2027-01-15 시작 · 2028-01-10 해지가 「12개월 + 10/31」이 되어 계약 전체보다 많았다.
+ *    지금은 「11개월 + 27/31」(12-15 ~ 01-14 장의 27일)이다. 1일 시작 계약은 두 방식이 같다.
+ *
+ * ★ 「+N개월」은 `monthAnniversary`(`day.ts`) 하나로 센다 — 종료일 · 청구 장이 덮는 날 ·
+ *   이용 기간 표시(`usedPeriod`)와 같은 함수다.
  */
 export function usagePeriod(args: { startDate: Date; terminateDate: Date }): UsagePeriod {
   const { startDate, terminateDate } = args;
 
-  const startIdx = startDate.getUTCFullYear() * 12 + startDate.getUTCMonth();
-  const termIdx = terminateDate.getUTCFullYear() * 12 + terminateDate.getUTCMonth();
+  // 해지일 **다음 날** — n번째 기념일이 이 날 이하면 n개월을 다 쓴 것이다.
+  const stop = Date.UTC(
+    terminateDate.getUTCFullYear(),
+    terminateDate.getUTCMonth(),
+    terminateDate.getUTCDate() + 1,
+  );
+  let fullUsedMonths = 0;
+  while (monthAnniversary(startDate, fullUsedMonths + 1).getTime() <= stop) fullUsedMonths += 1;
 
-  const fullUsedMonths = Math.max(0, termIdx - startIdx);
-
-  const monthDays = daysInMonth(terminateDate.getUTCFullYear(), terminateDate.getUTCMonth());
-  const raw =
-    startIdx === termIdx
-      ? terminateDate.getUTCDate() - startDate.getUTCDate() + 1 // 같은 달: 시작~해지 포함
-      : terminateDate.getUTCDate(); // 다른 달: 1일~해지일
-  const usedDays = Math.min(Math.max(raw, 0), monthDays);
+  const from = monthAnniversary(startDate, fullUsedMonths).getTime();
+  const to = monthAnniversary(startDate, fullUsedMonths + 1).getTime();
+  const monthDays = Math.round((to - from) / DAY_MS);
+  const usedDays = Math.max(0, Math.round((stop - from) / DAY_MS));
 
   return {
     fullUsedMonths,

@@ -136,9 +136,9 @@ describe('buildContractWrite — 화면 값을 믿지 않는다', () => {
     expect(contract.endDate.toISOString().slice(0, 10)).toBe('2026-12-31');
   });
 
-  it('★ 말일 처리도 서버 규칙이다 — 1/31 + 1개월 = 2/27', () => {
+  it('★ 말일 처리도 서버 규칙이다 — 1/31(말일) + 1개월 = 2/28 (말일 기준, 2026-12-18)', () => {
     const { contract } = buildContractWrite(input({ startDate: utc(2026, 1, 31), periodMonths: 1 }));
-    expect(contract.endDate.toISOString().slice(0, 10)).toBe('2026-02-27');
+    expect(contract.endDate.toISOString().slice(0, 10)).toBe('2026-02-28');
   });
 
   it('★ 부가세액·납부액은 서버가 재계산한다 — 400,000 → 40,000 / 440,000', () => {

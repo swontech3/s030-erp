@@ -482,7 +482,7 @@ describe('planTerminationChanges — 달 중간 시작', () => {
     endDate: utc(2028, 2, 14),
   };
 
-  it('★ 해지 달의 무상 장은 일할하지 않고 취소한다', () => {
+  it('★ 해지 달의 무상 장은 일할하지 않고 취소한다 — 일할은 12번째 장(12-15 ~ 01-14)', () => {
     const r = planTerminationChanges({
       ...계약,
       terminatedDate: utc(2028, 1, 10),
@@ -491,7 +491,8 @@ describe('planTerminationChanges — 달 중간 시작', () => {
     });
     expect(r.expiredInFree).toBe(false);
     expect(r.cancelInvoiceIds).toEqual(['inv-2028-01']);
-    expect(r.prorate).toBeNull();
+    // ★ 2026-12-18 — 해지 장은 시작일 기준 달로 고른다. 01-10 은 2027-12 장이 덮는다.
+    expect(r.prorate?.invoiceId).toBe('inv-2027-12');
     expect(r.clawback?.freeClawback).toBe(0);
     expect(r.settlement).not.toBeNull();
   });
@@ -517,5 +518,75 @@ describe('planTerminationChanges — 달 중간 시작', () => {
     });
     expect(r.expiredInFree).toBe(true);
     expect(r.cancelInvoiceIds).toEqual([]);
+  });
+});
+
+/* ══════════════════════════════════════════════════════════════════════════
+   ★★★ 해지 장 = 시작 달 + 온전한 달 수 (대표 결정 2026-12-18)
+   ══════════════════════════════════════════════════════════════════════════
+   2027-01-15 시작 · 유료 12 → 장 2027-01 ~ 2027-12, 12번째 장(2027-12)이 12-15 ~ 01-14 를 덮는다.
+   해지일의 달력 달로 장을 고르면 아직 시작하지 않은 장을 일할하거나(06-10 해지 → 6월 장),
+   덮는 장이 없어 일할을 못 한다(2028-01-10 해지).
+   ══════════════════════════════════════════════════════════════════════════ */
+describe('planTerminationChanges — 해지 장은 시작일 기준 달로 고른다', () => {
+  const 계약 = { ...무상뒤계약, startDate: utc(2027, 1, 15), endDate: utc(2028, 1, 14), freeMonths: 0 };
+  const 일할 = (days: number, monthDays: number) => Math.round((MONTHLY_TOTAL * days) / monthDays);
+
+  it('★ 다음 해 01-10 해지 → 12번째 장(2027-12) 27/31 일할 · 취소 0장 · 환불', () => {
+    const r = planTerminationChanges({
+      ...계약,
+      terminatedDate: utc(2028, 1, 10),
+      totalPaid: MONTHLY_TOTAL * 12,
+      invoices: sheets(2027, 1, 12, 12),
+    });
+    expect(r.cancelInvoiceIds).toEqual([]);
+    expect(r.prorate?.invoiceId).toBe('inv-2027-12');
+    expect(r.prorate?.totalAmount).toBe(일할(27, 31));
+    expect(r.settlement?.usageCharge).toBe(MONTHLY_TOTAL * 11 + 일할(27, 31));
+    expect(r.settlement?.rentNet).toBeGreaterThan(0);
+    expect(r.settlement?.settleType).toBe('refund');
+  });
+
+  it('★ 06-10 해지 → 5월 장(05-15 ~ 06-14) 27/31 일할 · 6월 장부터 취소', () => {
+    const r = planTerminationChanges({
+      ...계약,
+      terminatedDate: utc(2027, 6, 10),
+      totalPaid: MONTHLY_TOTAL * 5,
+      invoices: sheets(2027, 1, 12, 12),
+    });
+    expect(r.prorate?.invoiceId).toBe('inv-2027-05');
+    expect(r.prorate?.totalAmount).toBe(일할(27, 31));
+    expect(r.cancelInvoiceIds).toEqual(
+      ['06', '07', '08', '09', '10', '11', '12'].map((m) => `inv-2027-${m}`),
+    );
+  });
+
+  it('★ 기념일 전날(06-14) 해지 → 일수 0, 그 장(6월)도 취소 · 일할 없음', () => {
+    const r = planTerminationChanges({
+      ...계약,
+      terminatedDate: utc(2027, 6, 14),
+      totalPaid: MONTHLY_TOTAL * 5,
+      invoices: sheets(2027, 1, 12, 12),
+    });
+    expect(r.prorate).toBeNull();
+    expect(r.cancelInvoiceIds[0]).toBe('inv-2027-06');
+    expect(r.cancelInvoiceIds).toHaveLength(7);
+    expect(r.settlement?.usageCharge).toBe(MONTHLY_TOTAL * 5);
+  });
+
+  it('★ 같은 사례에 무상 2개월 → 12번째 장 27/31 일할 · 무상 장 둘 취소', () => {
+    const r = planTerminationChanges({
+      ...계약,
+      endDate: utc(2028, 3, 14),
+      freeMonths: 2,
+      terminatedDate: utc(2028, 1, 10),
+      totalPaid: MONTHLY_TOTAL * 12,
+      invoices: sheets(2027, 1, 14, 12),
+    });
+    expect(r.expiredInFree).toBe(false);
+    expect(r.prorate?.invoiceId).toBe('inv-2027-12');
+    expect(r.prorate?.totalAmount).toBe(일할(27, 31));
+    expect(r.cancelInvoiceIds).toEqual(['inv-2028-01', 'inv-2028-02']);
+    expect(r.settlement?.usageCharge).toBe(MONTHLY_TOTAL * 11 + 일할(27, 31));
   });
 });
