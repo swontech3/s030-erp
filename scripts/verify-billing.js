@@ -14,6 +14,8 @@
  *
  * 사용: npm run verify:billing
  */
+// ★★ 첫 import 다 — 앱 모듈보다 먼저 그룹웨어 모의를 켠다(그 파일 머리말).
+import './verify-mock-bbiyong.js';
 import Fastify from 'fastify';
 import { randomUUID } from 'node:crypto';
 import { registerContractRoutes } from '../packages/api/src/routes/contracts.ts';
@@ -21,6 +23,9 @@ import { registerBillingRoutes } from '../packages/api/src/routes/billing.ts';
 import { pool, closePool } from '../packages/api/src/db/pool.ts';
 import { withCompanyScope } from '../packages/api/src/db/withCompanyScope.ts';
 import { syncAllSpaceStatuses } from '../packages/api/src/db/spaceStatus.ts';
+import { bbiyongOrg } from '../packages/api/src/bbiyong/index.ts';
+import { MockBbiyongOrg } from '../packages/api/src/bbiyong/MockBbiyongOrg.ts';
+import { createSession } from '../packages/api/src/session/store.ts';
 
 /** ★ RLS 가 걸린 표는 `pool.query` 로 못 읽는다 — GUC 없는 커넥션은 0행을 본다. */
 const asOperator = (fn) => withCompanyScope({ role: 'operator', companyId: null }, fn);
@@ -31,7 +36,7 @@ const { itemCountGate } = require('./verify-count.js');
  * 기대 항목 수 — 모자라면 **실패**다. 항목이 조용히 사라지는 것을 막는 유일한 장치이고,
  * 경위는 `verify-count.js` 머리말에 있다. 항목을 늘리면 끝에서 이 수를 고치라고 알려 준다.
  */
-const EXPECTED_ITEMS = 133;
+const EXPECTED_ITEMS = 136;
 let pass = 0;
 let fail = 0;
 const failures = [];
@@ -60,7 +65,25 @@ const TEMP_COMPANY = `VB-${String(Date.now()).slice(-10)}`;
  */
 const VERIFY_COMPANY = `VBC-${String(Date.now()).slice(-10)}`;
 
+/**
+ * ★★ 2026-12-18 그룹웨어 모의 — 검증은 그룹웨어를 부르지 않는다.
+ *   · 어댑터: `BBIYONG_MOCK=true` → `MockBbiyongOrg`(이미 있는 모의 · verify-mock-bbiyong.js)
+ *   · 토큰 문(`callBbiyong`)은 세션 행에서 토큰을 읽는다 — 검증 세션을 `createSession` 으로 모의 토큰
+ *     (`mock-access.1.verify`)과 함께 만든다. 끝나면 그 세션 행을 지운다.
+ *   · 모의가 받은 호출을 센다(아래 `mockCalls`) — 등록 · 퇴실 · 재입주.
+ */
+let VERIFY_ERP_SID = null;
+const mockCalls = { createOrg: 0, moduleOff: 0, moduleOn: 0 };
+for (const name of Object.keys(mockCalls)) {
+  const real = bbiyongOrg[name].bind(bbiyongOrg);
+  bbiyongOrg[name] = (...a) => {
+    mockCalls[name]++;
+    return real(...a);
+  };
+}
+
 const operatorSession = (companyId) => ({
+  erpSid: VERIFY_ERP_SID,
   s020MemberId: 1,
   s020OrgId: 1,
   memberName: '검증 운영자',
@@ -93,6 +116,21 @@ const json = (res) => {
 };
 
 (async () => {
+  // ★★ 모의가 아니면 **아무것도 하지 않고** 멈춘다 — 검증이 실제 그룹웨어를 부르는 일이 없게.
+  if (!(bbiyongOrg instanceof MockBbiyongOrg)) {
+    console.error('✘ 그룹웨어 모의가 켜지지 않았다(BBIYONG_MOCK) — 실제 그룹웨어를 부를 수 있어 멈춘다');
+    process.exit(1);
+  }
+  VERIFY_ERP_SID = (
+    await createSession({
+      memberId: 1,
+      orgId: 1,
+      orgTp: null,
+      accessToken: 'mock-access.1.verify',
+      refreshToken: 'mock-refresh.1.verify',
+    })
+  ).session.erpSid;
+
   const { rows: buildRows } = await pool.query(
     `SELECT build_id FROM public.tb_s080_buildings LIMIT 1`,
   );
@@ -1290,6 +1328,16 @@ const json = (res) => {
     /* ── 정리 ──────────────────────────────────────────────────────────────
        ★ 청구서·수납·정산은 계약에서 CASCADE 되지 않는다(일부러 그렇다 — 계약을
          지운다고 청구 기록이 조용히 사라지면 안 된다). 순서대로 지운다. */
+    /* ═══ 27. ★ 그룹웨어는 모의로만 — 등록 · 퇴실 · 재입주 횟수 ═══════════ */
+    console.log('\n27. ★ 그룹웨어 호출은 모의로만');
+    // ★ 셋 다 0 이다 — 모의까지도 가지 않는다:
+    //   등록   검증 회사는 대표자 · 연락처가 비어 있어 linkOrg 가 보내기 전에 「대기」로 멈춘다(missingField)
+    //   퇴실 · 재입주   그룹웨어 연결이 없는 회사라 moduleOffOrg · onContractConfirmed 가 건너뛴다
+    //   모의는 안전망이다 — 어느 길이 어댑터까지 가도 실제 그룹웨어가 아니라 여기서 세어진다.
+    check('그룹웨어 등록 0번(모의 기준)', mockCalls.createOrg === 0, JSON.stringify(mockCalls));
+    check('그룹웨어 퇴실 0번(모의 기준)', mockCalls.moduleOff === 0, JSON.stringify(mockCalls));
+    check('그룹웨어 재입주 0번(모의 기준)', mockCalls.moduleOn === 0, JSON.stringify(mockCalls));
+
     console.log('\n정리');
     const cleanup = await asOperator(async (c) => {
       const ids = await c.query(
@@ -1327,6 +1375,8 @@ const json = (res) => {
       await c.query(`DELETE FROM public.tb_s080_companies WHERE company_id = $1`, [TEMP_COMPANY]);
       await c.query(`DELETE FROM public.tb_cm_file WHERE target_type = 'COMPANY' AND target_id = $1`, [VERIFY_COMPANY]);
       await c.query(`DELETE FROM public.tb_s080_companies WHERE company_id = $1`, [VERIFY_COMPANY]);
+      // ★ 세션 표는 앱도 스코프 없이 pool 로 읽고 쓴다(session/store.ts) — 여기서도 pool 이다.
+      await pool.query(`DELETE FROM public.tb_s080_auth_session WHERE erp_sid = $1`, [VERIFY_ERP_SID]);
       return {
         payments: payments.rowCount,
         invoices: invoices.rowCount,
@@ -1353,12 +1403,13 @@ const json = (res) => {
       deposits: (await c.query(`SELECT count(*)::int n FROM public.tb_s080_deposit_ledger WHERE contract_id = ANY($1::text[])`, [mine])).rows[0].n,
       lines: (await c.query(`SELECT count(*)::int n FROM public.tb_s080_invoice_lines l JOIN public.tb_s080_invoices i ON i.invoice_id = l.invoice_id WHERE i.contract_id = ANY($1::text[])`, [mine])).rows[0].n,
       company: (await c.query(`SELECT count(*)::int n FROM public.tb_s080_companies WHERE company_id = ANY($1::text[])`, [[TEMP_COMPANY, VERIFY_COMPANY]])).rows[0].n,
+      sessions: (await pool.query(`SELECT count(*)::int n FROM public.tb_s080_auth_session WHERE erp_sid = $1`, [VERIFY_ERP_SID])).rows[0].n,
       files: (await c.query(`SELECT count(*)::int n FROM public.tb_cm_file WHERE target_type = 'COMPANY' AND target_id = $1`, [VERIFY_COMPANY])).rows[0].n,
     }));
     check(
       '★ 검증 데이터가 하나도 안 남았다',
       left.contracts === 0 && left.invoices === 0 && left.payments === 0 &&
-        left.settlements === 0 && left.deposits === 0 && left.lines === 0 && left.company === 0 && left.files === 0,
+        left.settlements === 0 && left.deposits === 0 && left.lines === 0 && left.company === 0 && left.files === 0 && left.sessions === 0,
       JSON.stringify(left),
     );
     /*
@@ -1405,6 +1456,7 @@ const json = (res) => {
       await c.query(`DELETE FROM public.tb_s080_companies WHERE company_id = $1`, [TEMP_COMPANY]);
       await c.query(`DELETE FROM public.tb_cm_file WHERE target_type = 'COMPANY' AND target_id = $1`, [VERIFY_COMPANY]);
       await c.query(`DELETE FROM public.tb_s080_companies WHERE company_id = $1`, [VERIFY_COMPANY]);
+      if (VERIFY_ERP_SID) await pool.query(`DELETE FROM public.tb_s080_auth_session WHERE erp_sid = $1`, [VERIFY_ERP_SID]);
     });
     await closePool();
   } catch (cleanupErr) {
