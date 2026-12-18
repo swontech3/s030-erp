@@ -38,6 +38,7 @@
  * `%` 는 정수끼리 정확하고, 빼고 나면 `denominator` 의 배수라 나눗셈 결과가 정확히
  * 표현되는 정수다. 중간에 소수가 한 번도 생기지 않는다. 세율이 바뀌어도 그대로 맞는다.
  */
+import { monthAnniversary } from './day.ts';
 
 /**
  * 부가가치세율 — **정수 두 개**다. `0.1` 이라는 부동소수점 상수를 두지 않는다.
@@ -256,8 +257,9 @@ function requirePeriod(periodMonths: number): number {
  *
  * ★ 계약의 끝날(`end_date`)은 기간에 **유료 + 무상** 개월을 넣어 부른다. 유료 끝날은 `paidEndDay`.
  *
- * ★ **말일 처리 — 그 달의 말일로 맞춘다.**
- * 1월 31일 + 1개월은 2월 31일이 없으므로 2월 28일로 맞춘 뒤 하루를 빼 2월 27일이다.
+ * ★ **말일 처리** (대표 결정 2026-12-18, `monthAnniversary`)
+ *   · 말일에 시작하면 **말일 기준** — 1월 31일 + 1개월 = 2월 28일 · 2028-02-29 + 12개월 = 2029-02-28
+ *   · 말일이 아니면 없는 날짜를 그 달 말일로 내린 뒤 하루 뺀다 — 1월 30일 + 1개월 = 2월 27일
  * 시안(`calcEndDate`, 736행)은 JS `Date.setMonth` 의 오버플로를 그대로 둬서 3월 2일을
  * 낸다 — 처리가 없는 것이지 그렇게 정한 것이 아니다.
  *
@@ -273,19 +275,10 @@ export function calcEndDate(startDate: Date, periodMonths: number): Date {
     throw new RangeError('startDate 가 올바른 날짜가 아니다');
   }
 
-  const year = startDate.getUTCFullYear();
-  const month = startDate.getUTCMonth();
-  const day = startDate.getUTCDate();
-
-  const targetMonth = month + periodMonths;
-  // 그 달의 말일. Date.UTC 는 day=0 을 "전 달의 마지막 날"로 읽는다.
-  const lastDayOfTargetMonth = new Date(Date.UTC(year, targetMonth + 1, 0)).getUTCDate();
-
-  // ★ 오버플로를 허용하지 않는다. 31일이 없는 달이면 그 달 말일에 멈춘다.
-  const clampedDay = Math.min(day, lastDayOfTargetMonth);
-
-  // 하루 뺀다. Date.UTC 가 day=0 이하를 전 달로 되짚어 주므로 달·해 넘김이 자동이다.
-  return new Date(Date.UTC(year, targetMonth, clampedDay - 1));
+  // ★ 「+N개월」은 `monthAnniversary` 하나로 센다 — 청구 장 · 이용 기간 · 정산과 같은 함수다.
+  //   N번째 기념일의 **전날**이 끝날이다. 하루 빼기는 Date.UTC 가 달·해 넘김을 되짚어 준다.
+  const next = monthAnniversary(startDate, periodMonths);
+  return new Date(Date.UTC(next.getUTCFullYear(), next.getUTCMonth(), next.getUTCDate() - 1));
 }
 
 /**

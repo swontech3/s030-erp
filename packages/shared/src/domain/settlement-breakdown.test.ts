@@ -34,17 +34,18 @@ describe('이용 일수 — 시작일 · 종료일 포함', () => {
     expect(usagePeriod({ startDate: d('2026-12-12'), terminateDate: d('2026-12-13') }).usedDays).toBe(2);
   });
 
-  it('한 달 꼭 채움 — 12.01 ~ 12.31 은 31/31일 = 월액', () => {
+  it('한 달 꼭 채움 — 12.01 ~ 12.31 은 온전 1달 = 월액', () => {
     const p = usagePeriod({ startDate: d('2026-12-01'), terminateDate: d('2026-12-31') });
-    expect(p).toMatchObject({ fullUsedMonths: 0, usedDays: 31, monthDays: 31 });
+    expect(p).toMatchObject({ fullUsedMonths: 1, usedDays: 0 });
     expect(settle('2026-12-01', '2026-12-31').usageCharge).toBe(MONTHLY);
   });
 
-  it('달을 넘김 — 11.20 ~ 12.05 는 온전 1달 + 12월 5/31일', () => {
+  // ★ 2026-12-18 시작일 기준 달 — 달력 달로는 「온전 1달 + 12월 5/31」이었다(11-20 ~ 11-30 을 한 달로 셈).
+  it('달을 넘김 — 11.20 ~ 12.05 는 첫 장(11-20 ~ 12-19, 30일)의 16일', () => {
     const p = usagePeriod({ startDate: d('2026-11-20'), terminateDate: d('2026-12-05') });
-    expect(p).toMatchObject({ fullUsedMonths: 1, usedDays: 5, monthDays: 31 });
+    expect(p).toMatchObject({ fullUsedMonths: 0, usedDays: 16, monthDays: 30 });
     expect(settle('2026-11-20', '2026-12-05', MONTHLY * 2).usageCharge).toBe(
-      MONTHLY + Math.round((MONTHLY * 5) / 31),
+      Math.round((MONTHLY * 16) / 30),
     );
   });
 

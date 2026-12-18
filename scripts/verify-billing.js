@@ -31,7 +31,7 @@ const { itemCountGate } = require('./verify-count.js');
  * 기대 항목 수 — 모자라면 **실패**다. 항목이 조용히 사라지는 것을 막는 유일한 장치이고,
  * 경위는 `verify-count.js` 머리말에 있다. 항목을 늘리면 끝에서 이 수를 고치라고 알려 준다.
  */
-const EXPECTED_ITEMS = 122;
+const EXPECTED_ITEMS = 133;
 let pass = 0;
 let fail = 0;
 const failures = [];
@@ -117,9 +117,9 @@ const json = (res) => {
     ),
   );
 
-  if (!BUILD_ID || !COMPANY || spaceRows.length < 34) {
+  if (!BUILD_ID || !COMPANY || spaceRows.length < 37) {
     console.error(
-      `✘ 준비 부족 — build=${BUILD_ID} company=${COMPANY} 빈비상주=${spaceRows.length}(34 필요)`,
+      `✘ 준비 부족 — build=${BUILD_ID} company=${COMPANY} 빈비상주=${spaceRows.length}(37 필요)`,
     );
     process.exit(1);
   }
@@ -1159,6 +1159,117 @@ const json = (res) => {
         oct2?.deposit === 500_000,
         String(oct2?.deposit),
       );
+    }
+
+    /* ═══ 26. ★★★ 시작일 기준 달 (대표 결정 2026-12-18) ═══════════════════
+       2027-01-15 시작 12개월 월납 → 12번째 장(2027-12)이 12-15 ~ 01-14 를 덮는다.
+       다음 해 01-10 해지는 11개월 + 27/31 이다. 달력 달로 세던 때는 12개월 + 10/31 로
+       계약 전체보다 많이 받는 추가청구였다. */
+    console.log('\n26. ★★★ 시작일 기준 달 — 01-15 시작 · 다음 해 01-10 해지');
+    const 일할_27_31 = Math.round((550_000 * 27) / 31); // 479,032
+    /** 첫 장 말고 유료 장을 전부 받는다(첫 장은 확정 때 받았다). */
+    const payAll = async (invs, paidCount) => {
+      for (const inv of invs.slice(1, paidCount)) {
+        await op.inject({
+          method: 'POST',
+          url: `/invoices/${inv.invoiceId}/payments`,
+          payload: { paidOn: inv.dueDate, amount: inv.totalAmount, payMethod: 'B' },
+        });
+      }
+    };
+    const settlementOf = async (contractId) =>
+      (
+        await asOperator((c) =>
+          c.query(
+            `SELECT usage_charge, net_amount, settle_type FROM public.tb_s080_settlements WHERE contract_id = $1`,
+            [contractId],
+          ),
+        )
+      ).rows[0];
+    {
+      const { body } = await createContract({
+        contractDate: '2027-01-10', startDate: '2027-01-15', periodMonths: 12, freeMonths: 0,
+      });
+      await payAll(await invoicesOf(body.contractId), 12);
+      const before = await invoicesOf(body.contractId);
+      check(
+        '12장 모두 납부완료(E)다',
+        before.length === 12 && before.every((i) => i.status === 'E'),
+        JSON.stringify(before.map((i) => [i.yearMonth, i.status])),
+      );
+
+      const res = await op.inject({
+        method: 'POST',
+        url: `/contracts/${body.contractId}/status`,
+        payload: { to: 'terminated', terminatedDate: '2028-01-10', terminationReason: '검증 시작일 기준 달' },
+      });
+      check('종료가 200 · settled 다', res.statusCode === 200 && json(res).billing === 'settled', `${res.statusCode} ${res.body}`);
+
+      const invs = await invoicesOf(body.contractId);
+      const byMonth = Object.fromEntries(invs.map((i) => [i.yearMonth, i]));
+      check('★ 취소 0장', invs.every((i) => i.status !== 'C'), JSON.stringify(invs.map((i) => [i.yearMonth, i.status])));
+      check(
+        `★ 12번째 장(2027-12)이 27/31 일할 = ${일할_27_31}`,
+        byMonth['2027-12']?.totalAmount === 일할_27_31,
+        String(byMonth['2027-12']?.totalAmount),
+      );
+      const st = await settlementOf(body.contractId);
+      check(
+        `★ 실이용료 = 11개월 + 27/31 = ${550_000 * 11 + 일할_27_31}`,
+        st?.usage_charge === 550_000 * 11 + 일할_27_31,
+        String(st?.usage_charge),
+      );
+      // 예치금 100,000 + (수납 6,600,000 − 실이용료 6,529,032) = 170,968 → 10원 미만 버림
+      check(
+        '★ 환불 방향 — 순정산금 170,960',
+        st?.settle_type === 'refund' && st?.net_amount === 170_960,
+        `${st?.net_amount} ${st?.settle_type}`,
+      );
+    }
+
+    console.log('\n26-2. ★★ 같은 사례 + 무상 2개월');
+    {
+      const { body } = await createContract({
+        contractDate: '2027-01-10', startDate: '2027-01-15', periodMonths: 12, freeMonths: 2,
+      });
+      const created14 = await invoicesOf(body.contractId);
+      check('14장이다 (유료 12 + 무상 2)', created14.length === 14, `${created14.length}장`);
+      await payAll(created14, 12);
+
+      const res = await op.inject({
+        method: 'POST',
+        url: `/contracts/${body.contractId}/status`,
+        payload: { to: 'terminated', terminatedDate: '2028-01-10', terminationReason: '검증 시작일 기준 달 · 무상' },
+      });
+      check('종료가 200 · settled 다 (유료 끝날 01-14 전이라 중도해지)', res.statusCode === 200 && json(res).billing === 'settled', `${res.statusCode} ${res.body}`);
+
+      const invs = await invoicesOf(body.contractId);
+      const cancelled = invs.filter((i) => i.status === 'C').map((i) => i.yearMonth);
+      check(
+        '★ 무상 장 둘(2028-01 · 2028-02)만 취소됐다',
+        JSON.stringify(cancelled) === JSON.stringify(['2028-01', '2028-02']),
+        JSON.stringify(cancelled),
+      );
+      const st = await settlementOf(body.contractId);
+      check(
+        '★ 12번째 장 27/31 일할 · 실이용료 11개월 + 27/31 · 환불',
+        invs.find((i) => i.yearMonth === '2027-12')?.totalAmount === 일할_27_31 &&
+          st?.usage_charge === 550_000 * 11 + 일할_27_31 && st?.settle_type === 'refund',
+        `${invs.find((i) => i.yearMonth === '2027-12')?.totalAmount} ${st?.usage_charge} ${st?.settle_type}`,
+      );
+    }
+
+    console.log('\n26-3. ★ 말일 시작은 말일 기준 — 01-31 시작 1개월');
+    {
+      const { body } = await createContract({ contractDate: '2027-01-25', startDate: '2027-01-31', periodMonths: 1 });
+      const end = (
+        await asOperator((c) =>
+          c.query(`SELECT to_char(end_date, 'YYYY-MM-DD') AS e FROM public.tb_s080_contracts WHERE contract_id = $1`, [
+            body.contractId,
+          ]),
+        )
+      ).rows[0]?.e;
+      check('★ 종료일이 2027-02-28 이다 (02-27 아님)', end === '2027-02-28', String(end));
     }
   } finally {
     await op.close();
