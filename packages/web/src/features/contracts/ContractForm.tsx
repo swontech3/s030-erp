@@ -825,7 +825,7 @@ export function ContractForm({
 
   /**
    * ★ 2026-12-18 [그룹웨어 동기화] — 지금 ERP 상태에 그룹웨어를 맞춘다(대표 결정 · 서버 `syncGroupwareForCompany`).
-   *   연결 없음 → 등록 · 연결 있음 → 회사 정보 다시 보내기 + 재입주(계약 있음) · 퇴실(계약 없음).
+   *   연결 없음 → 등록(살아 있는 계약이 없으면 보내지 않고 성공) · 연결 있음 → 회사 정보 다시 보내기 + 재입주(계약 있음) · 퇴실(계약 없음).
    *   결과는 알림 한 줄 — 성공 「그룹웨어 동기화를 마쳤습니다」 · 실패는 서버 사유 그대로.
    * ★ 예전 「연동 대기」 배너 · [다시 시도]를 대신한다. 이 단추는 이 화면에만 있다(한 업무 한 화면).
    */
@@ -841,9 +841,9 @@ export function ContractForm({
         bbiyong?: string;
         reason?: string | null;
       };
-      if (!res.ok) throw new Error(data.message ?? '다시 시도하지 못했습니다');
+      if (!res.ok) throw new Error(data.message ?? '그룹웨어 동기화를 하지 못했습니다');
       // ★ `pending` 만이 실패다 — 목록에 없는 값이 와도 실패로 떨어지지 않게 그것만 본다.
-      notify(data.bbiyong === 'pending' ? (data.reason ?? '아직 연결하지 못했습니다') : '그룹웨어 동기화를 마쳤습니다');
+      notify(data.bbiyong === 'pending' ? (data.reason ?? '그룹웨어 동기화를 하지 못했습니다') : '그룹웨어 동기화를 마쳤습니다');
     });
 
   const run = async (fn: () => Promise<void>) => {

@@ -369,7 +369,8 @@ export async function onContractConfirmed(args: {
    ══════════════════════════════════════════════════════════════════════════
    지금 ERP 상태에 그룹웨어를 맞춘다. ★ 이미 있는 함수만 이어 쓴다(새 그룹웨어 API 없음):
 
-     연결 없음                → 등록(`registerOrgForCompany`)
+     연결 없음 + 살아 있는 계약 → 등록(`registerOrgForCompany`)
+     연결 없음 + 계약 없음     → 아무것도 보내지 않고 성공(`skipped` · 연결 상태 그대로 · 대표 결정 2026-12-18)
      연결 + 살아 있는 계약    → 재입주(`moduleOn` — 삭제된 회사를 되살림) → 회사 정보(`erp-patch-org`, 값 있는 칸만)
      연결 + 계약 없음         → 회사 정보 → 퇴실(`moduleOff`)
 
@@ -450,6 +451,10 @@ export async function syncGroupwareForCompany(args: {
   if (!found) return { kind: 'not_found' };
 
   if (found.link_s020_org_id === null || !found.link_org_code) {
+    // ★ 2026-12-18 대표 결정 — 종료된(살아 있는 계약 없는) 회사는 그룹웨어에 새로 만들지 않는다. 연결 상태도 그대로다.
+    if (found.live_contract_count === 0) {
+      return { kind: 'skipped', why: '그룹웨어에 연결되지 않았고 살아 있는 계약도 없다 — 보낼 것이 없다' };
+    }
     return registerOrgForCompany(args);
   }
 

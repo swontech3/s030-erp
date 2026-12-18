@@ -1,7 +1,8 @@
 /**
  * [그룹웨어 동기화] — 지금 ERP 상태에 그룹웨어를 맞춘다(대표 결정 2026-12-18, `syncGroupwareForCompany`).
  *
- *   연결 없음                 → 등록(`registerOrgForCompany`)
+ *   연결 없음 + 살아 있는 계약 → 등록(`registerOrgForCompany`)
+ *   연결 없음 + 계약 없음     → 아무것도 보내지 않고 성공(skipped · 연결 상태 그대로)
  *   연결 + 살아 있는 계약     → 재입주(삭제된 회사를 되살림) → 회사 정보(값 있는 칸만)
  *   연결 + 계약 없음          → 회사 정보 → 퇴실. 그룹웨어가 「회사가 없습니다」(404)면 이미 퇴실된 것으로 보고 성공
  *   실패                      → pending 과 사유(그룹웨어 문구 그대로)
@@ -122,6 +123,15 @@ describe('syncGroupwareForCompany — 지금 ERP 상태에 그룹웨어를 맞�
     expect(result.kind).toBe('linked');
     expect(st.sent[0]).toBe('createOrg');
     expect(st.linked[0]).toEqual({ orgId: 55, orgCode: 'Z09' });
+  });
+
+  it('★★ 연결 없음 + 계약 없음(종료 계약) → 아무것도 보내지 않고 성공 · 연결 상태 그대로(대표 결정 2026-12-18)', async () => {
+    st.row = { ...linkedRow(0), link_s020_org_id: null, link_org_code: null, link_status: null };
+    const result = await syncGroupwareForCompany(args);
+    expect(result.kind).toBe('skipped');
+    expect(st.sent).toEqual([]);
+    expect(st.linked).toEqual([]);
+    expect(st.pending).toEqual([]);
   });
 
   it('★ 연결 + 살아 있는 계약 → 재입주 먼저(삭제된 회사를 되살림) · 회사 정보 · linked', async () => {
