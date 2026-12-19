@@ -30,6 +30,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '@/components/ds';
+import { KIOSK_NOT_DEVICE } from '@swonbiz/shared/domain/kiosk-device';
 import styles from './kiosk.module.css';
 
 /** 데이터 30초 — 06-kiosk §7. */
@@ -55,7 +56,6 @@ interface Board {
 }
 
 interface Props {
-  roomId: string;
   /** 서버가 만든 QR(SVG 원문) — 주소가 바뀌지 않으므로 한 번만 만든다(06-kiosk §6). */
   qrSvg: string;
   /**
@@ -73,10 +73,12 @@ const fmt = (m: number) => `${pad2(Math.floor(m / 60))}:${pad2(m % 60)}`;
 const toMin = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
 const WEEKDAY_LONG = ['일요일', '월요일', '화요일', '수요일', '목요일', '금요일', '토요일'];
 
-export function KioskBoard({ roomId, qrSvg, qrUrl }: Props) {
+export function KioskBoard({ qrSvg, qrUrl }: Props) {
   const [board, setBoard] = useState<Board | null>(null);
-  /** 회의실을 못 찾았다(404) — 주소가 잘못 붙은 태블릿이다. */
+  /** 회의실을 못 찾았다(404) — 등록은 살아 있는데 회의실이 사용 중이 아니다. */
   const [missing, setMissing] = useState(false);
+  /** 출입증이 해제됐다(401 · 052) — 켜 둔 채 해제되면 다음 새로 고침에서 「등록된 기기가 아닙니다」로 바뀐다. */
+  const [notDevice, setNotDevice] = useState(false);
   /** 마지막으로 성공한 시각(로컬 ms). 끊김 판정의 기준이다. */
   const [lastOk, setLastOk] = useState<number | null>(null);
   const [failing, setFailing] = useState(false);
@@ -110,7 +112,12 @@ export function KioskBoard({ roomId, qrSvg, qrUrl }: Props) {
   /* ── 데이터 30초 ───────────────────────────────────────────────────────── */
   const poll = useCallback(async () => {
     try {
-      const res = await fetch(`/api/kiosk/board?room=${encodeURIComponent(roomId)}`, { cache: 'no-store' });
+      // ★ 회의실은 출입증 쿠키로 찾는다(052) — 주소에 회의실을 싣지 않는다.
+      const res = await fetch('/api/kiosk/board', { cache: 'no-store' });
+      if (res.status === 401) {
+        setNotDevice(true);
+        return;
+      }
       if (res.status === 404) {
         setMissing(true);
         setFailing(false);
@@ -140,7 +147,7 @@ export function KioskBoard({ roomId, qrSvg, qrUrl }: Props) {
       // ★ 끊겨도 마지막 데이터를 지우지 않는다 — 스트립만 켜고 계속 보여 준다(§9).
       setFailing(true);
     }
-  }, [roomId]);
+  }, []);
 
   useEffect(() => {
     void poll();
@@ -215,6 +222,8 @@ export function KioskBoard({ roomId, qrSvg, qrUrl }: Props) {
   const upcoming = busy.filter((b) => toMin(b.startTime) > nowMin);
   const next = upcoming[0] ?? null;
 
+  if (notDevice) return <KioskNotDevice />;
+
   if (missing || (!board && failing && lastOk === null)) {
     return (
       <div className={styles.stage}>
@@ -228,7 +237,6 @@ export function KioskBoard({ roomId, qrSvg, qrUrl }: Props) {
                 ? '주소의 회의실이 없거나 사용 중지되었습니다. 설치 주소를 확인해 주세요.'
                 : '연결되면 자동으로 표시됩니다.'}
             </p>
-            <p className={styles.setupCode}>/kiosk?room={roomId}</p>
           </div>
         </div>
       </div>
@@ -292,7 +300,7 @@ export function KioskBoard({ roomId, qrSvg, qrUrl }: Props) {
     tapCount.current = 0;
     setDev(
       `${window.innerWidth} × ${window.innerHeight} (×${scale.toFixed(2)})\n` +
-        `room ${roomId.slice(0, 8)} · 갱신 ${lastOk === null ? '—' : fmt(minutesOfDay(new Date(lastOk + offsetMs)))}`,
+        `room ${(room?.facilityId ?? '—').slice(0, 8)} · 갱신 ${lastOk === null ? '—' : fmt(minutesOfDay(new Date(lastOk + offsetMs)))}`,
     );
     if (devTimer.current) clearTimeout(devTimer.current);
     devTimer.current = setTimeout(() => setDev(null), 5_000);
@@ -469,4 +477,45 @@ const minutesOfDay = (d: Date) => d.getHours() * 60 + d.getMinutes();
 function dayTimeToMs(day: string, time: string): number {
   const [y, m, d] = day.split('-').map(Number);
   return new Date(y!, (m ?? 1) - 1, d ?? 1, Number(time.slice(0, 2)), Number(time.slice(3, 5))).getTime();
+}
+
+/**
+ * 출입증이 없거나 해제된 기기(052) — 「등록된 기기가 아닙니다」 한 줄만 보인다.
+ * ★ 판은 시안의 「설치 안내」 판(`setup`)과 같은 모양이다. 다른 글자는 두지 않는다.
+ */
+export function KioskNotDevice() {
+  return (
+    <div className={styles.stage}>
+      <div className={styles.board}>
+        <div className={styles.setup}>
+          <p className={styles.setupLead}>{KIOSK_NOT_DEVICE}</p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * 현황판을 열 때 서버가 안 붙었거나(`missing` 아님) 회의실이 사용 중이 아니다(`missing` · 404) —
+ * 위 판과 같은 문구를 두고 30초 뒤 다시 연다. ★ 벽에 걸고 나면 새로 고칠 사람이 없다.
+ */
+export function KioskRetry({ missing = false }: { missing?: boolean }) {
+  useEffect(() => {
+    const timer = setTimeout(() => window.location.reload(), POLL_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  return (
+    <div className={styles.stage}>
+      <div className={styles.board}>
+        <div className={styles.setup}>
+          <p className={styles.setupLead}>{missing ? '회의실을 찾을 수 없습니다' : '서버에 연결할 수 없습니다'}</p>
+          <p className={styles.setupSub}>
+            {missing
+              ? '주소의 회의실이 없거나 사용 중지되었습니다. 설치 주소를 확인해 주세요.'
+              : '연결되면 자동으로 표시됩니다.'}
+          </p>
+        </div>
+      </div>
+    </div>
+  );
 }

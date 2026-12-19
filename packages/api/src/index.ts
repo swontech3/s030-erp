@@ -29,6 +29,7 @@ import { registerCompanyReceiveRoutes } from './routes/companyReceive.ts';
 import { registerFileRoutes } from './routes/files.ts';
 import { registerOcrRoutes } from './routes/ocr.ts';
 import { registerFacilityRoutes } from './routes/facility.ts';
+import { registerKioskDeviceRoutes } from './routes/kioskDevices.ts';
 import { registerCodeRoutes } from './routes/codes.ts';
 import { registerFormTemplateRoutes } from './routes/formTemplates.ts';
 import { registerOrgLookupRoutes } from './routes/orgLookup.ts';
@@ -155,6 +156,8 @@ registerOcrRoutes(app);
 // ★ 센터 관리(s030100010) — 건물·층·호실·회의실. **운영사 전용**이고 네 표에 FK 가 없어
 //   「쓰고 있는지」를 핸들러가 직접 센다(`db/facility.ts` 머리말).
 registerFacilityRoutes(app);
+// ★ 회의실 현황판 기기 등록 · 목록 · 해제(052) — 센터 관리 회의실 상세 · **운영사 전용**. 등록하면 그 브라우저의 ERP 세션을 끊는다.
+registerKioskDeviceRoutes(app);
 // ★ 코드 관리(s030100030) — 머리·파티션·값 3층. **운영사 전용**이고, 업무 표에서 코드표로
 //   오는 FK 가 0건이라 「쓰고 있는지」를 선언표(`domain/code-usage.ts`)로 센다.
 // ★★ 소비용 조회는 `registerLookupRoutes` 의 `GET /codes` 다 — 경로가 겹치지 않게 이쪽은

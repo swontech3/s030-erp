@@ -90,6 +90,8 @@ export interface MeetingRoom {
   facilityId: string;
   floorId: string | null;
   name: string;
+  /** 회의실 번호(052) — 필수 · 전체 회의실 안에서 중복 불가(서버가 막는다). 052 전 회의실은 null. */
+  facilityNo: string | null;
   capacity: number | null;
   halfHourFee: number | null;
   openTime: string | null;
@@ -203,6 +205,35 @@ export const removeSpace = (spaceId: string) =>
 
 export const removeMeetingRoom = (facilityId: string) =>
   call<{ deleted: boolean }>(`/api/facility/facilities/${encodeURIComponent(facilityId)}`, { method: 'DELETE' });
+
+// =============================================================================
+// 현황판 등록 기기(052 · 회의실 상세)
+// =============================================================================
+
+/** 등록 기기 한 줄. ★ 출입증 값은 화면에 오지 않는다. */
+export interface KioskDevice {
+  deviceId: string;
+  deviceName: string;
+  /** ISO */
+  createdAt: string;
+  createdByName: string | null;
+  /** ISO · 한 번도 안 열었으면 null */
+  lastOpenedAt: string | null;
+}
+
+const devicesPath = (facilityId: string) => `/api/facility/facilities/${encodeURIComponent(facilityId)}/devices`;
+
+export const loadKioskDevices = (facilityId: string) => call<{ devices: KioskDevice[] }>(devicesPath(facilityId));
+
+/**
+ * [이 기기를 현황판으로 등록] — 성공하면 이 브라우저의 ERP 로그인은 끊겨 있다(web 이 세션 쿠키를 지우고
+ * 출입증 쿠키를 실었다). 부른 쪽은 바로 `/kiosk` 로 넘긴다.
+ */
+export const registerKioskDevice = (facilityId: string, deviceName: string) =>
+  call<{ ok: true }>(devicesPath(facilityId), json({ deviceName }, 'POST'));
+
+export const removeKioskDevice = (facilityId: string, deviceId: string) =>
+  call<{ deleted: boolean }>(`${devicesPath(facilityId)}/${encodeURIComponent(deviceId)}`, { method: 'DELETE' });
 
 // =============================================================================
 // 문구

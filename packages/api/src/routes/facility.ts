@@ -62,6 +62,8 @@ import {
   type FileTarget,
 } from '../db/files.ts';
 import { SPACE_STATUS } from '../db/spaceStatus.ts';
+import { deleteKioskDevicesOfFacility } from '../db/kioskDevices.ts';
+import { normalizeFacilityNo } from '@swonbiz/shared/domain/kiosk-device';
 import { putObject, removeObject, signedUrl, StorageError } from '../lib/storage.ts';
 import {
   FACILITY_PURPOSE,
@@ -196,6 +198,8 @@ const toFacility = (r: FacilityRow) => ({
   facilityId: r.facility_id,
   floorId: r.floor_id,
   name: r.name,
+  /** 회의실 번호(052) — 사람이 붙이는 번호. 052 전 회의실은 null. */
+  facilityNo: r.facility_no,
   capacity: r.capacity,
   halfHourFee: r.half_hour_fee,
   openTime: r.open_time,
@@ -253,6 +257,7 @@ interface SpaceBody {
 interface FacilityBody {
   floorId?: string;
   name?: string;
+  facilityNo?: string;
   capacity?: string | number;
   halfHourFee?: string | number;
   openTime?: string;
@@ -551,8 +556,11 @@ export function registerFacilityRoutes(app: FastifyInstance): void {
     const name = text(req.body?.name);
     if (!floorId) return badRequest(reply, '층을 고르고 회의실을 추가해 주세요');
     if (!name) return badRequest(reply, '회의실명을 입력해 주세요');
+    const facilityNo = normalizeFacilityNo(req.body?.facilityNo);
+    if (!facilityNo) return badRequest(reply, FACILITY_NO_REQUIRED);
 
     const result = await withCompanyScope(OPERATOR_SCOPE, async (client) => {
+      if (await facilityNoTaken(client, facilityNo, null)) return { kind: 'taken' as const };
       const floors = await listFloors(client);
       const floor = floors.find((f) => f.floor_id === floorId);
       if (!floor) return { kind: 'not_found' as const };
@@ -563,12 +571,13 @@ export function registerFacilityRoutes(app: FastifyInstance): void {
         buildingId: floor.building_id,
         floorId,
         floorNo: floor.floor_no,
-        patch: facilityPatch(req.body, name),
+        patch: facilityPatch(req.body, name, facilityNo),
         actor: actorOf(session),
       });
       return { kind: 'ok' as const, facilityId };
-    });
+    }).catch(takenOnUnique);
 
+    if (result.kind === 'taken') return facilityNoConflict(reply);
     if (result.kind === 'not_found') return notFound(reply, '층');
     return reply.code(201).send({ facilityId: result.facilityId });
   });
@@ -579,15 +588,20 @@ export function registerFacilityRoutes(app: FastifyInstance): void {
 
     const name = text(req.body?.name);
     if (!name) return badRequest(reply, '회의실명을 입력해 주세요');
+    const facilityNo = normalizeFacilityNo(req.body?.facilityNo);
+    if (!facilityNo) return badRequest(reply, FACILITY_NO_REQUIRED);
 
-    const changed = await withCompanyScope(OPERATOR_SCOPE, (client) =>
-      updateFacility(client, {
+    const result = await withCompanyScope(OPERATOR_SCOPE, async (client) => {
+      if (await facilityNoTaken(client, facilityNo, req.params.id)) return { kind: 'taken' as const };
+      const changed = await updateFacility(client, {
         facilityId: req.params.id,
-        patch: facilityPatch(req.body, name),
+        patch: facilityPatch(req.body, name, facilityNo),
         actor: actorOf(session),
-      }),
-    );
-    if (changed === 0) return notFound(reply, '회의실');
+      });
+      return changed === 0 ? ({ kind: 'not_found' as const }) : ({ kind: 'ok' as const });
+    }).catch(takenOnUnique);
+    if (result.kind === 'taken') return facilityNoConflict(reply);
+    if (result.kind === 'not_found') return notFound(reply, '회의실');
     return reply.send({ facilityId: req.params.id });
   });
 
@@ -605,7 +619,10 @@ export function registerFacilityRoutes(app: FastifyInstance): void {
         };
       }
       const removed = await deleteFacility(client, req.params.id);
-      return removed === 0 ? ({ kind: 'not_found' as const }) : ({ kind: 'ok' as const, cancelled: use.all });
+      if (removed === 0) return { kind: 'not_found' as const };
+      // ★ 그 회의실의 등록 기기도 지운다 — FK 가 없다(052). 남기면 없는 회의실을 가리키는 출입증이 남는다.
+      await deleteKioskDevicesOfFacility(client, req.params.id);
+      return { kind: 'ok' as const, cancelled: use.all };
     });
 
     if (result.kind === 'not_found') return notFound(reply, '회의실');
@@ -972,9 +989,10 @@ function spacePatch(body: SpaceBody | undefined, roomType: string, maxCompanies:
   };
 }
 
-function facilityPatch(body: FacilityBody | undefined, name: string) {
+function facilityPatch(body: FacilityBody | undefined, name: string, facilityNo: string) {
   return {
     name,
+    facilityNo,
     capacity: int(body?.capacity),
     halfHourFee: int(body?.halfHourFee),
     openTime: text(body?.openTime),
@@ -984,4 +1002,34 @@ function facilityPatch(body: FacilityBody | undefined, name: string) {
     status: text(body?.status) ?? 'active',
     isReservable: body?.isReservable === undefined ? true : bool(body.isReservable),
   };
+}
+
+/* =============================================================================
+   회의실 번호(052 · ERP 방 2026-12-19 erp-kiosk-device)
+   =============================================================================
+   ★ 필수 · 전체 회의실 안에서 중복 불가. 먼저 세어 문구로 돌려주고(409), 동시에 같은 번호가
+     들어오면 DB 유일 색인(uq_s080_facilities_facility_no · 23505)이 막는다 — 그것도 같은 409 로.
+   ★ 052 전 회의실은 비어 있다. 수정 저장 때 넣어야 저장된다. */
+const FACILITY_NO_REQUIRED = '회의실 번호를 입력해 주세요';
+
+async function facilityNoTaken(
+  client: Parameters<typeof updateFacility>[0],
+  facilityNo: string,
+  exceptFacilityId: string | null,
+): Promise<boolean> {
+  const r = (await client.query(
+    `SELECT 1 FROM public.tb_s080_facilities WHERE facility_no = $1 AND ($2::text IS NULL OR facility_id <> $2)`,
+    [facilityNo, exceptFacilityId],
+  )) as { rowCount: number | null };
+  return (r.rowCount ?? 0) > 0;
+}
+
+function takenOnUnique(err: unknown): { kind: 'taken' } {
+  const e = err as { code?: string; constraint?: string };
+  if (e?.code === '23505' && e.constraint === 'uq_s080_facilities_facility_no') return { kind: 'taken' };
+  throw err;
+}
+
+function facilityNoConflict(reply: FastifyReply) {
+  return reply.code(409).send({ error: 'facility_no_taken', message: '이미 쓰고 있는 회의실 번호입니다' });
 }

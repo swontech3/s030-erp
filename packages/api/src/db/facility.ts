@@ -490,6 +490,8 @@ export interface FacilityRow {
   floor_id: string | null;
   floor_no: string | null;
   name: string;
+  /** 회의실 번호(052). 052 전 회의실은 null. */
+  facility_no: string | null;
   facility_type: string;
   capacity: number | null;
   half_hour_fee: number | null;
@@ -511,7 +513,7 @@ export async function listFacilitiesOfFloor(client: ScopedClient, floorId: strin
      * ★ 「살아 있는 예약」은 `status <> 'cancelled'` 다. 취소된 예약만 있는 회의실은
      *   막지 않는다 — 다만 이력이 사라지므로 화면이 그 수를 함께 보여 준다.
      */
-    `SELECT c.facility_id, c.building_id, c.floor_id, c.floor_no, c.name, c.facility_type,
+    `SELECT c.facility_id, c.building_id, c.floor_id, c.floor_no, c.name, c.facility_no, c.facility_type,
             c.capacity, c.half_hour_fee, c.open_time, c.close_time,
             c.min_duration, c.max_duration, c.status, c.is_reservable,
             (SELECT count(*)::int FROM public.tb_s080_reservations r
@@ -528,6 +530,8 @@ export async function listFacilitiesOfFloor(client: ScopedClient, floorId: strin
 
 export interface FacilityPatch {
   name: string;
+  /** 회의실 번호(052) — 필수 · 중복 불가는 라우트와 DB 유일 색인이 막는다. */
+  facilityNo: string;
   capacity: number | null;
   halfHourFee: number | null;
   openTime: string | null;
@@ -560,13 +564,13 @@ export async function insertFacility(
     `INSERT INTO public.tb_s080_facilities
        (facility_id, building_id, floor_id, floor_no, name, facility_type,
         capacity, half_hour_fee, open_time, close_time, min_duration, max_duration,
-        status, is_reservable, created_at, updated_at, created_by, updated_by)
+        status, is_reservable, created_at, updated_at, created_by, updated_by, facility_no)
      VALUES ($1, $2, $3, $4, $5, 'MEETING', $6, $7, $8, $9, $10, $11, $12, $13,
-             now(), now(), $14, $14)`,
+             now(), now(), $14, $14, $15)`,
     [
       args.facilityId, args.buildingId, args.floorId, args.floorNo,
       p.name, p.capacity, p.halfHourFee, p.openTime, p.closeTime,
-      p.minDuration, p.maxDuration, p.status, p.isReservable, args.actor,
+      p.minDuration, p.maxDuration, p.status, p.isReservable, args.actor, p.facilityNo,
     ],
   );
 }
@@ -581,11 +585,11 @@ export async function updateFacility(
     `UPDATE public.tb_s080_facilities
         SET name = $2, capacity = $3, half_hour_fee = $4, open_time = $5, close_time = $6,
             min_duration = $7, max_duration = $8, status = $9, is_reservable = $10,
-            updated_at = now(), updated_by = $11
+            updated_at = now(), updated_by = $11, facility_no = $12
       WHERE facility_id = $1`,
     [
       args.facilityId, p.name, p.capacity, p.halfHourFee, p.openTime, p.closeTime,
-      p.minDuration, p.maxDuration, p.status, p.isReservable, args.actor,
+      p.minDuration, p.maxDuration, p.status, p.isReservable, args.actor, p.facilityNo,
     ],
   );
   return rowCount ?? 0;
