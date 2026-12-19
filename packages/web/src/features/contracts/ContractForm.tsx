@@ -235,7 +235,7 @@ interface Props {
    *   자기 것으로 세면 열어서 그대로 저장할 때 자기 호실이 목록에서 사라진다.
    */
   spaceHolders: SpaceHolder[];
-  /** ★ 2026-12-18 운영사인가 — [그룹웨어 동기화] 단추는 운영사에게만(확정 · 종료 계약). */
+  /** ★ 2026-12-18 운영사인가 — [그룹웨어 동기화] 단추는 운영사에게만(확정 계약 — 2026-12-19 종료 계약은 숨김). */
   operator?: boolean;
 }
 
@@ -1022,9 +1022,12 @@ export function ContractForm({
 
   /** ★ 2026-12-05 [첨부파일 (n)] + 첨부파일 popup(공통 부품) — 예전 「첨부 서류」 섹션 자리 */
   const attachDraft: AttachDraft = { pending: pendingDocs, others: otherDocs, removed: removedDocs };
-  /** ★ 2026-12-18 [그룹웨어 동기화] — [저장] 바로 뒤(저장 없는 종료 계약은 줄 끝) · 확정 · 종료 · 운영사만. */
+  /**
+   * ★ 2026-12-18 [그룹웨어 동기화] — [저장] 바로 뒤 · 운영사만.
+   * ★ 2026-12-19 대표 결정 — 계약 중(확정) 계약에서만 보인다. 종료 계약은 동기화가 필요 없어 숨긴다.
+   */
   const syncButton =
-    operator && !renewal && (mode === 'confirmed' || mode === 'terminated') && linkCompanyId ? (
+    operator && !renewal && mode === 'confirmed' && linkCompanyId ? (
       <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => syncGroupware(linkCompanyId)}>
         그룹웨어 동기화
       </Button>
