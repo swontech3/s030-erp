@@ -117,7 +117,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* ── 머리 — 로고 · 회의실 · 날짜 · 시계 ── */
+/* ── 머리 — 왼쪽 로고 · 회의실 / 오른쪽 날짜 · 시계 ── */
 .head {
   flex: 0 0 auto;
   min-height: 88px;
@@ -148,8 +148,15 @@
   line-height: 1.2;
 }
 
+.headRight {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: baseline;
+  gap: 16px;
+}
+
+/* ★ 2026-12-20 날짜 — 회의실 이름 아래에서 시계 앞으로 옮겼다(글자 모양은 그대로) */
 .date {
-  margin-top: 2px;
   font-size: 20px;
   color: var(--text-muted);
   white-space: nowrap;
@@ -243,10 +250,10 @@
   gap: 20px;
 }
 
+/* ★ 2026-12-20 세 줄이 본문 높이를 꽉 채운다 — 줄 높이 상한(210px)을 뺐다 */
 .row {
   flex: 1 1 0;
   min-height: 0;
-  max-height: 210px;
   display: flex;
 }
 
