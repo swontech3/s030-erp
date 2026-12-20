@@ -39,8 +39,11 @@ const POLL_MS = 30_000;
 const TICK_MS = 1_000;
 /** 이 이상 끊기면 현황 판정을 멈춘다(분). */
 const STALE_MIN = 30;
-/** 한 행 최대 18슬롯 = 9시간. */
-const ROW_MAX_SLOTS = 18;
+/**
+ * ★ 2026-12-20 예약 시간 줄은 세 줄 — 운영 시작 ~ 13시 / 13시 ~ 18시 / 18시 ~ 운영 끝.
+ *   맨 앞 · 맨 끝은 회의실 운영 시간 설정 값이고, 줄을 나누는 자리만 여기 둔다(분).
+ */
+const ROW_BREAKS = [13 * 60, 18 * 60];
 const SLOT = 30;
 
 interface Busy {
@@ -71,7 +74,7 @@ const pad2 = (n: number) => String(n).padStart(2, '0');
 const fmt = (m: number) => `${pad2(Math.floor(m / 60))}:${pad2(m % 60)}`;
 /** `HH:MM` → 분. */
 const toMin = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
-const WEEKDAY_LONG = ['일요일', '월요일', '화요일', '수요일', '목요일', '금요일', '토요일'];
+const WEEKDAY_SHORT = ['일', '월', '화', '수', '목', '금', '토'];
 
 export function KioskBoard({ qrSvg, qrUrl }: Props) {
   const [board, setBoard] = useState<Board | null>(null);
@@ -275,19 +278,22 @@ export function KioskBoard({ qrSvg, qrUrl }: Props) {
     sub = next ? `다음 예약 ${next.startTime}–${next.endTime}` : '오늘 남은 예약 없음';
   }
 
-  /* ── 타임라인 행 — 운영시간을 18슬롯(9시간)씩 나눈다 ─────────────────── */
+  /* ── 타임라인 행 — 운영시간을 13시 · 18시에서 나눈다(2026-12-20 세 줄) ───── */
   const total = room ? (close - open) / SLOT : 0;
   const rows: { from: number; to: number }[] = [];
-  for (let from = 0; from < total; from += ROW_MAX_SLOTS) {
-    rows.push({ from, to: Math.min(from + ROW_MAX_SLOTS, total) });
+  if (room) {
+    // 운영 시간 밖의 나눔 자리는 버린다 — 운영 시간이 짧은 회의실은 줄이 그만큼 줄어든다.
+    const edges = [open, ...ROW_BREAKS.filter((m) => m > open && m < close), close];
+    for (let i = 0; i + 1 < edges.length; i += 1) {
+      rows.push({ from: (edges[i]! - open) / SLOT, to: (edges[i + 1]! - open) / SLOT });
+    }
   }
-  /** 짧은 행의 폭을 줄여 **모든 행의 30분 폭을 같게** 한다(§4). */
-  const unit = Math.min(ROW_MAX_SLOTS, total);
+  /** 가장 긴 줄이 꽉 찬 폭 — 짧은 줄의 폭을 줄여 **모든 줄의 한 시간 칸 폭을 같게** 한다(§4). */
+  const unit = rows.reduce((most, r) => Math.max(most, r.to - r.from), 0) || total;
 
   const cards = upcoming.slice(0, 3);
-  const dayLabel = board
-    ? `${at.getMonth() + 1}월 ${at.getDate()}일 ${WEEKDAY_LONG[at.getDay()]}`
-    : '';
+  /* ★ 2026-12-20 「12월 20일(일)」 — 시계 왼쪽에 붙는다. 시각은 시계(HH:MM)가 1분마다 바꾼다 */
+  const dayLabel = board ? `${at.getMonth() + 1}월 ${at.getDate()}일(${WEEKDAY_SHORT[at.getDay()]})` : '';
   const outside = !!room && (nowMin < open || nowMin >= close);
 
   const onTap = () => {
@@ -338,15 +344,18 @@ export function KioskBoard({ qrSvg, qrUrl }: Props) {
             <div className={styles.headLeft}>
               {/* eslint-disable-next-line @next/next/no-img-element -- 고정 크기 로고 하나. next/image 의 최적화가 필요 없다 */}
               <img className={styles.logo} src="/brand/swonbiz-logo.png" alt="" />
-              <div>
-                <div className={styles.room} data-room="1">
-                  {room?.name ?? ''}
-                </div>
-                <div className={styles.date}>{dayLabel}</div>
+              <div className={styles.room} data-room="1">
+                {room?.name ?? ''}
               </div>
             </div>
-            <div className={styles.clock} data-clock="1">
-              {fmt(nowMin)}
+            {/* ★ 2026-12-20 날짜 · 요일을 왼쪽(회의실 이름 아래)에서 오른쪽 시계 앞으로 옮겼다 — 「12월 20일(일) 22:50」 */}
+            <div className={styles.headRight}>
+              <span className={styles.date} data-date="1">
+                {dayLabel}
+              </span>
+              <span className={styles.clock} data-clock="1">
+                {fmt(nowMin)}
+              </span>
             </div>
           </div>
 
@@ -371,10 +380,8 @@ export function KioskBoard({ qrSvg, qrUrl }: Props) {
                 for (let m = Math.ceil(t0 / 60) * 60; m <= t1; m += 60) hours.push(m);
                 return (
                   <div key={t0} className={styles.row} data-row="1">
-                    <div className={styles.rowLabel}>
-                      {fmt(t0).slice(0, 2)}–{fmt(t1).slice(0, 2)}
-                    </div>
-                    <div className={styles.timeline} style={{ width: `calc((100% - 72px) * ${span / unit})` }}>
+                    {/* ★ 2026-12-20 줄 이름 칸(09–13)은 뺐다 — 시간 눈금이 이미 「09시 … 13시」를 보여 준다. 그 폭은 시간 줄이 쓴다 */}
+                    <div className={styles.timeline} style={{ width: `calc(100% * ${span / unit})` }}>
                       <div className={styles.ticks}>
                         {hours.map((m) => (
                           <span
@@ -386,7 +393,7 @@ export function KioskBoard({ qrSvg, qrUrl }: Props) {
                               opacity: m < nowMin ? 0.3 : 1,
                             }}
                           >
-                            {pad2(m / 60)}
+                            {pad2(m / 60)}시
                           </span>
                         ))}
                         {nowMin >= t0 && nowMin < t1 ? (
