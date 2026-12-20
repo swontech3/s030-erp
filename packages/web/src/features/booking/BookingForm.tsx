@@ -113,7 +113,6 @@ export function BookingForm({
   const [startMinutes, setStartMinutes] = useState(seed.startMinutes);
   const [endMinutes, setEndMinutes] = useState(seed.endMinutes);
   const [title, setTitle] = useState(seed.title);
-  const [people, setPeople] = useState(seed.people);
   const [memo, setMemo] = useState(seed.memo);
   const [orgId, setOrgId] = useState(seed.companyId);
   const [titleError, setTitleError] = useState(false);
@@ -137,7 +136,11 @@ export function BookingForm({
     return Math.max(0, raw - (timeToMinutes(self.endTime) - timeToMinutes(self.startTime)));
   };
   const rules = roomRules(room);
-  const capacity = room.capacity ?? 99;
+  /**
+   * ★ 2026-12-20 참석 인원 칸을 화면에서 숨겼다 — 저장 때는 늘 그 회의실 정원을 보낸다.
+   *   정원이 비어 있는 회의실이면 4(지시).
+   */
+  const attendees = room.capacity ?? 4;
 
   /** 30분 간격 선택지 — 시작은 `open ~ close−30`, 종료는 `open+30 ~ close`. */
   const times = useMemo(() => {
@@ -198,7 +201,6 @@ export function BookingForm({
     setFacilityId(nextId);
     setStartMinutes(start);
     setEndMinutes(Math.min(start + length, nextRules.closeMinutes));
-    setPeople((p) => Math.min(p, next.capacity ?? p));
   };
 
   const pickStart = (value: number) => {
@@ -221,7 +223,7 @@ export function BookingForm({
       startTime: minutesToTime(startMinutes),
       endTime: minutesToTime(endMinutes),
       title: title.trim(),
-      attendees: people,
+      attendees,
       purpose: memo.trim() || null,
     };
     try {
@@ -257,34 +259,40 @@ export function BookingForm({
     (source ? orgLabel(null) : orgId === '' ? (operator ? '운영사' : me.orgName) : companies.find((c) => c.companyId === orgId)?.companyName ?? me.orgName);
 
   const heading = seed.mode === 'create' ? '회의실 예약' : seed.mode === 'edit' ? '예약 수정' : '예약 상세';
+  /* ★ 2026-12-20 운영 시간 · 시간 단위 — 본문 안내 줄에서 제목 옆 괄호로 옮겼다(값은 회의실 설정 그대로) */
+  const headingNote = `(운영 ${room.openTime} – ${room.closeTime} · 1회 ${dur(room.minDuration)}${
+    room.maxDuration > 0 ? ` ~ ${dur(room.maxDuration)}` : ' 이상'
+  })`;
+  const headingNode = (
+    <>
+      {heading} <span className={styles.titleNote} data-title-note="1">{headingNote}</span>
+    </>
+  );
   const full = widthMode === 'sm';
 
-  /* ★ 2026-11-26 회의실 예약 일관성 — 상태 뱃지 · 회의실 줄은 제목줄(공통 Dialog 는 글자 제목만)에서 본문 맨 위로 옮겼다 */
-  const lead = (
+  /*
+   * ★ 2026-11-26 회의실 예약 일관성 — 상태 뱃지는 제목줄(공통 Dialog 는 글자 제목만)에서 본문 맨 위로 옮겼다.
+   * ★ 2026-12-20 「회의실 · n인 · 30분 단위」 줄은 지웠다 — 뱃지가 없으면(새 예약) 줄째 그리지 않는다.
+   */
+  const lead = shown ? (
     <div className={styles.formLead}>
-      {shown ? (
-        <span
-          className={`${styles.badge} ${
-            waiting
-              ? styles.badgeWaiting
-              : shown === 'confirmed'
-              ? styles.badgeIndigo
-              : shown === 'completed'
-              ? styles.badgeNeutral
-              : styles.badgeCancel
-          }`}
-          data-badge="1"
-        >
-          {/* ★ 운영자에게만 「미처리」를 덧붙인다 — 닫아야 할 것이 무엇인지 보여야 한다 */}
-          {waiting && operator ? '종료 · 미처리' : STATUS_LABEL[shown] ?? shown}
-        </span>
-      ) : null}
-      <span className={styles.modalSub}>
-        {room.name}
-        {room.capacity ? ` · ${room.capacity}인` : ''} · 30분 단위
+      <span
+        className={`${styles.badge} ${
+          waiting
+            ? styles.badgeWaiting
+            : shown === 'confirmed'
+            ? styles.badgeIndigo
+            : shown === 'completed'
+            ? styles.badgeNeutral
+            : styles.badgeCancel
+        }`}
+        data-badge="1"
+      >
+        {/* ★ 운영자에게만 「미처리」를 덧붙인다 — 닫아야 할 것이 무엇인지 보여야 한다 */}
+        {waiting && operator ? '종료 · 미처리' : STATUS_LABEL[shown] ?? shown}
       </span>
     </div>
-  );
+  ) : null;
 
   const content = (
     <>
@@ -374,23 +382,22 @@ export function BookingForm({
             </span>
           </label>
 
-          <div className={styles.span6} style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: -6 }}>
-            {timeError ? (
-              <span className={styles.err} data-time-err="1">
-                <Icon name="circle-alert" size={16} />
-                <span>{timeError}</span>
-              </span>
-            ) : null}
-            <span className={styles.hint}>
-              {room.name} · 운영 {room.openTime} – {room.closeTime} · 1회 {dur(room.minDuration)}
-              {room.maxDuration > 0 ? ` ~ ${dur(room.maxDuration)}` : ' 이상'}
-            </span>
-            {usageLine ? (
-              <span className={styles.hint} data-usage="1">
-                {usageLine}
-              </span>
-            ) : null}
-          </div>
+          {/* ★ 2026-12-20 운영 시간 안내 줄은 제목 옆 괄호로 옮겼다 — 오류 · 사용량 글이 없으면 줄째 그리지 않는다 */}
+          {timeError || usageLine ? (
+            <div className={styles.span6} style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: -6 }}>
+              {timeError ? (
+                <span className={styles.err} data-time-err="1">
+                  <Icon name="circle-alert" size={16} />
+                  <span>{timeError}</span>
+                </span>
+              ) : null}
+              {usageLine ? (
+                <span className={styles.hint} data-usage="1">
+                  {usageLine}
+                </span>
+              ) : null}
+            </div>
+          ) : null}
         </div>
       </div>
 
@@ -423,36 +430,7 @@ export function BookingForm({
             ) : null}
           </label>
 
-          <div className={`${styles.field} ${styles.span6}`}>
-            <span className={styles.label}>참석 인원</span>
-            <span className={styles.peopleRow}>
-              <span className={styles.stepper}>
-                <button
-                  type="button"
-                  aria-label="인원 감소"
-                  data-people="minus"
-                  disabled={readOnly || people <= 1}
-                  onClick={() => setPeople((p) => Math.max(1, p - 1))}
-                >
-                  <Icon name="minus" size={16} />
-                </button>
-                <span className={styles.stepValue} data-people="value">
-                  {people}
-                </span>
-                <button
-                  type="button"
-                  aria-label="인원 증가"
-                  data-people="plus"
-                  disabled={readOnly || people >= capacity}
-                  onClick={() => setPeople((p) => Math.min(capacity, p + 1))}
-                >
-                  <Icon name="plus" size={16} />
-                </button>
-              </span>
-              {room.capacity ? <span className={styles.hint}>최대 {room.capacity}명</span> : null}
-            </span>
-          </div>
-
+          {/* ★ 2026-12-20 참석 인원 칸은 화면에서 뺐다 — 저장 때 회의실 정원(attendees)을 보낸다 */}
           <label className={`${styles.field} ${styles.span6}`}>
             <span className={styles.label}>메모</span>
             <textarea
@@ -473,13 +451,12 @@ export function BookingForm({
       <div>
         <div className={styles.secRow}>
           <div className={styles.secTitle}>예약자 정보</div>
-          <span className={styles.secNote}>
-            {seed.mode === 'create'
-              ? operator
-                ? '등록자는 로그인한 운영자로 기록됩니다'
-                : '로그인 정보로 자동 입력됩니다'
-              : '등록 후에는 바꿀 수 없습니다'}
-          </span>
+          {/* ★ 2026-12-20 운영자 새 예약의 「등록자는 로그인한 운영자로 기록됩니다」는 지웠다 */}
+          {seed.mode === 'create' && operator ? null : (
+            <span className={styles.secNote}>
+              {seed.mode === 'create' ? '로그인 정보로 자동 입력됩니다' : '등록 후에는 바꿀 수 없습니다'}
+            </span>
+          )}
         </div>
 
         {/* ★ 예약 조직은 **운영자가 새로 만들 때만** 고른다. 저장 뒤에는 못 바꾼다(서버 400). */}
@@ -580,7 +557,7 @@ export function BookingForm({
   /* 768 이상 — 공통 Dialog(아쿠아 제목줄 · 아래 가운데 단추). 폭 640 = 종전 모달 */
   if (!full) {
     return (
-      <Dialog open title={heading} width={640} onClose={onClose} closeDisabled={busy || covered} footer={footer}>
+      <Dialog open title={headingNode} width={640} onClose={onClose} closeDisabled={busy || covered} footer={footer}>
         <div className={styles.formBody}>{content}</div>
       </Dialog>
     );
@@ -599,7 +576,7 @@ export function BookingForm({
       }}
     >
       <div className={styles.modal} role="dialog" aria-modal="true" aria-label={heading}>
-        <h3 className={styles.modalTitle}>{heading}</h3>
+        <h3 className={styles.modalTitle}>{headingNode}</h3>
         <div className={styles.modalBody}>{content}</div>
         <div className={styles.modalFoot}>{footer}</div>
       </div>
