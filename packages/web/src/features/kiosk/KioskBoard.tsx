@@ -380,10 +380,8 @@ export function KioskBoard({ qrSvg, qrUrl }: Props) {
                 for (let m = Math.ceil(t0 / 60) * 60; m <= t1; m += 60) hours.push(m);
                 return (
                   <div key={t0} className={styles.row} data-row="1">
-                    <div className={styles.rowLabel}>
-                      {fmt(t0).slice(0, 2)}–{fmt(t1).slice(0, 2)}
-                    </div>
-                    <div className={styles.timeline} style={{ width: `calc((100% - 72px) * ${span / unit})` }}>
+                    {/* ★ 2026-12-20 줄 이름 칸(09–13)은 뺐다 — 시간 눈금이 이미 「09시 … 13시」를 보여 준다. 그 폭은 시간 줄이 쓴다 */}
+                    <div className={styles.timeline} style={{ width: `calc(100% * ${span / unit})` }}>
                       <div className={styles.ticks}>
                         {hours.map((m) => (
                           <span
