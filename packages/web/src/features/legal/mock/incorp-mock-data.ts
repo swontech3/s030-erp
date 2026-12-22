@@ -121,3 +121,88 @@ export function recommend(answers: readonly (Answer | null)[]): Recommendation |
 
 /** ③ 한 줄 안내. */
 export const IN_KIND_NOTE = '현물출자는 법무사 연결합니다.';
+
+// ── 공통 [안내] 팝업 — ①~⑤ ─────────────────────────────────────────────────
+
+export type GuideKey = 'type' | 'people' | 'capital' | 'hq' | 'name';
+
+/** 팝업 하나 = 제목 + 글 묶음. 묶음이 둘이면(③) 작은 제목을 붙인다. */
+export const GUIDE: Record<GuideKey, { title: string; blocks: readonly { heading?: string; text: string }[] }> = {
+  type: {
+    title: '회사 유형 안내',
+    blocks: [
+      {
+        text: '주식회사와 유한회사는 둘 다 출자한 금액만큼만 책임지는 회사입니다. 1~2인 소규모 회사에서는 세 가지가 다릅니다. 투자: 투자자는 대부분 주식회사를 원하고, 직원 스톡옵션도 주식회사만 줄 수 있습니다. 지분 넘기기: 주식회사는 주식을 자유롭게 넘기는 것이 기본이고, 유한회사는 정관으로 넘기기를 제한할 수 있습니다. 대외 인지도: 거래처·은행·지원사업에서는 주식회사가 더 익숙합니다. 설립 비용과 운영 방법은 이 규모에서 큰 차이가 없습니다.',
+      },
+    ],
+  },
+  people: {
+    title: '감사 · 대표 안내',
+    blocks: [
+      {
+        text: '자본금 10억 원 미만 회사는 감사를 두지 않아도 됩니다. 이사가 1명이면 그 이사가 회사를 대표합니다. 이사가 2명이면 둘 중 한 명을 대표이사로 정합니다.',
+      },
+    ],
+  },
+  capital: {
+    title: '자본 · 주식 안내',
+    blocks: [
+      {
+        heading: '1주 금액',
+        text: '1주 금액은 주식 한 장에 적히는 금액입니다. 자본금 = 1주 금액 × 발행 주식 수입니다. 1주 금액은 회사의 가치나 설립 비용을 바꾸지 않고, 같은 자본금을 몇 조각으로 나누는지만 정합니다. 최소 금액은 100원입니다. 투자나 스톡옵션 계획이 있으면 100원~500원처럼 작게, 없으면 1,000원~10,000원도 괜찮습니다. 2인이면 지분 비율대로 나누어떨어지는 금액을 고르세요. 나중에 바꾸려면 변경등기가 필요합니다.',
+      },
+      {
+        heading: '발행할 주식 총수',
+        text: '회사가 앞으로 발행할 수 있는 주식의 한도입니다. 넉넉히 잡아 두면 나중에 증자할 때 정관을 고치지 않아도 됩니다. 크게 잡아도 설립 비용은 늘지 않습니다.',
+      },
+    ],
+  },
+  hq: {
+    title: '본점 주소 안내',
+    blocks: [
+      {
+        text: '서울 등 대도시(과밀억제권역)에 본점을 두고 법인을 설립하면 등록면허세가 일반 세율보다 최대 3배까지 무거워질 수 있습니다. 예상 비용은 본점 주소를 기준으로 계산해 보여 드립니다.',
+      },
+    ],
+  },
+  name: {
+    title: '상호 안내',
+    blocks: [
+      {
+        text: '같은 특별시·광역시·시·군 안에서 같은 영업을 하는 회사가 이미 같은 상호로 등기되어 있으면 등기할 수 없습니다. [인터넷등기소 검색]으로 먼저 확인하세요. 상호에는 「주식회사」 또는 「유한회사」가 반드시 들어갑니다.',
+      },
+    ],
+  },
+};
+
+// ── 대상 밖 — 법무사 연결 ────────────────────────────────────────────────────
+
+export type OutReason = 'founders' | 'foreign' | 'minor' | 'capital';
+
+export const OUT_OF_SCOPE: Record<OutReason, string> = {
+  founders: '발기인이 3명 이상이면 법무사가 진행합니다.',
+  foreign: '외국인·법인 발기인은 추가 서류가 필요해 법무사가 진행합니다.',
+  minor: '미성년자 발기인은 법정대리인 동의가 필요해 법무사가 진행합니다.',
+  capital: '자본금 10억 원 이상은 법무사가 진행합니다.',
+};
+
+/** 대상 기준 — 설계서 「공통 코드로 둘 것」. */
+export const FOUNDER_MAX = 2;
+export const CAPITAL_LIMIT = 1_000_000_000;
+export const ADULT_AGE = 19;
+
+/**
+ * 주민번호로 보는 흉내 — 뒷자리 첫 숫자 5~8 = 외국인, 만 19세 미만 = 미성년자. 13자리가 아니면 아무것도 아니다.
+ * ★ 진짜 판단은 개발 때 서버와 같은 규칙으로 만든다.
+ */
+export function rrnReason(rrn: string, today = new Date()): OutReason | null {
+  const d = rrn.replace(/[^0-9]/g, '');
+  if (d.length !== 13) return null;
+  const mark = Number(d[6]);
+  if (mark >= 5 && mark <= 8) return 'foreign';
+  const year = (mark === 3 || mark === 4 ? 2000 : 1900) + Number(d.slice(0, 2));
+  const birthday = Number(d.slice(2, 6));
+  const now = (today.getMonth() + 1) * 100 + today.getDate();
+  const age = today.getFullYear() - year - (now < birthday ? 1 : 0);
+  return age < ADULT_AGE ? 'minor' : null;
+}

@@ -7,6 +7,7 @@ import { Button, Icon } from '@/components/ds';
 import { BTN_XS } from '@/features/billing/BillingTable';
 import form from '../corp-change-detail.module.css';
 import styles from './incorp-mock.module.css';
+import { GuideButton } from './MockNotices';
 import { ANSWERS, ENTITY_CHOICES, QUESTIONS, recommend, type Answer } from './incorp-mock-data';
 
 export function EntityTypeSection({ value, onPick }: { value: IncorpEntityType | null; onPick: (v: IncorpEntityType) => void }) {
@@ -21,6 +22,7 @@ export function EntityTypeSection({ value, onPick }: { value: IncorpEntityType |
           <h2>
             회사 유형 <span className={form.req}>*</span>
           </h2>
+          <GuideButton item="type" />
         </div>
         <Button
           type="button"

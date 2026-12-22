@@ -146,6 +146,14 @@
   grid-column: span 3;
 }
 
+/* [안내] 가 붙는 이름표 줄 — 옆 칸 이름표와 높이를 맞춘다 */
+.labelRow {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+}
+
 .withButton {
   display: flex;
   gap: 8px;
@@ -194,4 +202,59 @@
   .span3 {
     grid-column: span 1;
   }
+}
+
+/* ── 공통 [안내] 팝업 · 법무사 연결 ── */
+.guideBlock + .guideBlock {
+  margin-top: 16px;
+}
+
+.guideBlock strong {
+  display: block;
+  margin-bottom: 4px;
+  font-size: var(--text-body-size);
+  color: var(--text-heading);
+}
+
+.guideBlock p {
+  margin: 0;
+  font-size: var(--text-body-size);
+  line-height: 1.7;
+  color: var(--text-body);
+  word-break: keep-all;
+}
+
+.lawyer {
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.lawyerText {
+  flex: 1 1 260px;
+  display: flex;
+  flex-direction: column;
+}
+
+.noticeGap {
+  margin-top: 12px;
+}
+
+/* ── 개인정보 동의 — 발기인 표 위 ── */
+.consent {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-bottom: 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-alt);
+  color: var(--text-muted);
+}
+
+.consentOn {
+  border-color: var(--color-secondary);
+  background: var(--color-accent-bg);
+  color: var(--color-primary);
 }

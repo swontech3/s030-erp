@@ -26,8 +26,11 @@ import form from '../corp-change-detail.module.css';
 import styles from './incorp-mock.module.css';
 import { EntityTypeSection } from './EntityTypeSection';
 import { MockAddressInput } from './MockAddressInput';
+import { MockFounders, personReasons } from './MockFounders';
+import { GuideButton, LawyerNotice } from './MockNotices';
 import {
   AUTHORIZED_TIMES,
+  CAPITAL_LIMIT,
   IN_KIND_NOTE,
   IROS_URL,
   MOCK_ORGS,
@@ -81,7 +84,14 @@ export function IncorporationMock() {
   const [par, setPar] = useState(1_000);
   /** 발행할 주식 총수 — 사람이 고치기 전(null)에는 발행 주식 수 × 100 을 따라간다. */
   const [authorized, setAuthorized] = useState<string | null>(null);
-  const [persons] = useState<MockPerson[]>([...MOCK_PERSONS]);
+  const [persons, setPersons] = useState<MockPerson[]>([...MOCK_PERSONS]);
+
+  /** [법무사에게 문의] 를 보낸 뒤 — 상태 이름만 바뀐다. */
+  const [handedOver, setHandedOver] = useState(false);
+  const onSent = () => {
+    setHandedOver(true);
+    notify('시안이라 메일은 보내지 않습니다');
+  };
 
   const [toast, setToast] = useState<string | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -108,6 +118,9 @@ export function IncorporationMock() {
   const authorizedText = authorized ?? (issued === null ? '' : krw(issued * AUTHORIZED_TIMES));
   const authorizedCount = toCount(authorizedText);
   const authorizedShort = issued !== null && authorizedCount !== null && authorizedCount < issued;
+
+  const overCapital = capitalAmount !== null && capitalAmount >= CAPITAL_LIMIT;
+  const outOfScope = overCapital || personReasons(persons).length > 0;
 
   const pickEntity = (next: IncorpEntityType) => {
     if (next === entity) return;
@@ -165,7 +178,7 @@ export function IncorporationMock() {
             <div className={form.titleRow}>
               <h1 className={form.pageTitle}>법인설립</h1>
               <span className={form.titleMeta}>
-                · <strong>서류작성중</strong>
+                · <strong>{handedOver ? '법무사 연결' : '서류작성중'}</strong>
               </span>
             </div>
             <div className={form.pageNote}>{org.orgName}</div>
@@ -179,7 +192,7 @@ export function IncorporationMock() {
               variant="primary"
               size="sm"
               iconLeft={<Icon name="check" size={16} />}
-              disabled={locked || !divides || sumDiffers || authorizedShort}
+              disabled={locked || !divides || sumDiffers || authorizedShort || outOfScope}
               onClick={() => notify(NOT_IN_MOCK)}
             >
               작성완료
@@ -228,8 +241,8 @@ export function IncorporationMock() {
             <div className={form.formRows}>
               <div className={form.formRow}>
                 <div className={`${form.field} ${styles.span3}`}>
-                  <span className={form.label}>
-                    <label htmlFor="mock-name-ko">상호(국문)</label> <span className={form.req}>*</span>
+                  <span className={`${form.label} ${styles.labelRow}`}>
+                    <label htmlFor="mock-name-ko">상호(국문)</label> <span className={form.req}>*</span> <GuideButton item="name" />
                   </span>
                   <div className={styles.withButton}>
                     <input
@@ -254,7 +267,7 @@ export function IncorporationMock() {
                   {nameHint ? <span className={form.hint}>{nameHint}</span> : null}
                 </div>
                 <label className={form.field}>
-                  <span className={form.label}>「{incorpEntityWord(shape)}」 위치</span>
+                  <span className={`${form.label} ${styles.labelRow}`}>「{incorpEntityWord(shape)}」 위치</span>
                   <select className={form.select} value={position} disabled={locked} onChange={(e) => setPosition(e.target.value)}>
                     <option value="F">앞에 붙임</option>
                     <option value="B">뒤에 붙임</option>
@@ -272,8 +285,8 @@ export function IncorporationMock() {
               </div>
               <div className={form.formRow}>
                 <div className={`${form.field} ${form.span4}`} data-mock-hq="1">
-                  <span className={form.label}>
-                    본점 <span className={form.req}>*</span>
+                  <span className={`${form.label} ${styles.labelRow}`}>
+                    본점 <span className={form.req}>*</span> <GuideButton item="hq" />
                   </span>
                   <MockAddressInput label="본점" value={hq} disabled={locked} onChange={setHq} />
                   {orgKind === 'tenant' ? (
@@ -284,10 +297,20 @@ export function IncorporationMock() {
             </div>
           </section>
 
+          <MockFounders
+            persons={persons}
+            terms={terms}
+            unitsLabel={terms.units}
+            locked={locked}
+            onChange={setPersons}
+            onSent={onSent}
+          />
+
           <section className={form.section} data-mock-section="capital">
             <div className={form.sectionHeader}>
               <div className={form.sectionTitle}>
                 <h2>{terms.capitalSection.replace('·', ' · ')} 정보</h2>
+                <GuideButton item="capital" />
               </div>
             </div>
             <div className={form.sectionRule} />
@@ -347,6 +370,7 @@ export function IncorporationMock() {
                   </span>
                 </div>
               </div>
+              {overCapital ? <LawyerNotice reasons={['capital']} onSent={onSent} /> : null}
               {capitalAmount !== null && capitalAmount > 0 && !divides ? (
                 <div className={styles.warn} role="status" data-mock-warn="divide">
                   <Icon name="triangle-alert" size={14} />
