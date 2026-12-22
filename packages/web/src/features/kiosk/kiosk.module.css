@@ -257,10 +257,18 @@
   dominant-baseline: central;
 }
 
-.hand {
+.hourHand,
+.minuteHand {
   stroke: var(--text-heading);
-  stroke-width: 6;
   stroke-linecap: round;
+}
+
+.hourHand {
+  stroke-width: 11;
+}
+
+.minuteHand {
+  stroke-width: 5;
 }
 
 .pin {
@@ -303,6 +311,50 @@
   bottom: 100%;
   border-top-color: transparent;
   border-bottom-color: var(--surface-inverse);
+}
+
+/*
+ * ── 오후 예약 — 오전에만, QR 위 (2026-12-22) ──
+ * ★ 시계 · QR 과 자리를 나눠 쓰지 않게 판 기준으로 놓는다 — 목록이 있어도 시계 지름이 그대로다.
+ *   아래 245 = QR 묶음 윗선에서 20 위. 여섯 줄 + 「외 n건」이 머리 아래까지 들어가는 크기다.
+ */
+.later {
+  position: absolute;
+  right: 32px;
+  bottom: 245px;
+  font-size: 44px;
+  line-height: 1.15;
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 끊김 띠가 떠 머리가 내려온 동안 */
+.laterTight {
+  font-size: 38px;
+}
+
+.laterTitle {
+  margin: 0 0 8px;
+  font-size: 30px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--text-muted);
+}
+
+.laterRow {
+  margin: 0;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--text-heading);
+}
+
+.laterNote {
+  margin: 0;
+  font-size: 34px;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--text-muted);
 }
 
 /*

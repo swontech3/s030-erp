@@ -9,6 +9,7 @@
  *   React 로 옮긴 것이다. 문구·치수·판정 순서를 시안에서 그대로 가져왔다.
  * ★★ 2026-12-22 — 세 줄 시간표 · 상태 배너 · 「다음 예약」 카드를 **12시간 원시계 하나와 그 위 큰 글자**로 바꿨다.
  *   12시 전에는 오전 예약, 12시부터는 오후 예약을 칠하고 저절로 바뀐다. 머리 · QR 은 그대로다.
+ *   오전에만 오른쪽(QR 위)에 「오후 예약」 시간 목록이 있다.
  *   운영 시간은 이 화면에서 다루지 않는다(글자도, 어둡게 하기도 없다 — 늘 같은 밝기).
  *
  * =============================================================================
@@ -44,6 +45,8 @@ const TICK_MS = 1_000;
 const STALE_MIN = 30;
 /** 원시계 한 바퀴 — 12시간(분). 오전 0 ~ 12시 · 오후 12 ~ 24시. */
 const HALF_DAY = 12 * 60;
+/** 「오후 예약」 목록에 적는 줄 수 — 넘치면 「외 n건」. */
+const LATER_MAX = 6;
 
 interface Busy {
   startTime: string;
@@ -234,6 +237,10 @@ export function KioskBoard({ qrSvg, qrUrl }: Props) {
 
   const live = busy.find((b) => nowMin >= toMin(b.startTime) && nowMin < toMin(b.endTime)) ?? null;
 
+  /** 오전에만 보이는 「오후 예약」. ★ 12시를 걸친 예약은 넣지 않는다 — 시계에 이미 보인다. */
+  const showLater = room !== null && !dayOver && half === 0;
+  const later = busy.filter((b) => toMin(b.startTime) >= HALF_DAY);
+
   if (notDevice) return <KioskNotDevice />;
 
   if (missing || (!board && failing && lastOk === null)) {
@@ -334,6 +341,19 @@ export function KioskBoard({ qrSvg, qrUrl }: Props) {
             </p>
             <ClockFace from={half} busy={busy} nowMin={room ? nowMin : null} pickedId={picked} onPick={setPicked} />
 
+            {showLater ? (
+              <div className={`${styles.later}${offline ? ` ${styles.laterTight}` : ''}`} data-later="1">
+                <h2 className={styles.laterTitle}>오후 예약</h2>
+                {later.length === 0 ? <p className={styles.laterNote}>오후 예약 없음</p> : null}
+                {later.slice(0, LATER_MAX).map((b) => (
+                  <p key={`${b.startTime}-${b.endTime}`} className={styles.laterRow} data-later-row="1">
+                    {b.startTime} ~ {b.endTime}
+                  </p>
+                ))}
+                {later.length > LATER_MAX ? <p className={styles.laterNote}>외 {later.length - LATER_MAX}건</p> : null}
+              </div>
+            ) : null}
+
             <div className={styles.qr}>
               {/* QR 은 서버가 만든 SVG 원문이다 — 우리가 만든 문자열이고 사용자 입력이 아니다 */}
               <div
@@ -359,6 +379,9 @@ const C = 200;
 const FACE_R = 198;
 const BAND_OUT = 194;
 const BAND_IN = 160;
+/** 바늘 길이 — 시침은 숫자 안쪽까지, 분침은 띠 바로 안쪽까지. */
+const HOUR_R = 92;
+const MINUTE_R = BAND_IN - 10;
 
 /** 분(그 시계의 0시부터) · 반지름 → 좌표. 12시 자리에서 시계 방향. */
 function polar(min: number, radius: number): [number, number] {
@@ -402,7 +425,9 @@ function ClockFace({
   });
   const picked = bands.find((b) => b.id === pickedId) ?? null;
   const tip = picked ? polar((picked.s + picked.e) / 2, (BAND_OUT + BAND_IN) / 2) : null;
-  const hand = nowMin === null ? null : polar(nowMin - from, BAND_IN - 6);
+  /* 시침은 12시간에 한 바퀴 · 분침은 한 시간에 한 바퀴. ★ 둘 다 띠 안쪽에서 끝나 예약을 가리지 않는다 */
+  const hourHand = nowMin === null ? null : polar(nowMin - from, HOUR_R);
+  const minuteHand = nowMin === null ? null : polar((nowMin % 60) * 12, MINUTE_R);
 
   return (
     <div className={styles.dialBox}>
@@ -436,9 +461,10 @@ function ClockFace({
               </text>
             );
           })}
-          {hand ? (
+          {hourHand && minuteHand ? (
             <g data-now="1">
-              <line x1={C} y1={C} x2={hand[0]} y2={hand[1]} className={styles.hand} />
+              <line x1={C} y1={C} x2={hourHand[0]} y2={hourHand[1]} className={styles.hourHand} data-hand="hour" />
+              <line x1={C} y1={C} x2={minuteHand[0]} y2={minuteHand[1]} className={styles.minuteHand} data-hand="minute" />
               <circle cx={C} cy={C} r={9} className={styles.pin} />
             </g>
           ) : null}
