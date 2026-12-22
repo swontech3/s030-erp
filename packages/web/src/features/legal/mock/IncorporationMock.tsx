@@ -175,6 +175,13 @@ export function IncorporationMock() {
 
   const composed = composeIncorporationName(text.nameKo, position, shape);
 
+  /** 시안 전용 — 입주사 ↔ 비입주사. 본점은 그 회사의 처음 값으로. */
+  const switchOrg = () => {
+    const next: OrgKind = orgKind === 'tenant' ? 'outside' : 'tenant';
+    setOrgKind(next);
+    setHq(MOCK_ORGS[next].hq);
+  };
+
   return (
     <div className={`${form.page} ${form.detailBars}`} data-mock="incorporation">
       <div className={form.pageHead}>
@@ -185,6 +192,16 @@ export function IncorporationMock() {
               <span className={form.titleMeta}>
                 · <strong>{handedOver ? '법무사 연결' : '서류작성중'}</strong>
               </span>
+              {/* ★ 누르면 바뀌는 것은 시안에서만 — 실제 화면은 글자만 보인다 */}
+              <button
+                type="button"
+                className={`${form.labelNote} ${styles.orgSwitch}`}
+                title="시안 전용 — 누르면 입주사 · 비입주사가 바뀝니다"
+                data-mock-org={orgKind}
+                onClick={switchOrg}
+              >
+                ({org.label})
+              </button>
             </div>
             <div className={form.pageNote}>{org.orgName}</div>
           </div>
@@ -208,27 +225,6 @@ export function IncorporationMock() {
 
       <div className={form.formScroll}>
         <div className={form.formWrap}>
-          <div className={styles.mockBar}>
-            <strong>시안(MOCK) 전용</strong>
-            <span>저장되지 않고, 실제 화면에는 이 줄이 없습니다.</span>
-            <span className={styles.seg} role="group" aria-label="입주사 · 비입주사 바꿔 보기">
-              {(['tenant', 'outside'] as const).map((k) => (
-                <button
-                  key={k}
-                  type="button"
-                  className={`${styles.segBtn}${orgKind === k ? ` ${styles.segOn}` : ''}`}
-                  aria-pressed={orgKind === k}
-                  onClick={() => {
-                    setOrgKind(k);
-                    setHq(MOCK_ORGS[k].hq);
-                  }}
-                >
-                  {MOCK_ORGS[k].label}
-                </button>
-              ))}
-            </span>
-          </div>
-
           <EntityTypeSection value={entity} onPick={pickEntity} />
 
           <section className={form.section} data-mock-section="company">

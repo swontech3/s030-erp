@@ -1,27 +1,28 @@
 /*
  * 법인 설립 보완 시안(MOCK) 전용 — 카드 · 칸 · 표는 법인 설립 화면의 css(corp-change-detail.module.css)를 그대로 쓰고,
- * 여기에는 새로 생긴 모양(유형 고르기 · 도움 질문 · 시안 표시 띠)만 둔다. ★ 색은 토큰만.
+ * 여기에는 새로 생긴 모양(유형 고르기 · 도움 질문 · 시안 전용 전환)만 둔다. ★ 색은 토큰만.
  */
 
-/* 시안 전용 띠 — 실제 화면에는 없다 */
-.mockBar {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px 16px;
-  padding: 8px 14px;
-  border: 1px dashed var(--border-strong);
-  border-radius: var(--radius-md);
-  background: var(--surface-alt);
-  font-size: var(--text-micro-size);
-  color: var(--text-muted);
+/* 머리의 (입주사) / (비입주사) — 시안에서만 눌러 바꾼다. 글자 모양은 다른 괄호 글과 같다 */
+.orgSwitch {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-family: inherit;
+  white-space: nowrap;
+  cursor: pointer;
 }
 
-.mockBar strong {
-  color: var(--text-heading);
+.orgSwitch:hover {
+  text-decoration: underline;
 }
 
-/* 하나만 고르는 이어진 단추 — 시안 전환 · 도움 질문의 답 */
+.orgSwitch:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+/* 하나만 고르는 이어진 단추 — 도움 질문의 답 */
 .seg {
   display: inline-flex;
   flex: none;

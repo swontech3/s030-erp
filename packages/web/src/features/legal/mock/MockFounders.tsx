@@ -122,14 +122,16 @@ export function MockFounders({
         <div className={form.sectionTitle}>
           <h2>{terms.founder} 정보</h2>
           <GuideButton item="people" />
-          <span className={form.muted}>{persons.length}명</span>
+          <span className={form.labelNote}>
+            ({terms.founder}은 {FOUNDER_MAX}인 이하 등록 가능)
+          </span>
         </div>
         <Button
           type="button"
           variant="ghost"
           size="sm"
           iconLeft={<Icon name="plus" size={16} />}
-          disabled={locked || (draft !== null && draft.id === '')}
+          disabled={locked || founders.length >= FOUNDER_MAX || (draft !== null && draft.id === '')}
           onClick={add}
         >
           {terms.founder} 추가
