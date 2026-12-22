@@ -20,7 +20,7 @@ export function EntityTypeSection({ value, onPick }: { value: IncorpEntityType |
       <div className={form.sectionHeader}>
         <div className={form.sectionTitle}>
           <h2>
-            회사 유형 <span className={form.req}>*</span>
+            회사 유형 추천 <span className={form.req}>*</span>
           </h2>
           <GuideButton item="type" />
         </div>

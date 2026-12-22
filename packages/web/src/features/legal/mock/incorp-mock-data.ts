@@ -1,11 +1,11 @@
 /**
  * 법인 설립 보완 시안(MOCK)의 가짜 자료 · 문구.
  *
- * ★ `GUIDE` · `RECOMMEND` · `IN_KIND_NOTE` · `OUT_OF_SCOPE` 의 글은 화면설계서 「안내 문구」 표 **그대로**다
+ * ★ `GUIDE` · `RECOMMEND` · `OUT_OF_SCOPE` 의 글은 화면설계서 「안내 문구」 표 **그대로**다
  *   (s02-front/docs/법인 설립 화면 보완 화면설계서.md). 고칠 때는 설계서를 먼저 고친다.
  * ★ 실제 화면은 이 문구 · 선택지를 공통 코드에서 읽는다 — 여기 박아 둔 것은 시안이기 때문이다.
  */
-import type { IncorpEntityType } from '@swonbiz/shared/domain/incorporation';
+import type { IncorpEntityType, IncorporationInfo } from '@swonbiz/shared/domain/incorporation';
 
 export interface MockAddress {
   zipCode: string;
@@ -119,8 +119,22 @@ export function recommend(answers: readonly (Answer | null)[]): Recommendation |
   return answers.every((a) => a === 'no') ? RECOMMEND.both : RECOMMEND.unsure;
 }
 
-/** ③ 한 줄 안내. */
-export const IN_KIND_NOTE = '현물출자는 법무사 연결합니다.';
+/**
+ * 이름표 · 제목 옆 괄호 글(2026-12-22 대표 정함) — 칸 아래 안내 글을 대신한다.
+ * ★ 여기 없는 칸은 shared 칸 정의의 안내 글(`hint`)을 그대로 괄호에 넣는다. null = 안내 글 없음.
+ */
+export const LABEL_NOTES: Partial<Record<keyof IncorporationInfo, string | null>> = {
+  nameEn: '영문 상호명을 작성하지 않으면 정관에 영문 상호명이 빠집니다.',
+  publicNoticeMethod: '회사 홈페이지 또는 일간 신문',
+  meetingTime: '발기인총회 의사록의 시각',
+  paymentBank: null,
+  ceoPhone: null,
+  metroSurcharge: '서울 본점은 등록면허세 3배 계산',
+  purposes: '설립목적은 최대 20줄',
+};
+
+/** ③ 제목 옆 괄호. */
+export const CASH_ONLY_NOTE = '현금출자만 진행합니다.';
 
 // ── 공통 [안내] 팝업 — ①~⑤ ─────────────────────────────────────────────────
 

@@ -31,8 +31,9 @@ import { GuideButton, LawyerNotice } from './MockNotices';
 import {
   AUTHORIZED_TIMES,
   CAPITAL_LIMIT,
-  IN_KIND_NOTE,
+  CASH_ONLY_NOTE,
   IROS_URL,
+  LABEL_NOTES,
   MOCK_ORGS,
   MOCK_PERSONS,
   PAR_VALUES,
@@ -128,7 +129,13 @@ export function IncorporationMock() {
     else setSwitchTo(next);
   };
 
-  /** 지금 화면 그대로인 칸 — 이름 · 필수 · 안내는 shared 정의에서. */
+  /** 이름표 옆 괄호 글 — 시안에서 정한 글이 먼저, 없으면 칸 정의의 안내 글. */
+  const labelNote = (name: InfoName) => {
+    const note = name in LABEL_NOTES ? LABEL_NOTES[name] : defs.find((d) => d.name === name)?.hint;
+    return note ? <span className={form.labelNote}>({note})</span> : null;
+  };
+
+  /** 지금 화면 그대로인 칸 — 이름 · 필수는 shared 정의에서, 안내는 이름표 옆 괄호로. */
   const plainField = (name: InfoName, wide = false) => {
     const d = defs.find((x) => x.name === name);
     if (!d) return null; // 이 회사 유형에 없는 칸
@@ -137,21 +144,22 @@ export function IncorporationMock() {
       const checked = metroSurchargeOf(value === 'Y' ? true : value === 'N' ? false : null, hq.address);
       return (
         <div key={name} className={form.field}>
-          <span className={form.label}>{d.label}</span>
+          <span className={form.label}>
+            {d.label} {labelNote(name)}
+          </span>
           <div className={form.checkRow}>
             <label className={form.checkItem}>
               <input type="checkbox" checked={checked} disabled={locked} onChange={(e) => put(name, e.target.checked ? 'Y' : 'N')} />
               중과
             </label>
           </div>
-          {d.hint ? <span className={form.hint}>{d.hint}</span> : null}
         </div>
       );
     }
     return (
       <label key={name} className={`${form.field}${wide ? ` ${form.span2}` : ''}`}>
         <span className={form.label}>
-          {d.label} {d.required ? <span className={form.req}>*</span> : null}
+          {d.label} {d.required ? <span className={form.req}>*</span> : null} {labelNote(name)}
         </span>
         <input
           type={d.type === 'date' || d.type === 'time' ? d.type : 'text'}
@@ -161,13 +169,10 @@ export function IncorporationMock() {
           placeholder={d.type === 'monthDay' ? 'MM-DD' : undefined}
           onChange={(e) => put(name, e.target.value)}
         />
-        {d.hint ? <span className={form.hint}>{d.hint}</span> : null}
       </label>
     );
   };
 
-  const nameHint = defs.find((d) => d.name === 'nameKo')?.hint;
-  const purposes = defs.find((d) => d.name === 'purposes');
   const composed = composeIncorporationName(text.nameKo, position, shape);
 
   return (
@@ -226,13 +231,6 @@ export function IncorporationMock() {
 
           <EntityTypeSection value={entity} onPick={pickEntity} />
 
-          {locked ? (
-            <div className={`${form.banner} ${form.bannerInfo}`} role="status" data-mock-locked="1">
-              <Icon name="lock" size={16} />
-              <span>회사 유형을 고르면 아래 칸을 입력할 수 있습니다.</span>
-            </div>
-          ) : null}
-
           <section className={form.section} data-mock-section="company">
             <div className={form.sectionHeader}>
               <h2>회사 기본정보</h2>
@@ -243,6 +241,7 @@ export function IncorporationMock() {
                 <div className={`${form.field} ${styles.span3}`}>
                   <span className={`${form.label} ${styles.labelRow}`}>
                     <label htmlFor="mock-name-ko">상호(국문)</label> <span className={form.req}>*</span> <GuideButton item="name" />
+                    <span className={form.labelNote}>({incorpEntityWord(shape)} 빼고 작성)</span>
                   </span>
                   <div className={styles.withButton}>
                     <input
@@ -264,7 +263,6 @@ export function IncorporationMock() {
                       인터넷등기소 검색
                     </Button>
                   </div>
-                  {nameHint ? <span className={form.hint}>{nameHint}</span> : null}
                 </div>
                 <label className={form.field}>
                   <span className={`${form.label} ${styles.labelRow}`}>「{incorpEntityWord(shape)}」 위치</span>
@@ -289,9 +287,6 @@ export function IncorporationMock() {
                     본점 <span className={form.req}>*</span> <GuideButton item="hq" />
                   </span>
                   <MockAddressInput label="본점" value={hq} disabled={locked} onChange={setHq} />
-                  {orgKind === 'tenant' ? (
-                    <span className={form.hint}>계약 주소와 호실을 기본으로 채웠습니다. 바꿀 수 있습니다.</span>
-                  ) : null}
                 </div>
               </div>
             </div>
@@ -311,10 +306,10 @@ export function IncorporationMock() {
               <div className={form.sectionTitle}>
                 <h2>{terms.capitalSection.replace('·', ' · ')} 정보</h2>
                 <GuideButton item="capital" />
+                <span className={form.labelNote}>({CASH_ONLY_NOTE})</span>
               </div>
             </div>
             <div className={form.sectionRule} />
-            <p className={form.sectionNote}>{IN_KIND_NOTE}</p>
             <div className={form.formRows}>
               <div className={form.formRow}>
                 <label className={form.field}>
@@ -344,7 +339,8 @@ export function IncorporationMock() {
                 {isLtd ? null : (
                   <label className={form.field}>
                     <span className={form.label}>
-                      발행할 주식 총수 <span className={form.req}>*</span>
+                      발행할 주식 총수 <span className={form.req}>*</span>{' '}
+                      <span className={form.labelNote}>(기본값은 발행 주식 수 × {AUTHORIZED_TIMES})</span>
                     </span>
                     <input
                       className={`${form.input} ${form.tabular} ${form.numInput}${authorizedShort ? ` ${form.inputInvalid}` : ''}`}
@@ -355,9 +351,7 @@ export function IncorporationMock() {
                     />
                     {authorizedShort ? (
                       <span className={form.fieldError}>발행 주식 수보다 작을 수 없습니다</span>
-                    ) : (
-                      <span className={form.hint}>기본값은 발행 주식 수 × {AUTHORIZED_TIMES}</span>
-                    )}
+                    ) : null}
                   </label>
                 )}
                 <div className={form.field}>
@@ -428,9 +422,12 @@ export function IncorporationMock() {
 
           <section className={form.section}>
             <div className={form.sectionHeader}>
-              <h2>
-                사업목적 <span className={form.req}>*</span>
-              </h2>
+              <div className={form.sectionTitle}>
+                <h2>
+                  사업목적 <span className={form.req}>*</span>
+                </h2>
+                {labelNote('purposes')}
+              </div>
               <Button
                 type="button"
                 variant="ghost"
@@ -445,7 +442,6 @@ export function IncorporationMock() {
             </div>
             <div className={form.sectionRule} />
             <div className={form.field}>
-              {purposes?.hint ? <span className={form.hint}>{purposes.hint}</span> : null}
               <textarea
                 aria-label="사업목적"
                 className={form.textarea}
