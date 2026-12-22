@@ -94,7 +94,7 @@ export function KioskBoard({ qrSvg, qrUrl }: Props) {
   const [fade, setFade] = useState(false);
   const [dev, setDev] = useState<string | null>(null);
   const [scale, setScale] = useState(1);
-  /** 누른 예약 띠(`시작-끝`) — 풍선 글로 시간을 보인다. */
+  /** 누른 예약 부채꼴(`시작-끝`) — 풍선 글로 시간을 보인다. */
   const [picked, setPicked] = useState<string | null>(null);
 
   const stamp = useRef('');
@@ -296,7 +296,7 @@ export function KioskBoard({ qrSvg, qrUrl }: Props) {
   };
 
   return (
-    /* ★ 예약 띠 밖을 누르면 풍선 글을 닫는다(띠는 누름을 여기까지 올리지 않는다) */
+    /* ★ 예약 부채꼴 밖을 누르면 풍선 글을 닫는다(부채꼴은 누름을 여기까지 올리지 않는다) */
     <div className={styles.stage} onClick={() => setPicked(null)}>
       <div className={styles.board} style={{ '--k-scale': scale } as React.CSSProperties}>
         {dev ? (
@@ -335,6 +335,10 @@ export function KioskBoard({ qrSvg, qrUrl }: Props) {
               <span className={styles.clock} data-clock="1">
                 {fmt(nowMin)}:{pad2(at.getSeconds())}
               </span>
+            </div>
+            <div className={styles.legend} data-legend="1">
+              <span className={styles.legendMark} />
+              예약된 시간
             </div>
           </div>
 
@@ -383,11 +387,12 @@ export function KioskBoard({ qrSvg, qrUrl }: Props) {
 
 /* ── 원시계 — 400×400 으로 그리고 칸 높이에 맞춰 늘린다 ─────────────────── */
 const C = 200;
-/** 바깥에서 안으로 — 테두리 · 예약 띠 · 눈금 · 숫자 · 바늘. 서로 겹치지 않게 반지름을 나눠 쓴다. */
+/** 바깥에서 안으로 — 테두리 · 눈금 · 숫자 · 바늘. 예약 부채꼴은 가운데부터 눈금 바로 바깥까지다. */
 const RIM_OUT = 199;
 const RIM_IN = 185;
-const BAND_OUT = 181;
-const BAND_IN = 155;
+const FAN_R = 155;
+/** 풍선 글이 가리키는 자리 — 부채꼴 바로 바깥. */
+const TIP_R = 168;
 const TICK_OUT = 151;
 /** 눈금 안쪽 끝 — 12 · 3 · 6 · 9 는 굵고 길게. */
 const TICK_IN_MAIN = 137;
@@ -396,9 +401,9 @@ const TICK_IN = 140;
 const NUM_GAP = 3;
 const NUM_MAIN = 30;
 const NUM = 24;
-/** 바늘 길이 — 시침은 숫자 안쪽까지, 분침은 띠 바로 안쪽까지. */
+/** 바늘 길이 — 시침은 숫자 안쪽까지, 분침은 눈금 바깥 끝까지. */
 const HOUR_R = 92;
-const MINUTE_R = BAND_IN - 5;
+const MINUTE_R = FAN_R - 5;
 const PIN_R = 10;
 
 /** 분(그 시계의 0시부터) · 반지름 → 좌표. 12시 자리에서 시계 방향. */
@@ -407,40 +412,10 @@ function polar(min: number, radius: number): [number, number] {
   return [C + radius * Math.sin(a), C - radius * Math.cos(a)];
 }
 
-/**
- * 예약 띠 조각 — 끝이 둥글다. ★ 둥근 끝도 예약 시간 **안쪽**에 그린다(밖으로 내밀면 몇 분 더 길어 보인다).
- * ★ 가운데에서 한 번 끊어 그린다 — 긴 예약은 호 하나로는 방향이 뒤집힌다.
- */
-function bandPath(s: number, e: number): string {
-  const toMinutes = (rad: number) => (rad / (2 * Math.PI)) * HALF_DAY;
-  const halfSpan = Math.min(((e - s) / HALF_DAY) * Math.PI, Math.PI / 6);
-  // 아주 짧은 예약은 끝을 덜 둥글게 — 두 끝이 서로 넘어가지 않는다
-  const fit = (BAND_IN * Math.sin(halfSpan)) / (1 - Math.sin(halfSpan));
-  const r = Math.min((BAND_OUT - BAND_IN) / 2, fit * 0.98);
-  const outMid = BAND_OUT - r;
-  const inMid = BAND_IN + r;
-  const outOff = toMinutes(Math.asin(r / outMid));
-  const inOff = toMinutes(Math.asin(r / inMid));
-  const outSide = Math.sqrt(outMid * outMid - r * r);
-  const inSide = Math.sqrt(inMid * inMid - r * r);
-
-  const at = (m: number, radius: number) => polar(m, radius).map((v) => v.toFixed(2)).join(' ');
-  const mid = (s + e) / 2;
-  const out = `A ${BAND_OUT} ${BAND_OUT} 0 0 1`;
-  const back = `A ${BAND_IN} ${BAND_IN} 0 0 0`;
-  const corner = `A ${r.toFixed(2)} ${r.toFixed(2)} 0 0 1`;
-  return (
-    `M ${at(s + outOff, BAND_OUT)} ${out} ${at(mid, BAND_OUT)} ${out} ${at(e - outOff, BAND_OUT)} ` +
-    `${corner} ${at(e, outSide)} L ${at(e, inSide)} ${corner} ${at(e - inOff, BAND_IN)} ` +
-    `${back} ${at(mid, BAND_IN)} ${back} ${at(s + inOff, BAND_IN)} ` +
-    `${corner} ${at(s, inSide)} L ${at(s, outSide)} ${corner} ${at(s + outOff, BAND_OUT)} Z`
-  );
-}
-
-/** 예약 부채꼴 — 시계판 가운데부터 띠 안쪽까지. 띠와 같은 까닭으로 가운데에서 한 번 끊는다. */
+/** 예약 부채꼴 — 시계판 가운데부터 눈금 바깥까지. ★ 가운데에서 한 번 끊어 그린다 — 긴 예약은 호 하나로는 방향이 뒤집힌다. */
 function fanPath(s: number, e: number): string {
-  const at = (m: number) => polar(m, BAND_IN).map((v) => v.toFixed(2)).join(' ');
-  const arc = `A ${BAND_IN} ${BAND_IN} 0 0 1`;
+  const at = (m: number) => polar(m, FAN_R).map((v) => v.toFixed(2)).join(' ');
+  const arc = `A ${FAN_R} ${FAN_R} 0 0 1`;
   return `M ${C} ${C} L ${at(s)} ${arc} ${at((s + e) / 2)} ${arc} ${at(e)} Z`;
 }
 
@@ -460,7 +435,7 @@ function handPath(length: number, base: number, tip: number): string {
   return `M ${C - base} ${C} L ${C - tip} ${C - length + tip} A ${tip} ${tip} 0 0 1 ${C + tip} ${C - length + tip} L ${C + base} ${C} Z`;
 }
 
-/** 12시간 원시계 — 예약된 시간만 가장자리 띠와 엷은 부채꼴로 칠한다. */
+/** 12시간 원시계 — 예약된 시간만 엷은 부채꼴로 칠한다. */
 function ClockFace({
   from,
   busy,
@@ -483,8 +458,8 @@ function ClockFace({
     return e > s ? [{ id: `${b.startTime}-${b.endTime}`, s, e, text: `${b.startTime} ~ ${b.endTime}` }] : [];
   });
   const picked = bands.find((b) => b.id === pickedId) ?? null;
-  const tip = picked ? polar((picked.s + picked.e) / 2, (BAND_OUT + BAND_IN) / 2) : null;
-  /* 시침은 12시간에 한 바퀴 · 분침은 한 시간에 한 바퀴. ★ 둘 다 띠 안쪽에서 끝나 예약을 가리지 않는다 */
+  const tip = picked ? polar((picked.s + picked.e) / 2, TIP_R) : null;
+  /* 시침은 12시간에 한 바퀴 · 분침은 한 시간에 한 바퀴 */
   const hourDeg = nowMin === null ? 0 : (nowMin - from) / 2;
   const minuteDeg = nowMin === null ? 0 : (nowMin % 60) * 6;
 
@@ -515,7 +490,7 @@ function ClockFace({
           <circle cx={C} cy={C} r={RIM_IN} className={styles.base} />
           <circle cx={C} cy={C} r={RIM_IN} fill="url(#kiosk-plate)" />
           <circle cx={C} cy={C} r={RIM_IN} fill="url(#kiosk-inset)" className={styles.rim} />
-          {/* 부채꼴 → 눈금 · 숫자 · 로고 → 띠 → 바늘. ★ 위에 얹는 글자 · 바늘은 누름을 받지 않는다 — 부채꼴 어디를 눌러도 풍선 글이 뜬다 */}
+          {/* 부채꼴 → 눈금 · 숫자 · 로고 → 바늘. ★ 위에 얹는 글자 · 바늘은 누름을 받지 않는다 — 부채꼴 어디를 눌러도 풍선 글이 뜬다 */}
           {/* ★ 흰 바탕을 먼저 깐다 — 미색 위에 바로 얹으면 아쿠아가 노란 기와 섞여 녹색으로 보인다 */}
           {bands.map((b) => (
             <path key={b.id} d={fanPath(b.s, b.e)} className={styles.base} />
@@ -526,7 +501,8 @@ function ClockFace({
               d={fanPath(b.s, b.e)}
               className={styles.fan}
               data-fan="1"
-              aria-hidden="true"
+              role="button"
+              aria-label={`예약 ${b.text}`}
               onClick={(ev) => {
                 ev.stopPropagation();
                 onPick(b.id);
@@ -558,20 +534,6 @@ function ClockFace({
               S-won
             </text>
           </g>
-          {bands.map((b) => (
-            <path
-              key={b.id}
-              d={bandPath(b.s, b.e)}
-              className={styles.band}
-              data-bar="1"
-              role="button"
-              aria-label={`예약 ${b.text}`}
-              onClick={(ev) => {
-                ev.stopPropagation();
-                onPick(b.id);
-              }}
-            />
-          ))}
           {nowMin !== null ? (
             <g data-now="1" className={styles.through}>
               <path d={handPath(HOUR_R, 6.5, 2)} transform={`rotate(${hourDeg} ${C} ${C})`} className={styles.hand} data-hand="hour" />
@@ -582,7 +544,7 @@ function ClockFace({
         </svg>
         {picked && tip ? (
           <div
-            /* 위쪽 띠는 아래로 띄운다 — 위로 띄우면 시계 위 문구를 가릴 수 있다 */
+            /* 위쪽 예약은 아래로 띄운다 — 위로 띄우면 시계 위 문구를 가릴 수 있다 */
             className={`${styles.tip}${tip[1] < C / 2 ? ` ${styles.tipBelow}` : ''}`}
             data-tip="1"
             style={{ left: `${tip[0] / 4}%`, top: `${tip[1] / 4}%` }}

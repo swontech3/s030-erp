@@ -109,6 +109,7 @@
 
 /* ── 머리 — 왼쪽 로고 · 회의실 / 오른쪽 날짜 · 시계 ── */
 .head {
+  position: relative;
   flex: 0 0 auto;
   min-height: 88px;
   display: flex;
@@ -161,6 +162,41 @@
   font-variant-numeric: tabular-nums;
 }
 
+/*
+ * 범례 — 시각 바로 아래, 오른쪽 끝을 시각과 맞춘다.
+ * ★ 머리 기준으로 띄워 놓는다 — 줄을 차지하면 시계 지름이 줄고, 더 내리면 끊김 때 「오후 예약」 목록과 겹친다.
+ */
+.legend {
+  position: absolute;
+  right: 0;
+  top: 78px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 18px;
+  line-height: 20px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+/* 부채꼴과 같은 색 — 흰 바탕 위 --color-secondary 35% */
+.legendMark {
+  position: relative;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.legendMark::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--color-secondary);
+  opacity: 0.35;
+}
+
 /* ── 왼쪽 위 큰 글자 한 줄 — 회의실 이름 아래 (2026-12-22) ── */
 .headline {
   flex: 0 0 auto;
@@ -175,7 +211,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* 사용 중이면 예약 띠와 같은 아쿠아 */
+/* 사용 중이면 진한 아쿠아 */
 .isLive {
   color: var(--color-primary);
 }
@@ -278,18 +314,10 @@
   stroke-opacity: 0.6;
 }
 
-/* 예약 띠 — 바탕색 테두리가 붙어 있는 예약 사이를 가른다 */
-.band {
-  fill: var(--color-primary);
-  stroke: var(--surface);
-  stroke-width: 2;
-  cursor: pointer;
-}
-
-/* 예약 부채꼴 — 띠와 같은 시간을 가운데까지 엷게 */
+/* 예약 부채꼴 — 색을 바꾸면 범례 네모(.legendMark)도 같이 바꾼다 */
 .fan {
   fill: var(--color-secondary);
-  fill-opacity: 0.28;
+  fill-opacity: 0.35;
   cursor: pointer;
 }
 
@@ -338,7 +366,7 @@
   fill: var(--text-heading);
 }
 
-/* 누른 예약의 시간 — 띠 바로 위 */
+/* 누른 예약의 시간 */
 .tip {
   position: absolute;
   z-index: 5;
