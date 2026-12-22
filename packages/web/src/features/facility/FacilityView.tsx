@@ -607,9 +607,11 @@ const SPACE_COLS =
   'minmax(80px, 1.2fr) minmax(72px, 1fr) minmax(64px, 0.8fr) 72px minmax(88px, 1fr) minmax(88px, 1fr) 88px 72px';
 
 /**
- * 회의실 표 칸 폭 — 위와 같은 방식. 수용인원 80 · 예약 96 = 「받지 않음」 뱃지 · 걸린 예약 80 · 삭제 72.
+ * 회의실 표 칸 폭 — ★ 2026-12-22 가장 긴 글자(머리글 · 내용) 폭 + 좌우 8px 씩, 4px 단위로 올림. 남는 폭은 회의실명이 갖는다.
+ *   수용인원 64 = 머리글 45 · 요금 92 = 「₩000,000」 72.8 · 운영시간 116 = 「00:00 ~ 23:59」 96.5 ·
+ *   예약 80 = 「받지 않음」 뱃지 62 · 걸린 예약 68 = 「999건」 뱃지 50.3 · 삭제 64 = 단추 44.2.
  */
-const ROOM_COLS = 'minmax(120px, 1.4fr) 80px minmax(96px, 1fr) minmax(112px, 1fr) 96px 80px 72px';
+const ROOM_COLS = 'minmax(120px, 1fr) 64px 92px 116px 80px 68px 64px';
 
 function SpacePanel({
   floor,
@@ -850,7 +852,7 @@ function MeetingRoomPanel({
             <TableHead sticky>
               <span>회의실명</span>
               <span className={tableCell.right}>수용인원</span>
-              <span className={tableCell.right}>30분당 요금</span>
+              <span className={tableCell.right}>요금(30분당)</span>
               <span>운영시간</span>
               <span className={tableCell.center}>예약</span>
               <span className={tableCell.center}>걸린 예약</span>
@@ -859,7 +861,7 @@ function MeetingRoomPanel({
             {rooms.map((r) => (
               <TableRow key={r.facilityId} muted={!r.isReservable}>
                 <span className={tableCell.ellipsis}>
-                  <button type="button" className={styles.rowBtn} onClick={() => onEdit(r)}>
+                  <button type="button" className={styles.rowBtn} title={r.name} onClick={() => onEdit(r)}>
                     {r.name}
                   </button>
                 </span>
