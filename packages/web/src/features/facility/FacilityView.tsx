@@ -6,6 +6,9 @@
  * ★ 구성은 레거시 `/admin/spaces` 를 따른다: 건물 ▸ 층 ▸ {호실관리, 회의실관리} 트리와,
  *   고른 노드에 따라 갈리는 우측 4종(건물 정보 · 층 정보 · 호실 목록 · 회의실 목록).
  *
+ * ★★★ 2026-12-22 — 우측 4종을 **건물 한 화면**으로 모았다 : 기본 정보 → 층별 현황(층 탭 · 층 정보 · 호실 · 회의실).
+ *    트리에서 건물 · 층 · 호실관리 · 회의실관리 무엇을 골라도 이 화면이고, 고른 층의 탭이 켜진다(건물이면 첫 층).
+ *
  * ★★ **시안이 없다.** 모양은 기존 ERP 화면과 같은 디자인 토큰으로 맞췄다
  *    (`facility.module.css` 머리말). 레거시의 드래그 폭 조절은 ERP 어느 화면에도 없는
  *    상호작용이라 넣지 않았다 — 고정 2단이다.
@@ -35,7 +38,7 @@
  *    그대로 보이다가 바뀌었고, 회의실이 1개인데 「0개 · 등록된 회의실이 없습니다」가
  *    잠깐 떴다 — **거짓을 보여 준 것**이지 늦게 보여 준 것이 아니다.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Icon, Table, TableHead, TableRow, tableCell, type IconName } from '@/components/ds';
 import { BTN_XS } from '@/features/billing/BillingTable';   // ★ 2026-11-25 정한 것 5 — 줄 안 작은 단추 30px(코드 관리와 같은 방식)
 import { LoadingBar } from '@/components/patterns/LoadingBar';
@@ -71,7 +74,7 @@ import { KioskDeviceDialog } from './KioskDeviceDialog';
 import { DeleteFacilityDialog, type DeleteKind } from './DeleteFacilityDialog';
 import styles from './facility.module.css';
 
-/** 트리에서 고른 것. 우측이 무엇을 그릴지 이 값이 정한다. */
+/** 트리에서 고른 것. 우측은 그 건물 한 화면이고, 층이 있으면 그 층 탭이 켜진다. */
 type Node =
   | { kind: 'building'; buildingId: string }
   | { kind: 'floor'; buildingId: string; floorId: string }
@@ -134,30 +137,48 @@ export function FacilityView() {
     });
   }, [refreshTree]);
 
-  /** 고른 층의 호실·회의실. ★ 층을 옮길 때만 받는다 — 트리에 전부 싣지 않는다. */
-  const refreshLeaf = useCallback(async (n: Node | null) => {
-    if (n === null || (n.kind !== 'spaces' && n.kind !== 'facilities')) return;
+  /**
+   * 우측이 보여 주는 층 — 트리에서 고른 층, 건물만 골랐으면 그 건물의 첫 층. 층이 없으면 null.
+   * ★ 지워진 층을 가리키고 있어도 첫 층으로 떨어진다.
+   */
+  const nodeFloors = node === null ? [] : floors.filter((f) => f.buildingId === node.buildingId);
+  const activeFloor =
+    nodeFloors.find((f) => node !== null && node.kind !== 'building' && f.floorId === node.floorId) ??
+    nodeFloors[0] ??
+    null;
+  const activeFloorId = activeFloor?.floorId ?? null;
+
+  /** 마지막에 부른 것만 받아들인다 — 탭을 빨리 옮기면 앞 층의 늦은 답이 뒤 층에 그려진다. */
+  const leafSeq = useRef(0);
+
+  /** 그 층의 호실 · 회의실을 함께 받는다. ★ 층을 옮길 때만 받는다 — 트리에 전부 싣지 않는다. */
+  const refreshLeaf = useCallback(async (floorId: string) => {
+    const seq = (leafSeq.current += 1);
+    const [s, r] = await Promise.allSettled([loadSpaces(floorId), loadMeetingRooms(floorId)]);
+    if (seq !== leafSeq.current) return;
+    if (s.status === 'fulfilled') setSpaces(s.value.spaces);
+    if (r.status === 'fulfilled') setRooms(r.value.facilities);
+    const failed = s.status === 'rejected' ? s : r.status === 'rejected' ? r : null;
+    if (failed) setError(failed.reason instanceof FacilityError ? failed.reason.message : '불러오지 못했습니다');
+    else setError(null);
+    setLeafBusy(false);
+  }, []);
+
+  useEffect(() => {
     /*
      * ★ 먼저 **지난 층의 것을 비운다.** 안 비우면 받아 오는 동안 다른 층의 호실이
      *   이 층의 것인 양 남아 있다 — 늦은 것보다 틀린 것이 나쁘다.
      */
-    setLeafBusy(true);
-    if (n.kind === 'spaces') setSpaces([]);
-    if (n.kind === 'facilities') setRooms([]);
-    try {
-      if (n.kind === 'spaces') setSpaces((await loadSpaces(n.floorId)).spaces);
-      if (n.kind === 'facilities') setRooms((await loadMeetingRooms(n.floorId)).facilities);
-      setError(null);
-    } catch (err) {
-      setError(err instanceof FacilityError ? err.message : '불러오지 못했습니다');
-    } finally {
+    setSpaces([]);
+    setRooms([]);
+    if (activeFloorId === null) {
+      leafSeq.current += 1; // 가고 있던 답을 버린다
       setLeafBusy(false);
+      return;
     }
-  }, []);
-
-  useEffect(() => {
-    void refreshLeaf(node);
-  }, [node, refreshLeaf]);
+    setLeafBusy(true);
+    void refreshLeaf(activeFloorId);
+  }, [activeFloorId, refreshLeaf]);
 
   const toggle = (id: string) =>
     setExpanded((prev) => {
@@ -171,12 +192,14 @@ export function FacilityView() {
   const afterWrite = async () => {
     setDialog(null);
     await refreshTree();
-    await refreshLeaf(node);
+    // ★ 같은 층이라 비우지 않고 바꿔 끼운다 — 비우면 긴 화면이 줄어 보던 자리를 잃는다
+    if (activeFloorId !== null) await refreshLeaf(activeFloorId);
   };
 
   const buildingOf = (id: string) => buildings.find((b) => b.buildId === id) ?? null;
   const floorOf = (id: string) => floors.find((f) => f.floorId === id) ?? null;
   const floorsOf = (buildingId: string) => floors.filter((f) => f.buildingId === buildingId);
+  const building = node === null ? null : buildingOf(node.buildingId);
 
   return (
     <div className={styles.page}>
@@ -295,102 +318,134 @@ export function FacilityView() {
           <PanelEmpty icon="mouse-pointer-click" lead="왼쪽에서 건물 · 층을 골라 주세요" />
         ) : null}
 
-        {node?.kind === 'building' ? (
-          <BuildingPanel
-            building={buildingOf(node.buildingId)}
-            floorCount={floorsOf(node.buildingId).length}
-            onEdit={(b) => setDialog({ kind: 'building', building: b })}
-            onAddFloor={(id) => setDialog({ kind: 'floor', buildingId: id, floor: null })}
-            onDelete={(b) =>
-              setDialog({
-                kind: 'delete',
-                what: 'building',
-                label: b.name,
-                /* ★ 층이 있으면 미리 막는다. 입주사·계약은 서버만 아는 값이라 거기서 센다. */
-                blocked:
-                  b.floorCount > 0
-                    ? `층 ${b.floorCount}개가 이 건물에 있어 지울 수 없습니다. 먼저 정리해 주세요`
-                    : null,
-                run: async () => {
-                  await removeBuilding(b.buildId);
-                  setNode(null);
-                  await afterWrite();
-                },
-              })
-            }
-          />
-        ) : null}
+        {node !== null && building === null && !loading ? <p className={styles.hint}>건물을 찾을 수 없습니다.</p> : null}
 
-        {node?.kind === 'floor' ? (
-          <FloorPanel
-            floor={floorOf(node.floorId)}
-            buildingName={buildingOf(node.buildingId)?.name ?? ''}
-            onEdit={(f) => setDialog({ kind: 'floor', buildingId: f.buildingId, floor: f })}
-            onDelete={(f) =>
-              setDialog({
-                kind: 'delete',
-                what: 'floor',
-                label: floorLabel(f),
-                blocked:
-                  f.spaceCount > 0 || f.facilityCount > 0
-                    ? `호실 ${f.spaceCount}실 · 회의실 ${f.facilityCount}개가 이 층에 있어 지울 수 없습니다. 먼저 정리해 주세요`
-                    : null,
-                run: async () => {
-                  await removeFloor(f.floorId);
-                  setNode(null);
-                  await afterWrite();
-                },
-              })
-            }
-          />
-        ) : null}
+        {building !== null ? (
+          /* ★ 묶음마다 따로 구르지 않고 이 칸 하나가 구른다. 건물을 바꾸면 맨 위부터 */
+          <div key={building.buildId} className={styles.overview}>
+            <BuildingPanel
+              building={building}
+              floorCount={nodeFloors.length}
+              onEdit={(b) => setDialog({ kind: 'building', building: b })}
+              onAddFloor={(id) => setDialog({ kind: 'floor', buildingId: id, floor: null })}
+              onDelete={(b) =>
+                setDialog({
+                  kind: 'delete',
+                  what: 'building',
+                  label: b.name,
+                  /* ★ 층이 있으면 미리 막는다. 입주사·계약은 서버만 아는 값이라 거기서 센다. */
+                  blocked:
+                    b.floorCount > 0
+                      ? `층 ${b.floorCount}개가 이 건물에 있어 지울 수 없습니다. 먼저 정리해 주세요`
+                      : null,
+                  run: async () => {
+                    await removeBuilding(b.buildId);
+                    setNode(null);
+                    setDialog(null);
+                    await refreshTree();
+                  },
+                })
+              }
+            />
 
-        {node?.kind === 'spaces' ? (
-          <SpacePanel
-            /* ★ 층이 바뀌면 검색 조건을 초기화한다 — 빈 표를 고장으로 읽지 않게. */
-            key={node.floorId}
-            floor={floorOf(node.floorId)}
-            codes={codes}
-            spaces={spaces}
-            busy={leafBusy}
-            onAdd={(floorId) => setDialog({ kind: 'space', floorId, space: null })}
-            onEdit={(s) => setDialog({ kind: 'space', floorId: s.floorId, space: s })}
-            onDelete={(s) =>
-              setDialog({
-                kind: 'delete',
-                what: 'space',
-                label: s.roomName ?? '호실',
-                blocked: spaceBlockReason(s),
-                run: async () => {
-                  await removeSpace(s.spaceId);
-                  await afterWrite();
-                },
-              })
-            }
-          />
-        ) : null}
+            <h2 className={`${styles.panelTitle} ${styles.groupTitle}`}>층별 현황</h2>
+            {nodeFloors.length > 1 ? (
+              <div className={styles.tabs} role="tablist" aria-label="층">
+                {nodeFloors.map((f) => (
+                  <button
+                    key={f.floorId}
+                    type="button"
+                    role="tab"
+                    aria-selected={f.floorId === activeFloorId}
+                    className={`${styles.tab}${f.floorId === activeFloorId ? ` ${styles.tabOn}` : ''}`}
+                    onClick={() => {
+                      // 트리가 접혀 있으면 펼친다 — 고른 층이 왼쪽에서도 켜져 보이게
+                      setExpanded((prev) => new Set(prev).add(f.buildingId));
+                      setNode({ kind: 'floor', buildingId: f.buildingId, floorId: f.floorId });
+                    }}
+                  >
+                    {floorOnce(f)}
+                  </button>
+                ))}
+              </div>
+            ) : null}
 
-        {node?.kind === 'facilities' ? (
-          <MeetingRoomPanel
-            floor={floorOf(node.floorId)}
-            rooms={rooms}
-            busy={leafBusy}
-            onAdd={(floorId) => setDialog({ kind: 'facility', floorId, room: null })}
-            onEdit={(r) => setDialog({ kind: 'facility', floorId: r.floorId ?? '', room: r })}
-            onKiosk={(r) => setDialog({ kind: 'kiosk', facilityId: r.facilityId, roomName: r.name })}
-            onDelete={(r) =>
-              setDialog({
-                kind: 'delete',
-                what: 'facility',
-                label: r.name,
-                blocked: meetingRoomBlockReason(r),
-                run: async () => {
-                  await removeMeetingRoom(r.facilityId);
-                  await afterWrite();
-                },
-              })
-            }
-          />
+            {activeFloor === null ? (
+              <PanelEmpty icon="building-2" lead="등록된 층이 없습니다" sub="[층 추가] 로 만들어 주세요" />
+            ) : (
+              <div className={styles.floorBody}>
+                <FloorPanel
+                  floor={activeFloor}
+                  buildingName={building.name}
+                  onEdit={(f) => setDialog({ kind: 'floor', buildingId: f.buildingId, floor: f })}
+                  onDelete={(f) =>
+                    setDialog({
+                      kind: 'delete',
+                      what: 'floor',
+                      label: floorLabel(f),
+                      blocked:
+                        f.spaceCount > 0 || f.facilityCount > 0
+                          ? `호실 ${f.spaceCount}실 · 회의실 ${f.facilityCount}개가 이 층에 있어 지울 수 없습니다. 먼저 정리해 주세요`
+                          : null,
+                      run: async () => {
+                        await removeFloor(f.floorId);
+                        // ★ 층을 지워도 건물 화면에 남는다 — 트리를 먼저 받아 지운 층을 다시 부르지 않는다
+                        setDialog(null);
+                        await refreshTree();
+                        setNode({ kind: 'building', buildingId: f.buildingId });
+                      },
+                    })
+                  }
+                />
+                <div className={styles.floorPart}>
+                  <SpacePanel
+                    /* ★ 층이 바뀌면 검색 조건을 초기화한다 — 빈 표를 고장으로 읽지 않게. */
+                    key={activeFloor.floorId}
+                    floor={activeFloor}
+                    codes={codes}
+                    spaces={spaces}
+                    busy={leafBusy}
+                    onAdd={(floorId) => setDialog({ kind: 'space', floorId, space: null })}
+                    onEdit={(s) => setDialog({ kind: 'space', floorId: s.floorId, space: s })}
+                    onDelete={(s) =>
+                      setDialog({
+                        kind: 'delete',
+                        what: 'space',
+                        label: s.roomName ?? '호실',
+                        blocked: spaceBlockReason(s),
+                        run: async () => {
+                          await removeSpace(s.spaceId);
+                          await afterWrite();
+                        },
+                      })
+                    }
+                  />
+                </div>
+                <div className={styles.floorPart}>
+                  <MeetingRoomPanel
+                    floor={activeFloor}
+                    rooms={rooms}
+                    busy={leafBusy}
+                    onAdd={(floorId) => setDialog({ kind: 'facility', floorId, room: null })}
+                    onEdit={(r) => setDialog({ kind: 'facility', floorId: r.floorId ?? '', room: r })}
+                    onKiosk={(r) => setDialog({ kind: 'kiosk', facilityId: r.facilityId, roomName: r.name })}
+                    onDelete={(r) =>
+                      setDialog({
+                        kind: 'delete',
+                        what: 'facility',
+                        label: r.name,
+                        blocked: meetingRoomBlockReason(r),
+                        run: async () => {
+                          await removeMeetingRoom(r.facilityId);
+                          await afterWrite();
+                        },
+                      })
+                    }
+                  />
+                </div>
+              </div>
+            )}
+          </div>
         ) : null}
       </section>
       </div>
@@ -461,7 +516,7 @@ function placeOfFloor(floor: Floor | null, buildings: readonly Building[]): stri
 }
 
 // =============================================================================
-// 우측 4종 — **읽는 자리**다. 고치는 것은 팝업이 한다.
+// 우측 묶음 — **읽는 자리**다. 고치는 것은 팝업이 한다.
 // =============================================================================
 
 /**
@@ -518,13 +573,12 @@ function BuildingPanel({
   onAddFloor,
   onDelete,
 }: {
-  building: Building | null;
+  building: Building;
   floorCount: number;
   onEdit: (b: Building) => void;
   onAddFloor: (buildingId: string) => void;
   onDelete: (b: Building) => void;
 }) {
-  if (!building) return <p className={styles.hint}>건물을 찾을 수 없습니다.</p>;
   return (
     <>
       <div className={styles.panelHead}>
@@ -541,14 +595,15 @@ function BuildingPanel({
             층 추가
           </Button>
           <Button size="sm" variant="ghost" onClick={() => onEdit(building)}>
-            수정
+            건물 수정
           </Button>
           <Button size="sm" variant="danger" onClick={() => onDelete(building)}>
-            삭제
+            건물 삭제
           </Button>
         </div>
       </div>
 
+      <h2 className={`${styles.panelTitle} ${styles.groupTitle}`}>기본 정보</h2>
       <dl className={styles.infoTable}>
         <Row label="건물주" value={building.ownerName} />
         <Row label="건물주 연락처" value={building.ownerPhone} />
@@ -572,12 +627,11 @@ function FloorPanel({
   onEdit,
   onDelete,
 }: {
-  floor: Floor | null;
+  floor: Floor;
   buildingName: string;
   onEdit: (f: Floor) => void;
   onDelete: (f: Floor) => void;
 }) {
-  if (!floor) return <p className={styles.hint}>층을 찾을 수 없습니다.</p>;
   const facilities = [
     floor.hasLounge ? '라운지' : null,
     floor.hasMeetingRoom ? '회의실' : null,
@@ -588,18 +642,18 @@ function FloorPanel({
     <>
       <div className={styles.panelHead}>
         <div>
-          <h2 className={styles.panelTitle}>{floorLabel(floor)}</h2>
+          <h2 className={styles.panelTitle}>{floorOnce(floor)}</h2>
           <p className={styles.panelSub}>
             {buildingName} · 호실 {floor.spaceCount}실 · 회의실 {floor.facilityCount}개
           </p>
         </div>
         <div className={styles.actions}>
           <Button size="sm" variant="ghost" onClick={() => onEdit(floor)}>
-            수정
+            층 수정
           </Button>
           {/* ★ 2026-11-25 센터·기준관리 일관성 — 삭제 = 지우기 */}
           <Button size="sm" variant="danger" onClick={() => onDelete(floor)}>
-            삭제
+            층 삭제
           </Button>
         </div>
       </div>

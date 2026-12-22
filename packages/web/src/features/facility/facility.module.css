@@ -358,6 +358,107 @@
   font-weight: 700;
 }
 
+/* ── 건물 한눈에 보기 (2026-12-22) ──────────────────────────────────────── */
+
+/*
+ * 기본 정보 → 층별 현황(층 탭 · 층 정보 · 호실 · 회의실)이 한 칸 안에서 **함께** 구른다.
+ * ★ 안쪽의 표 · 카드(`.tableWrap` · `.roomCards`)는 여기서 따로 구르지 않는다. 표 머리말(sticky)은 이 칸 위에 붙는다.
+ */
+.overview {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin: 0 -20px -20px;
+  padding: 0 20px 20px;
+}
+
+.overview::-webkit-scrollbar {
+  width: 6px;
+}
+
+.overview::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 3px;
+}
+
+.overview:hover::-webkit-scrollbar-thumb {
+  background: var(--text-caption);
+}
+
+.overview .tableWrap {
+  overflow: visible;
+  margin: 0 -20px;
+}
+
+.overview .roomCards {
+  overflow: visible;
+  margin: 0;
+  padding: 0;
+}
+
+/* 묶음 제목 「기본 정보」 · 「층별 현황」 */
+.groupTitle {
+  margin-bottom: 12px;
+}
+
+.infoTable + .groupTitle {
+  margin-top: 28px;
+}
+
+/* 층 탭 — 청구 · 수납 탭과 같은 모양(`billing.module.css` .tabs/.tab/.tabOn) */
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 24px;
+  border-bottom: 1px solid var(--border);
+}
+
+.tab {
+  position: relative;
+  border: 0;
+  background: transparent;
+  padding: 10px 0 12px;
+  font-family: inherit;
+  font-size: var(--text-nav-size);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.tab:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: -2px;
+}
+
+.tabOn {
+  font-weight: 700;
+  color: var(--text-heading);
+}
+
+.tabOn::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  background: var(--color-primary);
+}
+
+.floorBody {
+  padding-top: 16px;
+}
+
+/* 층 안의 제목(층 이름 · 호실관리 · 회의실관리)은 묶음 제목보다 한 단계 작게 */
+.floorBody .panelTitle {
+  font-size: var(--fs-md);
+}
+
+/* 호실 · 회의실 */
+.floorPart {
+  margin-top: 28px;
+}
+
 /* ── 정보 표(건물 · 층 기본 정보) ─────────────────────────────────────────── */
 
 /*
@@ -758,6 +859,7 @@
     width: auto;
   }
 
+  .overview,
   .infoTable,
   .tableWrap,
   .roomCards {
