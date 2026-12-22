@@ -3,7 +3,8 @@
 /**
  * ② 발기인 정보(유한회사는 사원 정보) — 칸 · 표 · 입력 줄은 지금 화면(`PersonsSection`) 그대로다. 더한 것은 셋:
  *   · 개인정보 동의 — 동의 전에는 주민등록번호 · 주소 칸이 잠긴다
- *   · 발기인이 아닌 이사 · 감사 · 외국인 · 미성년자 → 법무사 연결 안내
+ *   · 외국인 · 미성년자 → 법무사 연결 안내
+ *   · 발기인이 아니면 이사 · 감사 · 대표이사를 고를 수 없다(안내 글 없이 막기만)
  *   · 제목 옆 [안내]
  * ★ 시안 — 목록은 화면에만 있다. 표의 주민번호는 지금 화면처럼 가려서 보인다.
  */
@@ -48,13 +49,14 @@ const blank = (): MockPerson => ({
   address: EMPTY_ADDRESS,
 });
 
-/** 발기인이 아닌데 임원 — 받지 않는다(설계서 ② 임원). */
-const isOutsideOfficer = (p: MockPerson) => !p.isFounder && (p.isDirector || p.isAuditor || p.isRepresentative);
+/** 역할 체크 — 발기인을 풀면 임원 체크도 함께 풀린다(발기인이 아닌 임원은 받지 않는다). */
+const withRole = (p: MockPerson, key: RoleKey, on: boolean): MockPerson =>
+  key === 'isFounder' && !on ? { ...p, isFounder: false, isDirector: false, isAuditor: false, isRepresentative: false } : { ...p, [key]: on };
 
 /** 목록에서 대상 밖 이유 — 같은 이유는 한 번만. */
 export function personReasons(persons: readonly MockPerson[]): OutReason[] {
   const found = persons.filter((p) => p.isFounder).map((p) => rrnReason(p.rrn));
-  return [...new Set([persons.some(isOutsideOfficer) ? ('officer' as const) : null, ...found])].filter((r): r is OutReason => r !== null);
+  return [...new Set(found)].filter((r): r is OutReason => r !== null);
 }
 
 export function MockFounders({
@@ -102,7 +104,7 @@ export function MockFounders({
   };
 
   const save = () => {
-    if (!draft || rrnBad || isOutsideOfficer(draft)) return;
+    if (!draft || rrnBad) return;
     const others = persons.filter((p) => p.id !== draft.id);
     if (draft.isFounder && others.filter((p) => p.isFounder).length >= FOUNDER_MAX) {
       setThird(true);
@@ -280,8 +282,17 @@ export function MockFounders({
                 </span>
                 <div className={form.checkRow}>
                   {rolesFor(terms).map(([key, label]) => (
-                    <label key={key} className={form.checkItem}>
-                      <input type="checkbox" checked={draft[key]} disabled={locked} onChange={(e) => setDraft({ ...draft, [key]: e.target.checked })} />
+                    <label
+                      key={key}
+                      className={form.checkItem}
+                      style={key !== 'isFounder' && !draft.isFounder ? { opacity: 0.45, cursor: 'not-allowed' } : undefined}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={draft[key]}
+                        disabled={locked || (key !== 'isFounder' && !draft.isFounder)}
+                        onChange={(e) => setDraft(withRole(draft, key, e.target.checked))}
+                      />
                       {label}
                     </label>
                   ))}
@@ -304,7 +315,7 @@ export function MockFounders({
             <Button type="button" variant="ghost" size="sm" onClick={() => setDraft(null)}>
               취소
             </Button>
-            <Button type="button" variant="primary" size="sm" iconLeft={<Icon name="save" size={16} />} disabled={locked || rrnBad || isOutsideOfficer(draft)} onClick={save}>
+            <Button type="button" variant="primary" size="sm" iconLeft={<Icon name="save" size={16} />} disabled={locked || rrnBad} onClick={save}>
               {draft.id ? '목록에 반영' : '목록에 추가'}
             </Button>
           </div>

@@ -83,7 +83,7 @@ export const ANSWERS: readonly { code: Answer; name: string }[] = [
   { code: 'no', name: '아니오' },
   { code: 'unknown', name: '잘 모르겠음' },
 ];
-export const QUESTIONS = ['투자를 받을 계획', '지분을 자유롭게 넘길지', '대외 신뢰가 중요한지'] as const;
+export const QUESTIONS = ['투자를 받을 계획이 있나요?', '지분을 자유롭게 넘길 수 있어야 하나요?', '대외 신뢰가 중요한가요?'] as const;
 
 export interface Recommendation {
   title: string;
@@ -215,12 +215,11 @@ const GUIDE: Record<GuideKey, Guide> = {
 
 // ── 대상 밖 — 법무사 연결 ────────────────────────────────────────────────────
 
-export type OutReason = 'founders' | 'officer' | 'foreign' | 'minor' | 'capital';
+export type OutReason = 'founders' | 'foreign' | 'minor' | 'capital';
 
 const OUT_OF_SCOPE: Record<OutReason, string> = {
   /** ★ 설계서 표에는 없는 글 — 「3명째 안내는 그대로 둔다」(2026-12-22)에 따라 남긴다. 유한회사는 `LTD_THIRD`. */
   founders: '발기인이 3명 이상이면 법무사가 진행합니다.',
-  officer: '발기인이 아닌 사람을 이사·감사로 선임하려면 법무사가 진행합니다.',
   foreign: '외국인·법인 발기인은 추가 서류가 필요해 법무사가 진행합니다.',
   minor: '미성년자 발기인은 법정대리인 동의가 필요해 법무사가 진행합니다.',
   capital: '자본금 10억 원 이상은 법무사가 진행합니다.',
@@ -229,8 +228,8 @@ const OUT_OF_SCOPE: Record<OutReason, string> = {
 /** 대상 밖 이유 — 유한회사는 「발기인」을 「사원」으로 읽는다(표의 「(유한회사는 사원)」). */
 export const outText = (reason: OutReason, founder: string): string => OUT_OF_SCOPE[reason].replaceAll('발기인', founder);
 
-/** ② 유한회사 사원 3명째. */
-export const LTD_THIRD = '사원이 2명 이하로 등록해 주세요.';
+/** ② 유한회사 사원 3명째 — 글은 대표가 정함(2026-12-22, 설계서 표와 조사가 다르다). */
+export const LTD_THIRD = '사원은 2명 이하로 등록해 주세요.';
 
 /** 대상 기준 — 설계서 「공통 코드로 둘 것」. */
 export const FOUNDER_MAX = 2;
