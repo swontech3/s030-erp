@@ -224,7 +224,7 @@
   }
 }
 
-/* ── 공통 [안내] 팝업 · 법무사 연결 ── */
+/* ── 공통 [안내] 팝업 ── */
 .guideBlock + .guideBlock {
   margin-top: 16px;
 }
@@ -242,17 +242,6 @@
   line-height: 1.7;
   color: var(--text-body);
   word-break: keep-all;
-}
-
-.lawyer {
-  align-items: center;
-  flex-wrap: wrap;
-}
-
-.lawyerText {
-  flex: 1 1 260px;
-  display: flex;
-  flex-direction: column;
 }
 
 .noticeGap {

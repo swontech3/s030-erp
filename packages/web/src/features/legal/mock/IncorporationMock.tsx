@@ -26,10 +26,11 @@ import form from '../corp-change-detail.module.css';
 import styles from './incorp-mock.module.css';
 import { EntityTypeSection } from './EntityTypeSection';
 import { MockAddressInput } from './MockAddressInput';
-import { MockFounders, personReasons } from './MockFounders';
-import { GuideButton, LawyerNotice } from './MockNotices';
+import { MockFounders } from './MockFounders';
+import { GuideButton } from './MockNotices';
 import {
   AUTHORIZED_TIMES,
+  CAPITAL_ERROR,
   CAPITAL_LIMIT,
   CASH_ONLY_NOTE,
   IROS_URL,
@@ -87,13 +88,6 @@ export function IncorporationMock() {
   const [authorized, setAuthorized] = useState<string | null>(null);
   const [persons, setPersons] = useState<MockPerson[]>([...MOCK_PERSONS]);
 
-  /** [법무사에게 문의] 를 보낸 뒤 — 상태 이름만 바뀐다. */
-  const [handedOver, setHandedOver] = useState(false);
-  const onSent = () => {
-    setHandedOver(true);
-    notify('시안이라 메일은 보내지 않습니다');
-  };
-
   const [toast, setToast] = useState<string | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const notify = useCallback((message: string) => {
@@ -123,7 +117,17 @@ export function IncorporationMock() {
   const authorizedShort = issued !== null && authorizedCount !== null && authorizedCount < issued;
 
   const overCapital = capitalAmount !== null && capitalAmount >= CAPITAL_LIMIT;
-  const outOfScope = overCapital || personReasons(persons).length > 0;
+
+  /** 저장 · 작성완료 — 빨간 칸이 있으면 넘어가지 않고 그 칸으로 간다. */
+  const pageRef = useRef<HTMLDivElement>(null);
+  const submit = () => {
+    const bad = pageRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]');
+    if (bad) {
+      bad.focus();
+      return;
+    }
+    notify(NOT_IN_MOCK);
+  };
 
   const pickEntity = (next: IncorpEntityType) => {
     if (next === entity) return;
@@ -185,7 +189,7 @@ export function IncorporationMock() {
   };
 
   return (
-    <div className={`${form.page} ${form.detailBars}`} data-mock="incorporation">
+    <div className={`${form.page} ${form.detailBars}`} data-mock="incorporation" ref={pageRef}>
       <div className={form.pageHead}>
         <div className={form.pageHeadInner}>
           <div className={form.headTitle}>
@@ -193,7 +197,7 @@ export function IncorporationMock() {
               <h1 className={form.pageTitle}>법인설립</h1>
               <span className={styles.mockTag}>시안</span>
               <span className={form.titleMeta}>
-                · <strong>{handedOver ? '법무사 연결' : '서류작성중'}</strong>
+                · <strong>서류작성중</strong>
               </span>
               {/* ★ 누르면 바뀌는 것은 시안에서만 — 실제 화면은 글자만 보인다 */}
               <button
@@ -209,7 +213,7 @@ export function IncorporationMock() {
             <div className={form.pageNote}>{org.orgName}</div>
           </div>
           <div className={form.headActions}>
-            <Button type="button" variant="primary" size="sm" iconLeft={<Icon name="save" size={16} />} onClick={() => notify(NOT_IN_MOCK)}>
+            <Button type="button" variant="primary" size="sm" iconLeft={<Icon name="save" size={16} />} onClick={submit}>
               저장
             </Button>
             <Button
@@ -217,8 +221,8 @@ export function IncorporationMock() {
               variant="primary"
               size="sm"
               iconLeft={<Icon name="check" size={16} />}
-              disabled={locked || !divides || sumDiffers || authorizedShort || outOfScope}
-              onClick={() => notify(NOT_IN_MOCK)}
+              disabled={locked || !divides || sumDiffers || authorizedShort || overCapital}
+              onClick={submit}
             >
               작성완료
             </Button>
@@ -298,7 +302,6 @@ export function IncorporationMock() {
             unitsLabel={isLtd ? issuedLabel : terms.units}
             locked={locked}
             onChange={setPersons}
-            onSent={onSent}
           />
 
           <section className={form.section} data-mock-section="capital">
@@ -317,12 +320,14 @@ export function IncorporationMock() {
                     자본금 <span className={form.req}>*</span>
                   </span>
                   <input
-                    className={`${form.input} ${form.tabular} ${form.numInput}`}
+                    className={`${form.input} ${form.tabular} ${form.numInput}${overCapital ? ` ${form.inputInvalid}` : ''}`}
+                    aria-invalid={overCapital || undefined}
                     value={capital}
                     disabled={locked}
                     inputMode="numeric"
                     onChange={(e) => setCapital(formatMoneyInput(e.currentTarget))}
                   />
+                  {overCapital ? <span className={form.fieldError}>{CAPITAL_ERROR}</span> : null}
                 </label>
                 <label className={form.field}>
                   <span className={form.label}>
@@ -364,7 +369,6 @@ export function IncorporationMock() {
                   </span>
                 </div>
               </div>
-              {overCapital ? <LawyerNotice reasons={['capital']} founder={terms.founder} onSent={onSent} /> : null}
               {capitalAmount !== null && capitalAmount > 0 && !divides ? (
                 <div className={styles.warn} role="status" data-mock-warn="divide">
                   <Icon name="triangle-alert" size={14} />

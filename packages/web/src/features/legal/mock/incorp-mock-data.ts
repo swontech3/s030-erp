@@ -1,7 +1,7 @@
 /**
  * 법인 설립 보완 시안(MOCK)의 가짜 자료 · 문구.
  *
- * ★ `GUIDE` · `RECOMMEND`(`ai` 는 가짜 글) · `OUT_OF_SCOPE` 의 글은 화면설계서 「안내 문구」 표 **그대로**다
+ * ★ `GUIDE` · `RECOMMEND`(`ai` 는 가짜 글) 의 글은 화면설계서 「안내 문구」 표 **그대로**다
  *   (s02-front/docs/법인 설립 화면 보완 화면설계서.md). 고칠 때는 설계서를 먼저 고친다.
  * ★ 실제 화면은 이 문구 · 선택지를 공통 코드에서 읽는다 — 여기 박아 둔 것은 시안이기 때문이다.
  */
@@ -213,20 +213,15 @@ const GUIDE: Record<GuideKey, Guide> = {
   },
 };
 
-// ── 대상 밖 — 법무사 연결 ────────────────────────────────────────────────────
+// ── 입력 제한 — 칸 바로 아래 빨간 글(2026-12-22 대표가 정한 글 그대로 · 두 유형이 같은 글) ──
 
-export type OutReason = 'founders' | 'foreign' | 'minor' | 'capital';
+export type RrnError = 'foreign' | 'minor';
 
-const OUT_OF_SCOPE: Record<OutReason, string> = {
-  /** ★ 설계서 표에는 없는 글 — 「3명째 안내는 그대로 둔다」(2026-12-22)에 따라 남긴다. 유한회사는 `LTD_THIRD`. */
-  founders: '발기인이 3명 이상이면 법무사가 진행합니다.',
-  foreign: '외국인·법인 발기인은 추가 서류가 필요해 법무사가 진행합니다.',
-  minor: '미성년자 발기인은 법정대리인 동의가 필요해 법무사가 진행합니다.',
-  capital: '자본금 10억 원 이상은 법무사가 진행합니다.',
+export const RRN_ERROR: Record<RrnError, string> = {
+  foreign: '외국인은 발기인(유한회사는 사원)으로 등록할 수 없습니다.',
+  minor: '미성년자는 발기인(유한회사는 사원)으로 등록할 수 없습니다.',
 };
-
-/** 대상 밖 이유 — 유한회사는 「발기인」을 「사원」으로 읽는다(표의 「(유한회사는 사원)」). */
-export const outText = (reason: OutReason, founder: string): string => OUT_OF_SCOPE[reason].replaceAll('발기인', founder);
+export const CAPITAL_ERROR = '자본금은 10억 원 미만으로 입력해 주세요.';
 
 /** ② 유한회사 사원 3명째 — 글은 대표가 정함(2026-12-22, 설계서 표와 조사가 다르다). */
 export const LTD_THIRD = '사원은 2명 이하로 등록해 주세요.';
@@ -240,7 +235,7 @@ export const ADULT_AGE = 19;
  * 주민번호로 보는 흉내 — 뒷자리 첫 숫자 5~8 = 외국인, 만 19세 미만 = 미성년자. 13자리가 아니면 아무것도 아니다.
  * ★ 진짜 판단은 개발 때 서버와 같은 규칙으로 만든다.
  */
-export function rrnReason(rrn: string, today = new Date()): OutReason | null {
+export function rrnError(rrn: string, today = new Date()): RrnError | null {
   const d = rrn.replace(/[^0-9]/g, '');
   if (d.length !== 13) return null;
   const mark = Number(d[6]);

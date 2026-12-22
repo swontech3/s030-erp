@@ -3,7 +3,7 @@
 /**
  * ② 발기인 정보(유한회사는 사원 정보) — 칸 · 표 · 입력 줄은 지금 화면(`PersonsSection`) 그대로다. 더한 것은 셋:
  *   · 개인정보 동의 — 동의 전에는 주민등록번호 · 주소 칸이 잠긴다
- *   · 외국인 · 미성년자 → 법무사 연결 안내
+ *   · 외국인 · 미성년자는 발기인으로 등록할 수 없다 — 주민등록번호 칸 아래 오류 글, 목록에 넣지 못한다
  *   · 발기인이 아니면 이사 · 감사 · 대표이사를 고를 수 없다(안내 글 없이 막기만)
  *   · 제목 옆 [안내]
  * ★ 시안 — 목록은 화면에만 있다. 표의 주민번호는 지금 화면처럼 가려서 보인다.
@@ -18,8 +18,8 @@ import { formatMoneyInput, maskInput } from '@/features/contracts/form-model';
 import form from '../corp-change-detail.module.css';
 import styles from './incorp-mock.module.css';
 import { MockAddressInput } from './MockAddressInput';
-import { GuideButton, LawyerNotice } from './MockNotices';
-import { EMPTY_ADDRESS, FOUNDER_MAX, LTD_THIRD, rrnReason, type MockPerson, type OutReason } from './incorp-mock-data';
+import { GuideButton } from './MockNotices';
+import { EMPTY_ADDRESS, FOUNDER_MAX, LTD_THIRD, RRN_ERROR, rrnError, type MockPerson } from './incorp-mock-data';
 
 /** 칸 폭 — 지금 화면의 `PEOPLE_COLS`(CorpChangeDetail)와 같은 값. */
 const COLS = 'minmax(90px, 0.8fr) 70px minmax(90px, 0.8fr) 110px 140px minmax(160px, 1.6fr) 136px';
@@ -53,12 +53,6 @@ const blank = (): MockPerson => ({
 const withRole = (p: MockPerson, key: RoleKey, on: boolean): MockPerson =>
   key === 'isFounder' && !on ? { ...p, isFounder: false, isDirector: false, isAuditor: false, isRepresentative: false } : { ...p, [key]: on };
 
-/** 목록에서 대상 밖 이유 — 같은 이유는 한 번만. */
-export function personReasons(persons: readonly MockPerson[]): OutReason[] {
-  const found = persons.filter((p) => p.isFounder).map((p) => rrnReason(p.rrn));
-  return [...new Set(found)].filter((r): r is OutReason => r !== null);
-}
-
 export function MockFounders({
   persons,
   terms,
@@ -66,7 +60,6 @@ export function MockFounders({
   unitsLabel,
   locked,
   onChange,
-  onSent,
 }: {
   persons: MockPerson[];
   terms: IncorpTerms;
@@ -75,7 +68,6 @@ export function MockFounders({
   /** 회사 유형을 고르기 전. */
   locked: boolean;
   onChange: (list: MockPerson[]) => void;
-  onSent: () => void;
 }) {
   const [agreed, setAgreed] = useState(false);
   /** 입력 중인 한 명 — `id` 가 비면 새로 넣는 중. */
@@ -88,12 +80,12 @@ export function MockFounders({
 
   const founders = persons.filter((p) => p.isFounder);
   const full = founders.length >= FOUNDER_MAX;
-  const rrnBad = draft !== null && draft.rrn !== '' && !isRrnShape(draft.rrn);
-  const reasons: OutReason[] = [
-    ...(third && !isLtd ? (['founders'] as const) : []),
-    // 고치는 중인 사람은 입력 칸의 값으로 본다
-    ...personReasons([...persons.filter((p) => p.id !== draft?.id), ...(draft ? [draft] : [])]),
-  ];
+  /** 고치는 사람 말고 이미 두 명 — 주식회사는 「발기인」을 고를 수 없다(유한회사는 넣으려 할 때 글이 나온다). */
+  const othersFull = founders.filter((p) => p.id !== draft?.id).length >= FOUNDER_MAX;
+  const rrnShapeBad = draft !== null && draft.rrn !== '' && !isRrnShape(draft.rrn);
+  const rrnBlocked = draft?.isFounder ? rrnError(draft.rrn) : null;
+  const rrnMessage = rrnShapeBad ? '주민등록번호는 숫자 13자리로 입력하세요' : rrnBlocked ? RRN_ERROR[rrnBlocked] : null;
+  const roleBlocked = (key: RoleKey) => draft !== null && !draft.isFounder && (key !== 'isFounder' || (othersFull && !isLtd));
 
   const add = () => {
     if (full) {
@@ -104,7 +96,7 @@ export function MockFounders({
   };
 
   const save = () => {
-    if (!draft || rrnBad) return;
+    if (!draft || rrnMessage) return;
     const others = persons.filter((p) => p.id !== draft.id);
     if (draft.isFounder && others.filter((p) => p.isFounder).length >= FOUNDER_MAX) {
       setThird(true);
@@ -263,7 +255,8 @@ export function MockFounders({
               <label className={form.field}>
                 <span className={form.label}>주민등록번호</span>
                 <input
-                  className={`${form.input} ${form.tabular}${rrnBad ? ` ${form.inputInvalid}` : ''}`}
+                  className={`${form.input} ${form.tabular}${rrnMessage ? ` ${form.inputInvalid}` : ''}`}
+                  aria-invalid={rrnMessage ? true : undefined}
                   value={draft.rrn}
                   disabled={locked || !agreed}
                   inputMode="numeric"
@@ -272,7 +265,7 @@ export function MockFounders({
                   data-mock-rrn="1"
                   onChange={(e) => setDraft({ ...draft, rrn: maskInput(e.currentTarget, 'rrn') })}
                 />
-                {rrnBad ? <span className={form.fieldError}>주민등록번호는 숫자 13자리로 입력하세요</span> : null}
+                {rrnMessage ? <span className={form.fieldError}>{rrnMessage}</span> : null}
               </label>
             </div>
             <div className={form.formRow}>
@@ -285,12 +278,12 @@ export function MockFounders({
                     <label
                       key={key}
                       className={form.checkItem}
-                      style={key !== 'isFounder' && !draft.isFounder ? { opacity: 0.45, cursor: 'not-allowed' } : undefined}
+                      style={roleBlocked(key) ? { opacity: 0.45, cursor: 'not-allowed' } : undefined}
                     >
                       <input
                         type="checkbox"
                         checked={draft[key]}
-                        disabled={locked || (key !== 'isFounder' && !draft.isFounder)}
+                        disabled={locked || roleBlocked(key)}
                         onChange={(e) => setDraft(withRole(draft, key, e.target.checked))}
                       />
                       {label}
@@ -315,7 +308,7 @@ export function MockFounders({
             <Button type="button" variant="ghost" size="sm" onClick={() => setDraft(null)}>
               취소
             </Button>
-            <Button type="button" variant="primary" size="sm" iconLeft={<Icon name="save" size={16} />} disabled={locked || rrnBad} onClick={save}>
+            <Button type="button" variant="primary" size="sm" iconLeft={<Icon name="save" size={16} />} disabled={locked || rrnMessage !== null} onClick={save}>
               {draft.id ? '목록에 반영' : '목록에 추가'}
             </Button>
           </div>
@@ -326,11 +319,6 @@ export function MockFounders({
         <div className={`${styles.warn} ${styles.noticeGap}`} role="status" data-mock-warn="third">
           <Icon name="triangle-alert" size={14} />
           <span>{LTD_THIRD}</span>
-        </div>
-      ) : null}
-      {reasons.length > 0 ? (
-        <div className={styles.noticeGap}>
-          <LawyerNotice reasons={reasons} founder={terms.founder} onSent={onSent} onClose={reasons.length === 1 && third ? () => setThird(false) : undefined} />
         </div>
       ) : null}
     </section>
