@@ -1,0 +1,98 @@
+# 공통 AI 서버 — 각 서비스가 부르는 방법
+
+**작성:** 2026-12-22 · **대상:** ERP · 법무 · 세무 방 · **소스:** `packages/ai`
+
+요청 · 답 · 오류는 **Claude Messages API 형식 그대로**입니다. 다른 것은 주소와 머리글뿐입니다.
+
+## 1. 주소와 머리글
+
+```
+POST http://127.0.0.1:3010/v1/messages      (포트는 ai.env 의 AI_PORT · 같은 컴퓨터에서만)
+```
+
+| 머리글 | 필수 | 값 |
+|---|---|---|
+| `x-api-key` | 예 | 서비스별 열쇠(Claude 키가 아닙니다). 각 서비스의 환경 파일에 두고 소스에 적지 않습니다 |
+| `x-ai-task` | 예 | 작업 이름 — 공통 코드에 등록된 것만 |
+| `x-ai-company` | 아니오 | 회사 식별자(영문 · 숫자). 머리글에는 한글을 실을 수 없습니다 |
+| `content-type` | 예 | `application/json` |
+| `anthropic-version` | 아니오 | 없으면 `2023-06-01` |
+
+`anthropic-beta` 는 전달하지 않습니다(베타 기능은 쓸 수 없습니다).
+
+## 2. 요청 예
+
+```ts
+const res = await fetch(`${aiServerUrl}/v1/messages`, {   // 주소도 환경 파일에서
+  method: 'POST',
+  headers: {
+    'content-type': 'application/json',
+    'x-api-key': aiServiceKey,
+    'x-ai-task': 'legal-biz-purpose',
+    'x-ai-company': String(orgId),
+  },
+  body: JSON.stringify({
+    max_tokens: 1000,
+    system: '지시',
+    messages: [{ role: 'user', content: '내용' }],
+  }),
+  signal: AbortSignal.timeout(25_000),   // 작업의 제한 시간보다 길게
+});
+```
+
+- **도구(JSON 답)** — `tools` 를 Claude 형식대로 넣으면 `tool_use` 블록이 그대로 돌아옵니다.
+- **이미지** — `{ "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": "…" } }`. 요청 전체 32MB 까지.
+- **스트리밍은 받지 않습니다.** `stream: true` 면 400 입니다.
+- Anthropic 라이브러리를 쓰면 `baseURL` 을 이 서버로, `apiKey` 를 서비스 열쇠로, `maxRetries: 0` 으로 둡니다(재시도는 이 서버가 합니다).
+
+## 3. 서버가 바꾸는 것
+
+| 항목 | 처리 |
+|---|---|
+| `model` | 요청 값은 무시하고 작업 설정의 모델을 씁니다(안 보내도 됩니다) |
+| `max_tokens` | 요청 값을 쓰되 작업의 상한을 넘으면 상한으로 합니다. **빠뜨리면 Claude 가 400 을 줍니다** |
+| 주민 · 외국인등록번호 | 앞 6자리가 날짜로 맞는 13자리는 뒤 7자리를 `*` 로 바꿔 보냅니다(하이픈이 있든 없든) |
+
+★ **이미지 · PDF 안에 찍힌 주민번호는 가리지 못합니다.** 하이픈 앞뒤를 띄어 쓴 번호(`900101 - 1234567`)도 가리지 않습니다.
+필요하면 보내는 쪽이 먼저 지워 주세요.
+
+## 4. 오류
+
+모양은 늘 `{ "type": "error", "error": { "type": "…", "message": "…" } }` 입니다.
+
+| 상태 | `error.type` | 뜻 | 기록의 오류 종류 |
+|---|---|---|---|
+| 401 | `authentication_error` | 서비스 열쇠가 틀림 | (남기지 않음) |
+| 400 | `invalid_request_error` | 작업 이름 없음 | `missing_task` |
+| 400 | `invalid_request_error` | 등록 안 된 작업 | `unknown_task` |
+| 400 | `invalid_request_error` | 스트리밍 요청 | `stream_not_supported` |
+| 400 · 415 | `invalid_request_error` | 본문이 JSON 이 아님 | `invalid_body` |
+| 413 | `request_too_large` | 요청이 32MB 를 넘음 | `request_too_large` |
+| 500 | `api_error` | 작업 설정이 틀림 · 설정을 읽지 못함 · 서버 오류 | `bad_setting` · `setting_read_failed` · `internal_error` |
+| 502 | `api_error` | Claude 에 연결 못 함 · 답을 읽을 수 없음 | `connection_error` · `bad_response` |
+| 504 | `timeout_error` | 작업의 제한 시간을 넘김 | `timeout_error` |
+| 그 밖 | Claude 가 준 그대로 | Claude 의 오류(`rate_limit_error` · `overloaded_error` 등) | 같은 이름(모르면 `http_<상태>`) |
+
+- 혼잡(429 · 529) · 서버 오류(5xx) · 연결 오류만 서버가 다시 부릅니다. **부르는 쪽은 다시 부르지 않습니다.**
+- 401 인데 기록 표에 `authentication_error` 줄이 있으면 서비스 열쇠가 아니라 **AI 서버의 Claude 키** 문제입니다.
+- 200 이어도 `stop_reason` 을 확인합니다 — `max_tokens` 면 답이 잘린 것이고, `refusal` 이면 거절입니다.
+
+## 5. 새 작업 등록
+
+사이드바 「코드 관리」(`/codes`)에서 분류 `AI_SETTING` · 사용타입 `001`(AI 서버 작업)에 코드값을 더합니다. 서버를 다시 띄우지 않아도 됩니다.
+
+| 칸 | 넣는 것 | 예 |
+|---|---|---|
+| 코드값 | 작업 이름(`x-ai-task`) — 공백 없이 20자까지, 영문 · 숫자 · `-` | `legal-biz-purpose` |
+| 이름 | 사람이 읽는 이름 | 법무 사업목적 추천 |
+| 설명 | 설정 네 가지 — 모두 있어야 합니다 | `MODEL=claude-sonnet-5-5, MAX_TOKENS=1000, TIMEOUT_SEC=20, RETRIES=0` |
+
+- `MAX_TOKENS` 최대 길이 상한 · `TIMEOUT_SEC` 재시도까지 합친 전체 제한 시간(1~300초) · `RETRIES` 다시 부르는 횟수(0 이면 안 함)
+- 「사용여부」를 끄면 그 작업은 400(등록 안 된 작업)이 됩니다.
+
+**새 서비스**는 `ai.env` 에 `AI_SERVICE_KEY_<서비스>` 한 줄을 더하고 AI 서버를 다시 띄웁니다.
+
+## 6. 기록
+
+표 `tb_s080_ai_calls` 에 요청마다 한 줄 — 시각 · 서비스 · 작업 · 회사 · 모델 · 입력/출력 토큰 · 걸린 시간 · 성공 여부 · 오류 종류.
+**보낸 내용과 답은 표에도 로그에도 남지 않습니다.** 기록에 실패해도 답은 돌려줍니다.
