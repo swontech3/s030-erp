@@ -189,6 +189,7 @@ export function IncorporationMock() {
           <div className={form.headTitle}>
             <div className={form.titleRow}>
               <h1 className={form.pageTitle}>법인설립</h1>
+              <span className={styles.mockTag}>시안</span>
               <span className={form.titleMeta}>
                 · <strong>{handedOver ? '법무사 연결' : '서류작성중'}</strong>
               </span>
@@ -477,7 +478,7 @@ export function IncorporationMock() {
       />
 
       {toast ? (
-        <div className={form.toast} role="status">
+        <div className={`${form.toast} ${styles.toastSpot}`} role="status">
           <Icon name="info" size={16} />
           {toast}
         </div>
