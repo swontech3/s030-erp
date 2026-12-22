@@ -610,6 +610,12 @@
   color: var(--text-body);
 }
 
+.roomCardBtns {
+  flex: 0 0 auto;
+  display: flex;
+  gap: 6px;
+}
+
 .roomCardAdd {
   display: flex;
   align-items: center;

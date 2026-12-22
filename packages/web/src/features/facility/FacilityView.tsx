@@ -67,6 +67,7 @@ import { BuildingDialog } from './BuildingDialog';
 import { FloorDialog } from './FloorDialog';
 import { SpaceDialog } from './SpaceDialog';
 import { MeetingRoomDialog } from './MeetingRoomDialog';
+import { KioskDeviceDialog } from './KioskDeviceDialog';
 import { DeleteFacilityDialog, type DeleteKind } from './DeleteFacilityDialog';
 import styles from './facility.module.css';
 
@@ -83,6 +84,7 @@ type Dialog =
   | { kind: 'floor'; buildingId: string; floor: Floor | null }
   | { kind: 'space'; floorId: string; space: Space | null }
   | { kind: 'facility'; floorId: string; room: MeetingRoom | null }
+  | { kind: 'kiosk'; facilityId: string }
   | { kind: 'delete'; what: DeleteKind; label: string; blocked: string | null; run: () => Promise<void> };
 
 export function FacilityView() {
@@ -375,6 +377,7 @@ export function FacilityView() {
             busy={leafBusy}
             onAdd={(floorId) => setDialog({ kind: 'facility', floorId, room: null })}
             onEdit={(r) => setDialog({ kind: 'facility', floorId: r.floorId ?? '', room: r })}
+            onKiosk={(r) => setDialog({ kind: 'kiosk', facilityId: r.facilityId })}
             onDelete={(r) =>
               setDialog({
                 kind: 'delete',
@@ -392,7 +395,7 @@ export function FacilityView() {
       </section>
       </div>
 
-      {/* ── 팝업 5종 ────────────────────────────────────────────────────── */}
+      {/* ── 팝업 6종 ────────────────────────────────────────────────────── */}
       {dialog?.kind === 'building' ? (
         <BuildingDialog building={dialog.building} onClose={() => setDialog(null)} onSaved={afterWrite} />
       ) : null}
@@ -423,6 +426,9 @@ export function FacilityView() {
           onClose={() => setDialog(null)}
           onSaved={afterWrite}
         />
+      ) : null}
+      {dialog?.kind === 'kiosk' ? (
+        <KioskDeviceDialog facilityId={dialog.facilityId} onClose={() => setDialog(null)} />
       ) : null}
       {dialog?.kind === 'delete' ? (
         <DeleteFacilityDialog
@@ -807,6 +813,7 @@ function MeetingRoomPanel({
   busy,
   onAdd,
   onEdit,
+  onKiosk,
   onDelete,
 }: {
   floor: Floor | null;
@@ -814,6 +821,7 @@ function MeetingRoomPanel({
   busy: boolean;
   onAdd: (floorId: string) => void;
   onEdit: (r: MeetingRoom) => void;
+  onKiosk: (r: MeetingRoom) => void;
   onDelete: (r: MeetingRoom) => void;
 }) {
   if (!floor) return <p className={styles.hint}>층을 찾을 수 없습니다.</p>;
@@ -865,17 +873,21 @@ function MeetingRoomPanel({
               </dl>
               <div className={styles.roomCardFoot}>
                 <span>걸린 예약 {r.liveReservations}건</span>
-                <Button
-                  size="sm"
-                  variant="danger"
-                  style={BTN_XS}
-                  onClick={(e) => {
-                    e.stopPropagation(); // 카드 누름(수정 창)으로 올라가지 않게
-                    onDelete(r);
-                  }}
-                >
-                  삭제
-                </Button>
+                {/* 여기 누름은 카드 누름(수정 창)으로 올라가지 않는다 — 막힌 [현황판] 위를 눌러도 같다 */}
+                <span className={styles.roomCardBtns} onClick={(e) => e.stopPropagation()}>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    style={BTN_XS}
+                    disabled={!r.facilityNo?.trim()}
+                    onClick={() => onKiosk(r)}
+                  >
+                    현황판
+                  </Button>
+                  <Button size="sm" variant="danger" style={BTN_XS} onClick={() => onDelete(r)}>
+                    삭제
+                  </Button>
+                </span>
               </div>
             </div>
           ))}

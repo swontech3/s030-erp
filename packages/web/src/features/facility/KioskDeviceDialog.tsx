@@ -1,7 +1,8 @@
 'use client';
 
 /**
- * 회의실 상세(수정 팝업) — 「등록 기기」 (052 · ERP 방 2026-12-19 erp-kiosk-device).
+ * 「현황판 기기」 창 — 회의실 카드의 [현황판] 이 연다 (052 · ERP 방 2026-12-19 erp-kiosk-device).
+ * ★ 2026-12-22 — 회의실 수정 창 안의 「등록 기기」 구역을 따로 창으로 옮겼다. 등록 · 해제 동작은 그대로다.
  *
  * ★ 이 화면(센터 관리)은 운영사만 연다. 등록 · 목록 · 해제도 api 가 운영사만 받는다(`routes/kioskDevices.ts`).
  * ★★ [등록] 은 **지금 이 브라우저**를 현황판으로 만든다 — 성공하면 ERP 로그인이 끊기고
@@ -12,23 +13,23 @@
  *   기기를 다른 회의실로 옮길 때는 [해제] 뒤 그 회의실에서 다시 등록.
  * ★ 출입증 값은 이 화면에 오지 않는다(쿠키에만 — httpOnly).
  *
- * 모양은 옆 칸 · 단추 · 표와 같다 — 구역 제목(`sectionTitle`) · `Field` 입력 · 보통 단추 · 공통 표 · 줄 안 작은 지우기 단추.
+ * 모양 — 공통 Dialog(아래 가운데 [등록](주) [닫기](보통)) · 공통 표 · `Field` 입력 · 줄 안 작은 지우기 단추.
  */
 import { useCallback, useEffect, useState } from 'react';
-import { Button, Table, TableHead, TableRow, tableCell } from '@/components/ds';
+import { Button, Dialog, Table, TableHead, TableRow, tableCell } from '@/components/ds';
 import { BTN_XS } from '@/features/billing/BillingTable';
 import { FacilityError, loadKioskDevices, registerKioskDevice, removeKioskDevice, type KioskDevice } from './facility-model';
 import { Field, cf } from './ModalShell';
 import styles from './facility.module.css';
 
-/** 칸 폭 — 기기 이름 · 등록일시 168 = 「2026-12-22 10:43:05」 한 줄 · 등록한 사람 · 해제 72. */
+/** 칸 폭 — 기기명 · 등록일시 168 = 「2026-12-22 10:43:05」 한 줄 · 등록한 사람 · 해제 72. */
 const DEVICE_COLS = 'minmax(96px, 1.2fr) 168px minmax(80px, 1fr) 72px';
 
 const pad2 = (n: number) => String(n).padStart(2, '0');
 const ymd = (d: Date) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
 const ymdHms = (d: Date) => `${ymd(d)} ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
 
-export function KioskDeviceSection({ facilityId, disabled }: { facilityId: string; disabled: boolean }) {
+export function KioskDeviceDialog({ facilityId, onClose }: { facilityId: string; onClose: () => void }) {
   const [devices, setDevices] = useState<KioskDevice[] | null>(null);
   const [deviceName, setDeviceName] = useState('');
   const [busy, setBusy] = useState(false);
@@ -72,13 +73,34 @@ export function KioskDeviceSection({ facilityId, disabled }: { facilityId: strin
     }
   }
 
-  const off = disabled || busy;
   /** 가장 최근 1대 — api 는 등록한 순서로 준다. 없으면 null(빈 줄 없이 입력 칸만). */
   const device = devices && devices.length > 0 ? devices[devices.length - 1] : null;
 
   return (
-    <div className={styles.section}>
-      <p className={styles.sectionTitle}>등록 기기</p>
+    <Dialog
+      open
+      onClose={onClose}
+      closeDisabled={busy}
+      title="현황판 기기"
+      width={720}
+      footer={
+        <>
+          <Button
+            type="button"
+            variant="primary"
+            size="sm"
+            disabled={busy || deviceName.trim() === ''}
+            onClick={() => void register()}
+          >
+            등록
+          </Button>
+          <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={onClose}>
+            닫기
+          </Button>
+        </>
+      }
+    >
+      <div className={styles.dlgBody}>
       {error ? (
         <p className={cf.fieldError} role="alert">
           {error}
@@ -86,49 +108,35 @@ export function KioskDeviceSection({ facilityId, disabled }: { facilityId: strin
       ) : null}
 
       {device ? (
-        <div style={{ marginBottom: 12 }}>
-          <Table cols={DEVICE_COLS}>
-            <TableHead>
-              <span>기기 이름</span>
-              <span>등록일시</span>
-              <span>등록한 사람</span>
-              <span />
-            </TableHead>
-            <TableRow>
-              <span className={tableCell.ellipsis}>{device.deviceName}</span>
-              <span className={styles.num}>{ymdHms(new Date(device.createdAt))}</span>
-              <span className={tableCell.ellipsis}>{device.createdByName ?? '—'}</span>
-              <span className={tableCell.center}>
-                <Button size="sm" variant="danger" style={BTN_XS} disabled={off} onClick={() => void release(device)}>
-                  해제
-                </Button>
-              </span>
-            </TableRow>
-          </Table>
-        </div>
+        <Table cols={DEVICE_COLS}>
+          <TableHead>
+            <span>기기명</span>
+            <span>등록일시</span>
+            <span>등록한 사람</span>
+            <span />
+          </TableHead>
+          <TableRow>
+            <span className={tableCell.ellipsis}>{device.deviceName}</span>
+            <span className={styles.num}>{ymdHms(new Date(device.createdAt))}</span>
+            <span className={tableCell.ellipsis}>{device.createdByName ?? '—'}</span>
+            <span className={tableCell.center}>
+              <Button size="sm" variant="danger" style={BTN_XS} disabled={busy} onClick={() => void release(device)}>
+                해제
+              </Button>
+            </span>
+          </TableRow>
+        </Table>
       ) : null}
 
-      <div style={{ display: 'flex', alignItems: 'flex-end', gap: 8 }}>
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <Field label="현황판 등록할 기기명">
-            <input
-              className={cf.input}
-              value={deviceName}
-              onChange={(e) => setDeviceName(e.target.value)}
-              disabled={off}
-            />
-          </Field>
-        </div>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          disabled={off || deviceName.trim() === ''}
-          onClick={() => void register()}
-        >
-          등록
-        </Button>
+        <Field label="현황판 등록할 기기명">
+          <input
+            className={cf.input}
+            value={deviceName}
+            onChange={(e) => setDeviceName(e.target.value)}
+            disabled={busy}
+          />
+        </Field>
       </div>
-    </div>
+    </Dialog>
   );
 }
