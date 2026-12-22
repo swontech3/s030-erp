@@ -21,12 +21,12 @@ import { FacilityError, loadKioskDevices, registerKioskDevice, removeKioskDevice
 import { Field, cf } from './ModalShell';
 import styles from './facility.module.css';
 
-/** 칸 폭 — 기기 이름 · 등록한 날 96 · 등록한 사람 · 마지막 연 시각 136 · 해제 72. */
-const DEVICE_COLS = 'minmax(96px, 1.2fr) 96px minmax(80px, 1fr) 136px 72px';
+/** 칸 폭 — 기기 이름 · 등록일시 168 = 「2026-12-22 10:43:05」 한 줄 · 등록한 사람 · 해제 72. */
+const DEVICE_COLS = 'minmax(96px, 1.2fr) 168px minmax(80px, 1fr) 72px';
 
 const pad2 = (n: number) => String(n).padStart(2, '0');
 const ymd = (d: Date) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
-const ymdHm = (d: Date) => `${ymd(d)} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+const ymdHms = (d: Date) => `${ymd(d)} ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
 
 export function KioskDeviceSection({ facilityId, disabled }: { facilityId: string; disabled: boolean }) {
   const [devices, setDevices] = useState<KioskDevice[] | null>(null);
@@ -90,16 +90,14 @@ export function KioskDeviceSection({ facilityId, disabled }: { facilityId: strin
           <Table cols={DEVICE_COLS}>
             <TableHead>
               <span>기기 이름</span>
-              <span>등록한 날</span>
+              <span>등록일시</span>
               <span>등록한 사람</span>
-              <span>마지막 연 시각</span>
               <span />
             </TableHead>
             <TableRow>
               <span className={tableCell.ellipsis}>{device.deviceName}</span>
-              <span className={styles.num}>{ymd(new Date(device.createdAt))}</span>
+              <span className={styles.num}>{ymdHms(new Date(device.createdAt))}</span>
               <span className={tableCell.ellipsis}>{device.createdByName ?? '—'}</span>
-              <span className={styles.num}>{device.lastOpenedAt ? ymdHm(new Date(device.lastOpenedAt)) : '—'}</span>
               <span className={tableCell.center}>
                 <Button size="sm" variant="danger" style={BTN_XS} disabled={off} onClick={() => void release(device)}>
                   해제
