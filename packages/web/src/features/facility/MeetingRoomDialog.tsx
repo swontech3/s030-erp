@@ -5,7 +5,7 @@
 /**
  * 회의실 등록·수정.
  *
- * ★ 칸은 레거시 `MeetingRoomGrid` 와 **같다** — 회의실명\* · 수용인원 · 30분당 요금 ·
+ * ★ 칸은 레거시 `MeetingRoomGrid` 와 **같다** — 회의실명\* · 수용인원 · 요금(30분당) ·
  *   운영시간 · 상태. 거기에 ERP 표가 가진 **최소·최대 예약시간**을 더했다(예약 화면이
  *   이미 읽는 값인데 지금까지 고칠 자리가 없었다).
  *
@@ -123,7 +123,7 @@ export function MeetingRoomDialog({ floorId, floorLabel, room, onClose, onSaved 
           {error}
         </p>
       ) : null}
-      <div className={styles.grid4}>
+      <div className={styles.grid2}>
         <Field label="회의실명">
           <input className={cf.input} value={form.name} onChange={set('name')} placeholder="회의실 A" autoFocus />
         </Field>
@@ -133,7 +133,7 @@ export function MeetingRoomDialog({ floorId, floorLabel, room, onClose, onSaved 
         <Field label="수용인원 (명)">
           <input className={cf.input} value={form.capacity} onChange={set('capacity')} inputMode="numeric" />
         </Field>
-        <Field label="30분당 요금 (원)">
+        <Field label="요금(30분당)">
           <MoneyInput value={form.halfHourFee} onChange={(v) => setForm((f) => ({ ...f, halfHourFee: v }))} />
         </Field>
         <Field label="운영 시작">

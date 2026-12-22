@@ -527,13 +527,6 @@
   gap: 12px;
 }
 
-/* ★ 2026-12-22 회의실 수정 창(erp-kiosk-one) — 창을 720 으로 넓히고 칸 여덟을 네 칸 두 줄로(창 안 상하 스크롤 없애기) */
-.grid4 {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
-}
-
 .full {
   grid-column: 1 / -1;
 }
@@ -609,7 +602,6 @@
 
   .grid2,
   .grid3,
-  .grid4,
   .defs {
     grid-template-columns: 1fr;
   }
