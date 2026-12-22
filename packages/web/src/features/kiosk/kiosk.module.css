@@ -286,6 +286,22 @@
   cursor: pointer;
 }
 
+/* 예약 부채꼴 — 띠와 같은 시간을 가운데까지 엷게 */
+.fan {
+  fill: var(--color-secondary);
+  fill-opacity: 0.28;
+  cursor: pointer;
+}
+
+/* 부채꼴 위에 얹힌 것 — 누르면 아래 부채꼴이 받는다 */
+.through,
+.tick,
+.tickMain,
+.dot,
+.num {
+  pointer-events: none;
+}
+
 .tick,
 .tickMain {
   stroke: var(--text-heading);

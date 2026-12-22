@@ -437,6 +437,13 @@ function bandPath(s: number, e: number): string {
   );
 }
 
+/** 예약 부채꼴 — 시계판 가운데부터 띠 안쪽까지. 띠와 같은 까닭으로 가운데에서 한 번 끊는다. */
+function fanPath(s: number, e: number): string {
+  const at = (m: number) => polar(m, BAND_IN).map((v) => v.toFixed(2)).join(' ');
+  const arc = `A ${BAND_IN} ${BAND_IN} 0 0 1`;
+  return `M ${C} ${C} L ${at(s)} ${arc} ${at((s + e) / 2)} ${arc} ${at(e)} Z`;
+}
+
 /** 숫자 가운데 자리 — 글자 상자의 바깥쪽 가장자리가 눈금선 안쪽 끝에 닿게 한다(두 자리 수는 옆으로 넓다). */
 function numAt(h: number): [number, number] {
   const main = h % 3 === 0;
@@ -453,7 +460,7 @@ function handPath(length: number, base: number, tip: number): string {
   return `M ${C - base} ${C} L ${C - tip} ${C - length + tip} A ${tip} ${tip} 0 0 1 ${C + tip} ${C - length + tip} L ${C + base} ${C} Z`;
 }
 
-/** 12시간 원시계 — 예약된 시간만 가장자리에 띠로 칠한다. */
+/** 12시간 원시계 — 예약된 시간만 가장자리 띠와 엷은 부채꼴로 칠한다. */
 function ClockFace({
   from,
   busy,
@@ -508,14 +515,18 @@ function ClockFace({
           <circle cx={C} cy={C} r={RIM_IN} className={styles.base} />
           <circle cx={C} cy={C} r={RIM_IN} fill="url(#kiosk-plate)" />
           <circle cx={C} cy={C} r={RIM_IN} fill="url(#kiosk-inset)" className={styles.rim} />
+          {/* 부채꼴 → 눈금 · 숫자 · 로고 → 띠 → 바늘. ★ 위에 얹는 글자 · 바늘은 누름을 받지 않는다 — 부채꼴 어디를 눌러도 풍선 글이 뜬다 */}
+          {/* ★ 흰 바탕을 먼저 깐다 — 미색 위에 바로 얹으면 아쿠아가 노란 기와 섞여 녹색으로 보인다 */}
+          {bands.map((b) => (
+            <path key={b.id} d={fanPath(b.s, b.e)} className={styles.base} />
+          ))}
           {bands.map((b) => (
             <path
               key={b.id}
-              d={bandPath(b.s, b.e)}
-              className={styles.band}
-              data-bar="1"
-              role="button"
-              aria-label={`예약 ${b.text}`}
+              d={fanPath(b.s, b.e)}
+              className={styles.fan}
+              data-fan="1"
+              aria-hidden="true"
               onClick={(ev) => {
                 ev.stopPropagation();
                 onPick(b.id);
@@ -541,14 +552,28 @@ function ClockFace({
             );
           })}
           {/* 12시 아래 상표 — 머리의 로고와 같은 파일 */}
-          <g data-brand="1">
+          <g data-brand="1" className={styles.through}>
             <image href="/brand/swonbiz-logo.png" x={170} y={101} width={13} height={20.7} />
             <text x={187} y={112} className={styles.brand}>
               S-won
             </text>
           </g>
+          {bands.map((b) => (
+            <path
+              key={b.id}
+              d={bandPath(b.s, b.e)}
+              className={styles.band}
+              data-bar="1"
+              role="button"
+              aria-label={`예약 ${b.text}`}
+              onClick={(ev) => {
+                ev.stopPropagation();
+                onPick(b.id);
+              }}
+            />
+          ))}
           {nowMin !== null ? (
-            <g data-now="1">
+            <g data-now="1" className={styles.through}>
               <path d={handPath(HOUR_R, 6.5, 2)} transform={`rotate(${hourDeg} ${C} ${C})`} className={styles.hand} data-hand="hour" />
               <path d={handPath(MINUTE_R, 4.5, 1)} transform={`rotate(${minuteDeg} ${C} ${C})`} className={styles.hand} data-hand="minute" />
               <circle cx={C} cy={C} r={PIN_R} className={styles.hand} data-pin="1" />
