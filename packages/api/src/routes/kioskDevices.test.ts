@@ -35,7 +35,11 @@ function fakeStore() {
   const deps: KioskDeviceDeps = {
     facilityExists: async (id) => id === 'fac-1',
     listDevices: async (id) => rows.filter((r) => r.facility_id === id),
-    insertDevice: async (a) => {
+    replaceDevice: async (a) => {
+      // ★ 실물(`replaceKioskDevice`)과 같다 — 그 회의실의 이전 기기를 지우고 넣는다.
+      const kept = rows.filter((r) => r.facility_id !== a.facilityId);
+      const removed = rows.length - kept.length;
+      rows.splice(0, rows.length, ...kept);
       rows.push({
         device_id: a.deviceId,
         facility_id: a.facilityId,
@@ -46,6 +50,7 @@ function fakeStore() {
         created_by_name: a.createdByName,
         last_opened_at: null,
       });
+      return removed;
     },
     deleteDevice: async (fid, did) => {
       const i = rows.findIndex((r) => r.facility_id === fid && r.device_id === did);
@@ -128,15 +133,21 @@ describe('기기 등록 → 현황판 → 해제', () => {
     expect(after.statusCode).toBe(401);
   });
 
-  it('한 회의실에 기기 여럿', async () => {
+  it('★ 회의실마다 1대 — 새로 등록하면 이전 기기는 자동 해제 · 이전 출입증은 거부 · 새 출입증은 열림', async () => {
     const store = fakeStore();
     let n = 0;
     store.deps.newToken = () => `token-${++n}-xxxxxxxxxxxxxxxx`;
     const a = await build(session('operator'), store);
     await a.inject({ method: 'POST', url: '/facility/facilities/fac-1/devices', payload: { deviceName: '하나' } });
     await a.inject({ method: 'POST', url: '/facility/facilities/fac-1/devices', payload: { deviceName: '둘' } });
+
     const list = await a.inject({ method: 'GET', url: '/facility/facilities/fac-1/devices' });
-    expect(list.json().devices.map((d: { deviceName: string }) => d.deviceName)).toEqual(['하나', '둘']);
+    expect(list.json().devices.map((d: { deviceName: string }) => d.deviceName)).toEqual(['둘']);
+
+    const oldOpen = await a.inject({ method: 'GET', url: '/kiosk/board', headers: { [KIOSK_TOKEN_HEADER]: 'token-1-xxxxxxxxxxxxxxxx' } });
+    expect(oldOpen.statusCode).toBe(401);
+    const newOpen = await a.inject({ method: 'GET', url: '/kiosk/board', headers: { [KIOSK_TOKEN_HEADER]: 'token-2-xxxxxxxxxxxxxxxx' } });
+    expect(newOpen.statusCode).toBe(200);
   });
 
   it('기기 이름이 비면 400 · 없는 회의실은 404 — 둘 다 세션을 끊지 않는다', async () => {

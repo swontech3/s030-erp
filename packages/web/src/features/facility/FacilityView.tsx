@@ -418,7 +418,7 @@ export function FacilityView() {
       {dialog?.kind === 'facility' ? (
         <MeetingRoomDialog
           floorId={dialog.floorId}
-          floorLabel={labelOfFloor(floorOf(dialog.floorId), buildings)}
+          floorLabel={placeOfFloor(floorOf(dialog.floorId), buildings)}
           room={dialog.room}
           onClose={() => setDialog(null)}
           onSaved={afterWrite}
@@ -442,6 +442,16 @@ function labelOfFloor(floor: Floor | null, buildings: readonly Building[]): stri
   if (!floor) return '';
   const b = buildings.find((x) => x.buildId === floor.buildingId);
   return b ? `${b.name} · ${floorLabel(floor)}` : floorLabel(floor);
+}
+
+/**
+ * 「우리빌딩 · 3층」 — 회의실 창 제목 옆 괄호(2026-12-22 erp-kiosk-one 대표 결정 「위치 한 번만」).
+ * ★ 층 이름 괄호를 붙이지 않는다 — 「3층 (3층)」처럼 층이 두 번 나오던 줄을 없앴다.
+ */
+function placeOfFloor(floor: Floor | null, buildings: readonly Building[]): string {
+  if (!floor) return '';
+  const b = buildings.find((x) => x.buildId === floor.buildingId);
+  return b ? `${b.name} · ${floor.floorNo}층` : `${floor.floorNo}층`;
 }
 
 // =============================================================================

@@ -29,6 +29,7 @@ import styles from './facility.module.css';
 
 interface Props {
   floorId: string;
+  /** 「우리빌딩 · 3층」 — 제목 옆 괄호에 한 번만 쓴다(`FacilityView` 의 `placeOfFloor`). */
   floorLabel: string;
   /** `null` 이면 신규다. */
   room: MeetingRoom | null;
@@ -88,8 +89,17 @@ export function MeetingRoomDialog({ floorId, floorLabel, room, onClose, onSaved 
       open
       onClose={onClose}
       closeDisabled={busy}
-      title={room ? '회의실 수정' : '회의실 등록'}
-      description={floorLabel || undefined}
+      /*
+        ★ 2026-12-22(erp-kiosk-one 대표 결정) — 위치는 제목 옆 괄호로 한 번만(「회의실 수정 (우리빌딩 · 3층)」).
+          종전 본문 첫 줄(「우리빌딩 · 3층 (3층)」 — 층이 두 번)은 없앴다. 폭은 등록 기기 줄이 좌우로 구르지 않게 720.
+      */
+      title={
+        <>
+          {room ? '회의실 수정' : '회의실 등록'}
+          {floorLabel ? <> <span className={styles.titleNote}>({floorLabel})</span></> : null}
+        </>
+      }
+      width={720}
       footer={
         <>
           <Button
@@ -113,7 +123,7 @@ export function MeetingRoomDialog({ floorId, floorLabel, room, onClose, onSaved 
           {error}
         </p>
       ) : null}
-      <div className={styles.grid2}>
+      <div className={styles.grid4}>
         <Field label="회의실명">
           <input className={cf.input} value={form.name} onChange={set('name')} placeholder="회의실 A" autoFocus />
         </Field>
@@ -148,12 +158,9 @@ export function MeetingRoomDialog({ floorId, floorLabel, room, onClose, onSaved 
               checked={form.isReservable}
               onChange={(e) => setForm((f) => ({ ...f, isReservable: e.target.checked }))}
             />{' '}
-            예약 받음
+            예약 받음 (끄면 회의실 예약 화면에서 고를 수 없습니다.)
           </label>
         </div>
-        <p className={cf.modalDesc} style={{ marginTop: 8, textAlign: 'left' }}>
-          끄면 회의실 예약 화면에서 고를 수 없습니다. 이미 잡힌 예약은 그대로 남습니다.
-        </p>
         {blocked ? (
           <p className={styles.blocked} role="status">
             {blocked}

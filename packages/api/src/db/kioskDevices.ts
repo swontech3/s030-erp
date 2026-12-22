@@ -38,7 +38,13 @@ export async function listKioskDevices(client: ScopedClient, facilityId: string)
   return rows;
 }
 
-export async function insertKioskDevice(
+/**
+ * 등록 — ★ 회의실마다 1대(대표 결정 2026-12-22 erp-kiosk-one). 그 회의실의 이전 기기를 지우고 새 기기를 넣는다.
+ * 지워진 기기의 출입증은 다음 요청부터 못 쓴다(`erp_kiosk_open` 이 해시로 찾지 못한다).
+ * ★ 부르는 쪽이 한 트랜잭션(`withCompanyScope`) 안에서 부른다 — 지우기와 넣기가 함께 되거나 함께 안 된다.
+ * 돌려주는 값 = 해제된 이전 기기 수.
+ */
+export async function replaceKioskDevice(
   client: ScopedClient,
   args: {
     deviceId: string;
@@ -48,7 +54,8 @@ export async function insertKioskDevice(
     createdBy: string;
     createdByName: string | null;
   },
-): Promise<void> {
+): Promise<number> {
+  const removed = await deleteKioskDevicesOfFacility(client, args.facilityId);
   await q(
     client,
     `INSERT INTO public.tb_s080_kiosk_devices
@@ -56,6 +63,7 @@ export async function insertKioskDevice(
      VALUES ($1, $2, $3, $4, $5, $6)`,
     [args.deviceId, args.facilityId, args.deviceName, args.tokenHash, args.createdBy, args.createdByName],
   );
+  return removed;
 }
 
 /** 해제 — 행을 지운다. 그 출입증은 다음 요청부터 못 쓴다. ★ 회의실까지 맞아야 지운다. */
