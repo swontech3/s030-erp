@@ -358,52 +358,72 @@
   font-weight: 700;
 }
 
-/* ── 건물 한눈에 보기 (2026-12-22) ──────────────────────────────────────── */
+/* ── 건물 한눈에 보기 — 카드 네 장 (2026-12-22) ─────────────────────────── */
 
 /*
- * 기본 정보 → 층별 현황(층 탭 · 층 정보 · 호실 · 회의실)이 한 칸 안에서 **함께** 구른다.
- * ★ 안쪽의 표 · 카드(`.tableWrap` · `.roomCards`)는 여기서 따로 구르지 않는다. 표 머리말(sticky)은 이 칸 위에 붙는다.
+ * 건물 · 층별 현황 · 호실관리 · 회의실관리 카드가 이 칸 안에서 **함께** 구른다.
+ * ★ 안쪽의 표 · 회의실 카드(`.tableWrap` · `.roomCards`)는 여기서 따로 구르지 않는다. 표 머리말(sticky)은 이 칸 위에 붙는다.
+ * ★ 스크롤 막대(6px)는 카드 오른쪽 바깥(본문 여백)에 둔다 — 막대가 있든 없든 카드 폭이 같다.
  */
-.overview {
+.sections {
   flex: 1;
+  min-width: 0;
   min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
   overflow-y: auto;
   overscroll-behavior: contain;
-  margin: 0 -20px -20px;
-  padding: 0 20px 20px;
+  scrollbar-gutter: stable;
+  margin-right: -12px;
+  padding-right: 6px;
 }
 
-.overview::-webkit-scrollbar {
+.sections > * {
+  flex: 0 0 auto;
+}
+
+.sections::-webkit-scrollbar {
   width: 6px;
 }
 
-.overview::-webkit-scrollbar-thumb {
+.sections::-webkit-scrollbar-thumb {
   background: var(--border);
   border-radius: 3px;
 }
 
-.overview:hover::-webkit-scrollbar-thumb {
+.sections:hover::-webkit-scrollbar-thumb {
   background: var(--text-caption);
 }
 
-.overview .tableWrap {
-  overflow: visible;
-  margin: 0 -20px;
+/* 카드 — `.panel` 과 같은 바탕 · 테두리 · 모서리 · 여백. ★ clip 이라 표 머리말(sticky)이 안 끊긴다(hidden 은 끊는다) */
+.sectionCard {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 20px;
+  overflow: clip;
 }
 
-.overview .roomCards {
+.lastSection {
+  min-height: 100%;
+}
+
+.sections .tableWrap {
+  overflow: visible;
+  margin: 0 -20px -20px;
+}
+
+.sections .roomCards {
   overflow: visible;
   margin: 0;
   padding: 0;
 }
 
-/* 묶음 제목 「기본 정보」 · 「층별 현황」 */
-.groupTitle {
-  margin-bottom: 12px;
-}
-
-.infoTable + .groupTitle {
-  margin-top: 28px;
+.noFloor {
+  margin: 12px 0 0;
+  font-size: var(--text-body-size);
+  color: var(--text-muted);
 }
 
 /* 층 탭 — 청구 · 수납 탭과 같은 모양(`billing.module.css` .tabs/.tab/.tabOn) */
@@ -411,6 +431,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 0 24px;
+  margin-bottom: 16px;
   border-bottom: 1px solid var(--border);
 }
 
@@ -443,20 +464,6 @@
   bottom: -1px;
   height: 2px;
   background: var(--color-primary);
-}
-
-.floorBody {
-  padding-top: 16px;
-}
-
-/* 층 안의 제목(층 이름 · 호실관리 · 회의실관리)은 묶음 제목보다 한 단계 작게 */
-.floorBody .panelTitle {
-  font-size: var(--fs-md);
-}
-
-/* 호실 · 회의실 */
-.floorPart {
-  margin-top: 28px;
 }
 
 /* ── 정보 표(건물 · 층 기본 정보) ─────────────────────────────────────────── */
@@ -859,7 +866,7 @@
     width: auto;
   }
 
-  .overview,
+  .sections,
   .infoTable,
   .tableWrap,
   .roomCards {
