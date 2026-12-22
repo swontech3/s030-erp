@@ -11,6 +11,7 @@
  *   12시 전에는 오전 예약, 12시부터는 오후 예약을 칠하고 저절로 바뀐다. 머리 · QR 은 그대로다.
  *   오전에만 오른쪽(QR 위)에 「오후 예약」 시간 목록이 있다.
  *   운영 시간은 이 화면에서 다루지 않는다(글자도, 어둡게 하기도 없다 — 늘 같은 밝기).
+ *   같은 날 시계판을 미색 · 엷은 아쿠아 테로 바꾸고 문구는 왼쪽 위, 「오전」/「오후」는 시계 아래로 옮겼다.
  *
  * =============================================================================
  * ★★★ 보여 주는 것은 **시각과 「예약됨」뿐이다**
@@ -93,7 +94,7 @@ export function KioskBoard({ qrSvg, qrUrl }: Props) {
   const [fade, setFade] = useState(false);
   const [dev, setDev] = useState<string | null>(null);
   const [scale, setScale] = useState(1);
-  /** 누른 예약 띠(`시작-끝`) — 풍선 글로 시간을 보인다. */
+  /** 누른 예약 부채꼴(`시작-끝`) — 풍선 글로 시간을 보인다. */
   const [picked, setPicked] = useState<string | null>(null);
 
   const stamp = useRef('');
@@ -164,8 +165,14 @@ export function KioskBoard({ qrSvg, qrUrl }: Props) {
 
   /* ── 시계 1초 ──────────────────────────────────────────────────────────── */
   useEffect(() => {
-    const timer = setInterval(() => setTick(Date.now()), TICK_MS);
-    return () => clearInterval(timer);
+    // ★ 초를 보여 주므로 초가 바뀌는 순간에 맞춘다 — setInterval 은 조금씩 밀려 가끔 한 초를 건너뛴다
+    let timer: ReturnType<typeof setTimeout>;
+    const next = () => {
+      setTick(Date.now());
+      timer = setTimeout(next, TICK_MS - (Date.now() % TICK_MS));
+    };
+    timer = setTimeout(next, TICK_MS - (Date.now() % TICK_MS));
+    return () => clearTimeout(timer);
   }, []);
 
   /* ── 화면 꺼짐 방지 — 해제되면 5초 후, 실패하면 10초 후 재시도(§7) ────── */
@@ -262,14 +269,14 @@ export function KioskBoard({ qrSvg, qrUrl }: Props) {
     );
   }
 
-  /* ── 시계 위 한 줄 ─────────────────────────────────────────────────────── */
+  /* ── 왼쪽 위 한 줄 ─────────────────────────────────────────────────────── */
   let main = '지금 비어 있음';
   if (stale) main = '현황을 확인할 수 없습니다';
   else if (!room || dayOver) main = '불러오는 중';
   else if (live) main = `사용 중 · ${live.endTime}까지`;
   const isLive = !stale && live !== null;
 
-  /* ★ 2026-12-20 「12월 20일(일)」 — 시계 왼쪽에 붙는다. 시각은 시계(HH:MM)가 1분마다 바꾼다 */
+  /* ★ 2026-12-20 「12월 20일(일)」 — 시계 왼쪽에 붙는다. 시각(HH:MM:SS)은 1초마다 바뀐다 */
   const dayLabel = board ? `${at.getMonth() + 1}월 ${at.getDate()}일(${WEEKDAY_SHORT[at.getDay()]})` : '';
 
   const onTap = () => {
@@ -289,7 +296,7 @@ export function KioskBoard({ qrSvg, qrUrl }: Props) {
   };
 
   return (
-    /* ★ 예약 띠 밖을 누르면 풍선 글을 닫는다(띠는 누름을 여기까지 올리지 않는다) */
+    /* ★ 예약 부채꼴 밖을 누르면 풍선 글을 닫는다(부채꼴은 누름을 여기까지 올리지 않는다) */
     <div className={styles.stage} onClick={() => setPicked(null)}>
       <div className={styles.board} style={{ '--k-scale': scale } as React.CSSProperties}>
         {dev ? (
@@ -320,26 +327,32 @@ export function KioskBoard({ qrSvg, qrUrl }: Props) {
                 {room?.name ?? ''}
               </div>
             </div>
-            {/* ★ 2026-12-20 날짜 · 요일을 왼쪽(회의실 이름 아래)에서 오른쪽 시계 앞으로 옮겼다 — 「12월 20일(일) 22:50」 */}
+            {/* ★ 2026-12-20 날짜 · 요일을 왼쪽(회의실 이름 아래)에서 오른쪽 시계 앞으로 옮겼다 — 「12월 20일(일) 22:50:08」 */}
             <div className={styles.headRight}>
               <span className={styles.date} data-date="1">
                 {dayLabel}
               </span>
               <span className={styles.clock} data-clock="1">
-                {fmt(nowMin)}
+                {fmt(nowMin)}:{pad2(at.getSeconds())}
               </span>
             </div>
           </div>
 
-          <p className={`${styles.headline}${isLive ? ` ${styles.isLive}` : ''}`} data-banner-main="1">
-            {main}
-          </p>
+          <div className={styles.topRow}>
+            <p className={`${styles.headline}${isLive ? ` ${styles.isLive}` : ''}`} data-banner-main="1">
+              {main}
+            </p>
+            <div className={styles.legend} data-legend="1">
+              <span className={styles.legendMark} />
+              예약된 시간
+            </div>
+          </div>
 
           <div className={`${styles.body}${stale ? ` ${styles.isStale}` : ''}`}>
+            <ClockFace from={half} busy={busy} nowMin={room ? nowMin : null} pickedId={picked} onPick={setPicked} />
             <p className={styles.half} data-half="1">
               {room ? (half === 0 ? '오전' : '오후') : ''}
             </p>
-            <ClockFace from={half} busy={busy} nowMin={room ? nowMin : null} pickedId={picked} onPick={setPicked} />
 
             {showLater ? (
               <div className={`${styles.later}${offline ? ` ${styles.laterTight}` : ''}`} data-later="1">
@@ -376,12 +389,24 @@ export function KioskBoard({ qrSvg, qrUrl }: Props) {
 
 /* ── 원시계 — 400×400 으로 그리고 칸 높이에 맞춰 늘린다 ─────────────────── */
 const C = 200;
-const FACE_R = 198;
-const BAND_OUT = 194;
-const BAND_IN = 160;
-/** 바늘 길이 — 시침은 숫자 안쪽까지, 분침은 띠 바로 안쪽까지. */
+/** 바깥에서 안으로 — 테두리 · 눈금 · 숫자 · 바늘. 예약 부채꼴은 가운데부터 눈금 바깥 끝까지다. */
+const RIM_OUT = 199;
+const RIM_IN = 185;
+/** 풍선 글이 가리키는 자리 — 눈금과 테두리 사이. */
+const TIP_R = 168;
+const TICK_OUT = 151;
+const FAN_R = TICK_OUT;
+/** 눈금 안쪽 끝 — 12 · 3 · 6 · 9 는 굵고 길게. */
+const TICK_IN_MAIN = 137;
+const TICK_IN = 140;
+/** 숫자와 눈금선 사이. */
+const NUM_GAP = 3;
+const NUM_MAIN = 30;
+const NUM = 24;
+/** 바늘 길이 — 시침은 숫자 안쪽까지, 분침은 눈금 바깥 끝까지. */
 const HOUR_R = 92;
-const MINUTE_R = BAND_IN - 10;
+const MINUTE_R = 150;
+const PIN_R = 10;
 
 /** 분(그 시계의 0시부터) · 반지름 → 좌표. 12시 자리에서 시계 방향. */
 function polar(min: number, radius: number): [number, number] {
@@ -389,19 +414,30 @@ function polar(min: number, radius: number): [number, number] {
   return [C + radius * Math.sin(a), C - radius * Math.cos(a)];
 }
 
-/** 예약 띠 조각. ★ 가운데에서 한 번 끊어 그린다 — 12시간을 꽉 채우면 시작과 끝이 같은 점이라 호 하나로는 안 그려진다. */
-function bandPath(s: number, e: number): string {
-  const at = (m: number, radius: number) => polar(m, radius).map((v) => v.toFixed(2)).join(' ');
-  const mid = (s + e) / 2;
-  const out = `A ${BAND_OUT} ${BAND_OUT} 0 0 1`;
-  const back = `A ${BAND_IN} ${BAND_IN} 0 0 0`;
-  return (
-    `M ${at(s, BAND_OUT)} ${out} ${at(mid, BAND_OUT)} ${out} ${at(e, BAND_OUT)} ` +
-    `L ${at(e, BAND_IN)} ${back} ${at(mid, BAND_IN)} ${back} ${at(s, BAND_IN)} Z`
-  );
+/** 예약 부채꼴 — 시계판 가운데부터 눈금 바깥 끝까지(테두리와의 사이는 칠하지 않는다). ★ 가운데에서 한 번 끊어 그린다 — 긴 예약은 호 하나로는 방향이 뒤집힌다. */
+function fanPath(s: number, e: number): string {
+  const at = (m: number) => polar(m, FAN_R).map((v) => v.toFixed(2)).join(' ');
+  const arc = `A ${FAN_R} ${FAN_R} 0 0 1`;
+  return `M ${C} ${C} L ${at(s)} ${arc} ${at((s + e) / 2)} ${arc} ${at(e)} Z`;
 }
 
-/** 12시간 원시계 — 예약된 시간만 가장자리에 띠로 칠한다. */
+/** 숫자 가운데 자리 — 글자 상자의 바깥쪽 가장자리가 눈금선 안쪽 끝에 닿게 한다(두 자리 수는 옆으로 넓다). */
+function numAt(h: number): [number, number] {
+  const main = h % 3 === 0;
+  const size = main ? NUM_MAIN : NUM;
+  const halfW = String(h).length * size * 0.3;
+  const halfH = size * 0.36;
+  const a = (h / 12) * 2 * Math.PI;
+  const reach = Math.min(halfW / Math.abs(Math.sin(a)), halfH / Math.abs(Math.cos(a)));
+  return polar((h % 12) * 60, (main ? TICK_IN_MAIN : TICK_IN) - NUM_GAP - reach);
+}
+
+/** 끝이 가늘어지는 바늘 — 12시를 가리키게 그리고 돌린다. `base` · `tip` = 폭의 반. */
+function handPath(length: number, base: number, tip: number): string {
+  return `M ${C - base} ${C} L ${C - tip} ${C - length + tip} A ${tip} ${tip} 0 0 1 ${C + tip} ${C - length + tip} L ${C + base} ${C} Z`;
+}
+
+/** 12시간 원시계 — 예약된 시간만 엷은 부채꼴로 칠한다. */
 function ClockFace({
   from,
   busy,
@@ -424,22 +460,49 @@ function ClockFace({
     return e > s ? [{ id: `${b.startTime}-${b.endTime}`, s, e, text: `${b.startTime} ~ ${b.endTime}` }] : [];
   });
   const picked = bands.find((b) => b.id === pickedId) ?? null;
-  const tip = picked ? polar((picked.s + picked.e) / 2, (BAND_OUT + BAND_IN) / 2) : null;
-  /* 시침은 12시간에 한 바퀴 · 분침은 한 시간에 한 바퀴. ★ 둘 다 띠 안쪽에서 끝나 예약을 가리지 않는다 */
-  const hourHand = nowMin === null ? null : polar(nowMin - from, HOUR_R);
-  const minuteHand = nowMin === null ? null : polar((nowMin % 60) * 12, MINUTE_R);
+  const tip = picked ? polar((picked.s + picked.e) / 2, TIP_R) : null;
+  /* 시침은 12시간에 한 바퀴 · 분침은 한 시간에 한 바퀴 */
+  const hourDeg = nowMin === null ? 0 : (nowMin - from) / 2;
+  const minuteDeg = nowMin === null ? 0 : (nowMin % 60) * 6;
 
   return (
     <div className={styles.dialBox}>
       <div className={styles.dial} data-dial="1">
         <svg viewBox="0 0 400 400" className={styles.face}>
-          <circle cx={C} cy={C} r={FACE_R} className={styles.plate} />
+          <defs>
+            <radialGradient id="kiosk-plate">
+              <stop offset="0" className={styles.plateMid} />
+              <stop offset="1" className={styles.plateEdge} />
+            </radialGradient>
+            {/* 안쪽 그림자 — 가운데를 조금 내려 위쪽이 더 짙다(빛이 위에서 온다) */}
+            <radialGradient id="kiosk-inset" cx="0.5" cy="0.52" r="0.52">
+              <stop offset="0.86" className={styles.insetNone} />
+              <stop offset="1" className={styles.insetEdge} />
+            </radialGradient>
+            <linearGradient id="kiosk-rim" x1="0.15" y1="0" x2="0.85" y2="1">
+              <stop offset="0" className={styles.rimLight} />
+              <stop offset="0.5" className={styles.rimMid} />
+              <stop offset="0.75" className={styles.rimDeep} />
+              <stop offset="1" className={styles.rimMid} />
+            </linearGradient>
+          </defs>
+          {/* 테두리 → 시계판 → 안쪽 그림자. 엷은 색은 모두 흰 바탕 위에 토큰 색을 옅게 얹은 것이다 */}
+          <circle cx={C} cy={C} r={RIM_OUT} className={styles.base} />
+          <circle cx={C} cy={C} r={RIM_OUT} fill="url(#kiosk-rim)" className={styles.rim} data-rim="1" />
+          <circle cx={C} cy={C} r={RIM_IN} className={styles.base} />
+          <circle cx={C} cy={C} r={RIM_IN} fill="url(#kiosk-plate)" />
+          <circle cx={C} cy={C} r={RIM_IN} fill="url(#kiosk-inset)" className={styles.rim} />
+          {/* 부채꼴 → 눈금 · 숫자 · 로고 → 바늘. ★ 위에 얹는 글자 · 바늘은 누름을 받지 않는다 — 부채꼴 어디를 눌러도 풍선 글이 뜬다 */}
+          {/* ★ 흰 바탕을 먼저 깐다 — 미색 위에 바로 얹으면 아쿠아가 노란 기와 섞여 녹색으로 보인다 */}
+          {bands.map((b) => (
+            <path key={b.id} d={fanPath(b.s, b.e)} className={styles.base} />
+          ))}
           {bands.map((b) => (
             <path
               key={b.id}
-              d={bandPath(b.s, b.e)}
-              className={styles.band}
-              data-bar="1"
+              d={fanPath(b.s, b.e)}
+              className={styles.fan}
+              data-fan="1"
               role="button"
               aria-label={`예약 ${b.text}`}
               onClick={(ev) => {
@@ -448,30 +511,42 @@ function ClockFace({
               }}
             />
           ))}
-          {Array.from({ length: 12 }, (_, h) => {
-            const [x1, y1] = polar(h * 60, BAND_IN - 4);
-            const [x2, y2] = polar(h * 60, BAND_IN - (h % 3 === 0 ? 20 : 14));
-            return <line key={h} x1={x1} y1={y1} x2={x2} y2={y2} className={styles.tick} />;
+          {Array.from({ length: 60 }, (_, i) => {
+            if (i % 5 !== 0) {
+              const [x, y] = polar(i * 12, TICK_OUT - 1);
+              return <circle key={i} cx={x} cy={y} r={1} className={styles.dot} />;
+            }
+            const main = i % 15 === 0;
+            const [x1, y1] = polar(i * 12, TICK_OUT);
+            const [x2, y2] = polar(i * 12, main ? TICK_IN_MAIN : TICK_IN);
+            return <line key={i} x1={x1} y1={y1} x2={x2} y2={y2} className={main ? styles.tickMain : styles.tick} />;
           })}
           {Array.from({ length: 12 }, (_, i) => i + 1).map((h) => {
-            const [x, y] = polar((h % 12) * 60, 120);
+            const [x, y] = numAt(h);
             return (
-              <text key={h} x={x} y={y} className={styles.num}>
+              <text key={h} x={x} y={y} fontSize={h % 3 === 0 ? NUM_MAIN : NUM} className={styles.num} data-num={h}>
                 {h}
               </text>
             );
           })}
-          {hourHand && minuteHand ? (
-            <g data-now="1">
-              <line x1={C} y1={C} x2={hourHand[0]} y2={hourHand[1]} className={styles.hourHand} data-hand="hour" />
-              <line x1={C} y1={C} x2={minuteHand[0]} y2={minuteHand[1]} className={styles.minuteHand} data-hand="minute" />
-              <circle cx={C} cy={C} r={9} className={styles.pin} />
+          {/* 12시 아래 상표 — 머리의 로고와 같은 파일 */}
+          <g data-brand="1" className={styles.through}>
+            <image href="/brand/swonbiz-logo.png" x={170} y={101} width={13} height={20.7} />
+            <text x={187} y={112} className={styles.brand}>
+              S-won
+            </text>
+          </g>
+          {nowMin !== null ? (
+            <g data-now="1" className={styles.through}>
+              <path d={handPath(HOUR_R, 6.5, 2)} transform={`rotate(${hourDeg} ${C} ${C})`} className={styles.hand} data-hand="hour" />
+              <path d={handPath(MINUTE_R, 4.5, 1)} transform={`rotate(${minuteDeg} ${C} ${C})`} className={styles.hand} data-hand="minute" />
+              <circle cx={C} cy={C} r={PIN_R} className={styles.hand} data-pin="1" />
             </g>
           ) : null}
         </svg>
         {picked && tip ? (
           <div
-            /* 위쪽 띠는 아래로 띄운다 — 위로 띄우면 시계 위 큰 글자를 가린다 */
+            /* 위쪽 예약은 아래로 띄운다 — 위로 띄우면 시계 위 문구를 가릴 수 있다 */
             className={`${styles.tip}${tip[1] < C / 2 ? ` ${styles.tipBelow}` : ''}`}
             data-tip="1"
             style={{ left: `${tip[0] / 4}%`, top: `${tip[1] / 4}%` }}
