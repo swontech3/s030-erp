@@ -161,7 +161,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* ── 시계 위 가운데 큰 글자 한 줄 (2026-12-22 · 배너 자리) ── */
+/* ── 왼쪽 위 큰 글자 한 줄 — 회의실 이름 아래 (2026-12-22) ── */
 .headline {
   flex: 0 0 auto;
   margin: 0;
@@ -169,7 +169,7 @@
   font-weight: 800;
   line-height: 1.1;
   letter-spacing: -0.02em;
-  text-align: center;
+  text-align: left;
   color: var(--text-heading);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
@@ -198,7 +198,7 @@
 
 /* ── 원시계 하나 — 남는 높이가 곧 지름이다 (2026-12-22) ── */
 
-/* 지금 칠하는 쪽 — 「오전」 / 「오후」 */
+/* 지금 칠하는 쪽 — 「오전」 / 「오후」. 시계 바로 아래 가운데 */
 .half {
   flex: 0 0 auto;
   height: 36px;
@@ -229,10 +229,53 @@
   height: 100%;
 }
 
-.plate {
+/* 엷은 색을 얹는 흰 바탕 */
+.base {
   fill: var(--surface);
-  stroke: var(--border);
-  stroke-width: 2;
+}
+
+/* 시계판 — 미색. 가운데가 살짝 밝다 */
+.plateMid {
+  stop-color: var(--amber-100);
+  stop-opacity: 0.18;
+}
+
+.plateEdge {
+  stop-color: var(--amber-100);
+  stop-opacity: 0.55;
+}
+
+/* 안쪽 그림자 — 오목해 보이게 */
+.insetNone {
+  stop-color: var(--slate-950);
+  stop-opacity: 0;
+}
+
+.insetEdge {
+  stop-color: var(--slate-950);
+  stop-opacity: 0.16;
+}
+
+/* 테두리 — 엷은 아쿠아. 왼쪽 위에서 빛을 받는다 */
+.rimLight {
+  stop-color: var(--color-secondary);
+  stop-opacity: 0.18;
+}
+
+.rimMid {
+  stop-color: var(--color-secondary);
+  stop-opacity: 0.42;
+}
+
+.rimDeep {
+  stop-color: var(--color-secondary);
+  stop-opacity: 0.62;
+}
+
+.rim {
+  stroke: var(--color-secondary);
+  stroke-width: 1;
+  stroke-opacity: 0.6;
 }
 
 /* 예약 띠 — 바탕색 테두리가 붙어 있는 예약 사이를 가른다 */
@@ -243,35 +286,39 @@
   cursor: pointer;
 }
 
+.tick,
+.tickMain {
+  stroke: var(--text-heading);
+}
+
 .tick {
-  stroke: var(--text-muted);
-  stroke-width: 3;
-  stroke-linecap: round;
+  stroke-width: 1.8;
+}
+
+.tickMain {
+  stroke-width: 5;
+}
+
+.dot {
+  fill: var(--text-muted);
 }
 
 .num {
-  font-size: 26px;
   font-weight: 700;
   fill: var(--text-heading);
   text-anchor: middle;
   dominant-baseline: central;
 }
 
-.hourHand,
-.minuteHand {
-  stroke: var(--text-heading);
-  stroke-linecap: round;
+/* 12시 아래 「S-won」 */
+.brand {
+  font-size: 16px;
+  font-weight: 700;
+  fill: var(--text-heading);
+  dominant-baseline: central;
 }
 
-.hourHand {
-  stroke-width: 11;
-}
-
-.minuteHand {
-  stroke-width: 5;
-}
-
-.pin {
+.hand {
   fill: var(--text-heading);
 }
 
