@@ -84,7 +84,7 @@ type Dialog =
   | { kind: 'floor'; buildingId: string; floor: Floor | null }
   | { kind: 'space'; floorId: string; space: Space | null }
   | { kind: 'facility'; floorId: string; room: MeetingRoom | null }
-  | { kind: 'kiosk'; facilityId: string }
+  | { kind: 'kiosk'; facilityId: string; roomName: string }
   | { kind: 'delete'; what: DeleteKind; label: string; blocked: string | null; run: () => Promise<void> };
 
 export function FacilityView() {
@@ -377,7 +377,7 @@ export function FacilityView() {
             busy={leafBusy}
             onAdd={(floorId) => setDialog({ kind: 'facility', floorId, room: null })}
             onEdit={(r) => setDialog({ kind: 'facility', floorId: r.floorId ?? '', room: r })}
-            onKiosk={(r) => setDialog({ kind: 'kiosk', facilityId: r.facilityId })}
+            onKiosk={(r) => setDialog({ kind: 'kiosk', facilityId: r.facilityId, roomName: r.name })}
             onDelete={(r) =>
               setDialog({
                 kind: 'delete',
@@ -428,7 +428,7 @@ export function FacilityView() {
         />
       ) : null}
       {dialog?.kind === 'kiosk' ? (
-        <KioskDeviceDialog facilityId={dialog.facilityId} onClose={() => setDialog(null)} />
+        <KioskDeviceDialog facilityId={dialog.facilityId} roomName={dialog.roomName} onClose={() => setDialog(null)} />
       ) : null}
       {dialog?.kind === 'delete' ? (
         <DeleteFacilityDialog

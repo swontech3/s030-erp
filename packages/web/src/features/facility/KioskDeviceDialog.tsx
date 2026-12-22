@@ -1,5 +1,7 @@
 'use client';
 
+/** @screen s030100010p6 현황판 기기 · 010 기준설정 */
+
 /**
  * 「현황판 기기」 창 — 회의실 카드의 [현황판] 이 연다 (052 · ERP 방 2026-12-19 erp-kiosk-device).
  * ★ 2026-12-22 — 회의실 수정 창 안의 「등록 기기」 구역을 따로 창으로 옮겼다. 등록 · 해제 동작은 그대로다.
@@ -29,7 +31,14 @@ const pad2 = (n: number) => String(n).padStart(2, '0');
 const ymd = (d: Date) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
 const ymdHms = (d: Date) => `${ymd(d)} ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
 
-export function KioskDeviceDialog({ facilityId, onClose }: { facilityId: string; onClose: () => void }) {
+interface Props {
+  facilityId: string;
+  /** 제목 옆 괄호 — 「현황판 기기 (회의실 A)」 */
+  roomName: string;
+  onClose: () => void;
+}
+
+export function KioskDeviceDialog({ facilityId, roomName, onClose }: Props) {
   const [devices, setDevices] = useState<KioskDevice[] | null>(null);
   const [deviceName, setDeviceName] = useState('');
   const [busy, setBusy] = useState(false);
@@ -81,7 +90,11 @@ export function KioskDeviceDialog({ facilityId, onClose }: { facilityId: string;
       open
       onClose={onClose}
       closeDisabled={busy}
-      title="현황판 기기"
+      title={
+        <>
+          현황판 기기 <span className={styles.titleNote}>({roomName})</span>
+        </>
+      }
       width={720}
       footer={
         <>
