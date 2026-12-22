@@ -14,8 +14,8 @@
  *    「06:00~24:00」을 다시 쪼개야 한다 — 쪼개는 코드가 틀리면 예약이 안 되는 회의실이
  *    생긴다. `type="time"` 둘이면 브라우저가 모양을 지킨다.
  *
- * ★ 2026-12-19(052 · erp-kiosk-device) — 「회의실 번호」 칸(필수 · 전체 회의실 안에서 중복 불가 — 서버가 막는다)과,
- *   수정(상세)일 때 「등록 기기」 구역(`KioskDeviceSection`)을 더했다. 052 전 회의실은 번호가 비어 있어 넣어야 저장된다.
+ * ★ 2026-12-19(052 · erp-kiosk-device) — 「회의실 번호」 칸(필수 · 전체 회의실 안에서 중복 불가 — 서버가 막는다)을
+ *   더했다. 현황판 기기 등록은 2026-12-22 따로 창(`KioskDeviceDialog` · 카드의 [현황판])으로 옮겼다. 052 전 회의실은 번호가 비어 있어 넣어야 저장된다.
  *
  * ★ `facility_type` 칸이 없다 — 이 화면이 다루는 것은 회의실이고 서버가 `'MEETING'` 으로
  *   넣는다(`db/facility.ts`). 다른 종류가 생기면 그때 칸을 만든다.
@@ -24,7 +24,6 @@ import { useState } from 'react';
 import { FacilityError, meetingRoomBlockReason, saveMeetingRoom, type MeetingRoom } from './facility-model';
 import { Button, Dialog } from '@/components/ds';
 import { Field, MoneyInput, cf, moneyValue } from './ModalShell';
-import { KioskDeviceSection } from './KioskDeviceSection';
 import styles from './facility.module.css';
 
 interface Props {
@@ -91,7 +90,7 @@ export function MeetingRoomDialog({ floorId, floorLabel, room, onClose, onSaved 
       closeDisabled={busy}
       /*
         ★ 2026-12-22(erp-kiosk-one 대표 결정) — 위치는 제목 옆 괄호로 한 번만(「회의실 수정 (우리빌딩 · 3층)」).
-          종전 본문 첫 줄(「우리빌딩 · 3층 (3층)」 — 층이 두 번)은 없앴다. 폭은 등록 기기 줄이 좌우로 구르지 않게 720.
+          종전 본문 첫 줄(「우리빌딩 · 3층 (3층)」 — 층이 두 번)은 없앴다.
       */
       title={
         <>
@@ -167,8 +166,6 @@ export function MeetingRoomDialog({ floorId, floorLabel, room, onClose, onSaved 
           </p>
         ) : null}
       </div>
-
-      {room ? <KioskDeviceSection facilityId={room.facilityId} disabled={busy} /> : null}
       </div>
     </Dialog>
   );
