@@ -606,19 +606,6 @@ function FloorPanel({
 const SPACE_COLS =
   'minmax(80px, 1.2fr) minmax(72px, 1fr) minmax(64px, 0.8fr) 72px minmax(88px, 1fr) minmax(88px, 1fr) 88px 72px';
 
-/**
- * 회의실 표 칸 최소 폭 — ★ 2026-12-22 가장 긴 글자(머리글 · 내용) 폭 + 좌우 8px 씩, 4px 단위로 올림. 회의실명은 120(넘치면 …).
- *   수용인원 64 = 머리글 45 · 요금 92 = 「₩000,000」 72.8 · 운영시간 116 = 「00:00 ~ 23:59」 96.5 ·
- *   예약 80 = 「받지 않음」 뱃지 62 · 걸린 예약 68 = 「999건」 뱃지 50.3 · 삭제 64 = 단추 44.2.
- */
-const ROOM_MIN = [120, 64, 92, 116, 80, 68, 64];
-/** 최소 폭 합 + 칸 사이 12px × 6(공통 Table 의 column-gap). */
-const ROOM_FIXED = ROOM_MIN.reduce((a, b) => a + b, 0) + 12 * (ROOM_MIN.length - 1);
-/** ★ 남는 폭을 일곱 칸에 똑같이 나눠 더한다(1fr 은 칸 폭 자체를 같게 만들어 쓰지 않는다). 모자라면 최소 폭. */
-const ROOM_COLS = ROOM_MIN.map(
-  (w) => `max(${w}px, calc(${w}px + (100% - ${ROOM_FIXED}px) / ${ROOM_MIN.length}))`,
-).join(' ');
-
 function SpacePanel({
   floor,
   codes,
@@ -828,72 +815,68 @@ function MeetingRoomPanel({
     <>
       {/* ★ 받아 오는 동안 칸 맨 위에 막대(공통 로딩바 · 2026-11-15) */}
       {busy ? <LoadingBar /> : null}
-      {/*
-        ★ 2026-11-25 센터·기준관리 일관성 — [회의실 추가] 는 표 위 왼쪽 단추 줄(보통 단추)로 옮겼다.
-          검색 줄이 없어 「n개」는 제목 아래 그대로 둔다.
-      */}
+      {/* ★ 2026-12-22 — 층은 한 번만(「3층 · 1개」 · 회의실 창 제목의 `placeOfFloor` 와 같다). 추가는 맨 끝 점선 카드가 연다 */}
       <div className={styles.panelHead}>
         <div>
           <h2 className={styles.panelTitle}>회의실관리</h2>
           <p className={styles.panelSub}>
-            {floorLabel(floor)}
+            {floor.floorNo}층
             {busy ? null : ` · ${rooms.length}개`}
           </p>
         </div>
       </div>
 
-      <div className={styles.listBar}>
-        <Button size="sm" variant="ghost" onClick={() => onAdd(floor.floorId)}>
-          <Icon name="plus" size={16} />
-          회의실 추가
-        </Button>
-      </div>
-
-      {busy ? null : rooms.length === 0 ? (
-        <PanelEmpty icon="door-open" lead="등록된 회의실이 없습니다" sub="[회의실 추가] 로 만들어 주세요" />
-      ) : (
-        <div className={styles.tableWrap}>
-          {/* ★ 2026-11-25 센터·기준관리 일관성 — 공통 표(Table · 머리글 아쿠아). 칸 폭은 ROOM_COLS 주석 */}
-          <Table cols={ROOM_COLS}>
-            <TableHead sticky>
-              <span>회의실명</span>
-              <span className={tableCell.right}>수용인원</span>
-              <span className={tableCell.right}>요금(30분당)</span>
-              <span>운영시간</span>
-              <span className={tableCell.center}>예약</span>
-              <span className={tableCell.center}>걸린 예약</span>
-              <span />
-            </TableHead>
-            {rooms.map((r) => (
-              <TableRow key={r.facilityId} muted={!r.isReservable}>
-                <span className={tableCell.ellipsis}>
-                  <button type="button" className={styles.rowBtn} title={r.name} onClick={() => onEdit(r)}>
-                    {r.name}
-                  </button>
+      {/*
+        ★ 2026-12-22 표 → 카드(한 줄 3장). 카드 어디를 눌러도 수정 창이 열린다 — 카드 안에 [삭제] 단추가 있어 카드 자체는
+          단추로 만들지 않고(단추 안에 단추를 넣을 수 없다), 키보드는 이름 단추가 맡는다(누름이 카드로 올라간다).
+        ★ 회의실이 없어도 점선 카드는 늘 있다. 받아 오는 동안은 그리지 않는다(이전 층 것이 보이지 않게).
+      */}
+      {busy ? null : (
+        <div className={styles.roomCards}>
+          {rooms.map((r) => (
+            <div key={r.facilityId} className={styles.roomCard} onClick={() => onEdit(r)}>
+              <div className={styles.roomCardHead}>
+                <button type="button" className={styles.roomCardName} title={r.name}>
+                  {r.name}
+                </button>
+                <span className={`${styles.tag} ${r.isReservable ? styles.tagOn : styles.tagOff}`}>
+                  {r.isReservable ? '예약 받음' : '받지 않음'}
                 </span>
-                <span className={`${tableCell.right} ${styles.num}`}>{r.capacity ?? '—'}</span>
-                <span className={`${tableCell.right} ${styles.num}`}>{money(r.halfHourFee)}</span>
-                <span className={tableCell.ellipsis}>{[r.openTime, r.closeTime].filter(Boolean).join(' ~ ') || '—'}</span>
-                <span className={tableCell.center}>
-                  <span className={`${styles.tag} ${r.isReservable ? styles.tagOn : styles.tagOff}`}>
-                    {r.isReservable ? '받음' : '받지 않음'}
-                  </span>
-                </span>
-                <span className={tableCell.center}>
-                  {r.liveReservations > 0 ? (
-                    <span className={`${styles.tag} ${styles.tagWarn}`}>{r.liveReservations}건</span>
-                  ) : (
-                    '—'
-                  )}
-                </span>
-                <span className={tableCell.center}>
-                  <Button size="sm" variant="danger" style={BTN_XS} onClick={() => onDelete(r)}>
-                    삭제
-                  </Button>
-                </span>
-              </TableRow>
-            ))}
-          </Table>
+              </div>
+              <dl className={styles.roomCardRows}>
+                <div>
+                  <dt>수용</dt>
+                  <dd>{r.capacity === null ? '—' : `${r.capacity}인`}</dd>
+                </div>
+                <div>
+                  <dt>요금</dt>
+                  <dd>{r.halfHourFee === null ? '—' : `${money(r.halfHourFee)} / 30분`}</dd>
+                </div>
+                <div>
+                  <dt>운영</dt>
+                  <dd>{[r.openTime, r.closeTime].filter(Boolean).join(' – ') || '—'}</dd>
+                </div>
+              </dl>
+              <div className={styles.roomCardFoot}>
+                <span>걸린 예약 {r.liveReservations}건</span>
+                <Button
+                  size="sm"
+                  variant="danger"
+                  style={BTN_XS}
+                  onClick={(e) => {
+                    e.stopPropagation(); // 카드 누름(수정 창)으로 올라가지 않게
+                    onDelete(r);
+                  }}
+                >
+                  삭제
+                </Button>
+              </div>
+            </div>
+          ))}
+          <button type="button" className={styles.roomCardAdd} onClick={() => onAdd(floor.floorId)}>
+            <Icon name="plus" size={16} />
+            회의실 추가
+          </button>
         </div>
       )}
     </>
