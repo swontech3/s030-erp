@@ -492,9 +492,9 @@ function PanelEmpty({ icon, lead, sub }: { icon: IconName; lead: string; sub?: s
  * 떨어져** 「건물주」 다음 칸에 값이 아니라 다음 라벨이 왔다(2026-10-03 캡처).
  * HTML5 는 `dl > div > (dt, dd)` 를 허용한다 — 격자 칸은 이제 쌍 하나다.
  */
-function Row({ label, value }: { label: string; value: string | null }) {
+function Row({ label, value, memo = false }: { label: string; value: string | null; memo?: boolean }) {
   return (
-    <div className={styles.def}>
+    <div className={memo ? `${styles.def} ${styles.defMemo}` : styles.def}>
       <dt className={styles.defLabel}>{label}</dt>
       <dd className={styles.defValue}>{dash(value)}</dd>
     </div>
@@ -521,7 +521,7 @@ function BuildingPanel({
         <div>
           <h2 className={styles.panelTitle}>{building.name}</h2>
           <p className={styles.panelSub}>
-            {building.address ?? '주소 없음'} · 층 {floorCount}개
+            층 {floorCount}개
           </p>
         </div>
         {/* ★ 2026-11-25 센터·기준관리 일관성 — 등록 · 수정 = 보통, 삭제 = 지우기(상세 제목 줄 오른쪽 그대로) */}
@@ -545,10 +545,12 @@ function BuildingPanel({
         <Row label="사업자등록번호" value={building.bizRegNo} />
         <Row label="센터장" value={building.centerManager} />
         <Row label="임대 계약기간" value={[building.contractFrom, building.contractTo].filter(Boolean).join(' ~ ')} />
-        <Row label="비고" value={building.memo} />
+        <Row label="주소" value={building.address} />
         <Row label="은행명" value={building.bankName} />
         <Row label="계좌번호" value={building.bankAccount} />
         <Row label="예금주" value={building.accountHolder} />
+        {/* ★ 2026-12-22 — 비고는 맨 아래 한 줄 전체 폭 · 4줄 높이 */}
+        <Row label="비고" value={building.memo} memo />
       </dl>
     </>
   );
