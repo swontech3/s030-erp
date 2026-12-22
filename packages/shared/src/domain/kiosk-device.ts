@@ -27,6 +27,14 @@ export const KIOSK_NOT_DEVICE = '등록된 기기가 아닙니다';
 /** 출입증이 없거나 해제된 기기 — api 가 내는 오류 코드(401). */
 export const KIOSK_NOT_DEVICE_ERROR = 'kiosk_not_device';
 
+/**
+ * 현황판 QR 이 여는 예약 화면 주소의 모양 — `/booking?room={회의실}&src=kiosk`(06-kiosk §6 · `app/kiosk/page.tsx` 가 만든다).
+ * ★ 2026-12-22(erp-kiosk-qr-return 대표 결정) — 로그인 뒤 돌아갈 주소가 이 모양이면 로그인 화면이 에스원으로 넘기지 않고
+ *   ERP 로그인 폼을 보인다(`isKioskQrRedirect` · embedBridge.ts).
+ */
+export const KIOSK_QR_PATH = '/booking';
+export const KIOSK_QR_SRC = 'kiosk';
+
 /** 회의실 번호 — 앞뒤 공백을 걷은 값. 비면 null(필수 검사는 저장하는 쪽이 한다). */
 export function normalizeFacilityNo(v: unknown): string | null {
   if (typeof v !== 'string') return null;

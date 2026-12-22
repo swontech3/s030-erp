@@ -30,7 +30,7 @@
  *   실제로 쓰이는 DS 컴포넌트는 Icon 하나뿐이다(원본도 x-import 로 Icon 만 쓴다).
  */
 import { useEffect, useState } from 'react';
-import { BBIYONG, LINKS, readSignInTokens } from '@swonbiz/shared';
+import { BBIYONG, LINKS, embedLoginTarget, loginToSignIn, readSignInTokens } from '@swonbiz/shared';
 import { Button, Dialog, Icon } from '@/components/ds';
 import { AuthShell } from '@/components/patterns/AuthShell';
 import styles from './login.module.css';
@@ -87,15 +87,18 @@ const RESET_HELP_ID = 'login-reset-help';
  * ★ 2026-11-27 — `inApp` : 앱 웹뷰(UA `SwonBizApp`)에서 열렸는가 — 서버가 UA 로 정해 넘긴다(page.tsx).
  *   앱 웹뷰와 삐용 틀 안(iframe)은 **지금처럼** 이 화면의 ERP 로그인을 쓴다. 그 밖(혼자 열린 브라우저)은
  *   삐용 로그인 화면으로 보낸다 — 삐용에서 로그인해야 삐용 틀 · 권한관리에 따른 왼쪽 메뉴로 간다.
+ * ★ 2026-12-22 — `redirect` : 로그인 뒤 돌아갈 주소(이 화면 주소의 `redirect` 값 · 서버가 넘긴다 — page.tsx). 현황판 QR 예약(`/booking?…&src=kiosk`)이면
+ *   에스원으로 넘기지 않고 이 폼을 보인다(가지 erp-kiosk-qr-return 대표 결정). 그 밖은 11-27 결정 그대로.
  */
-export function LoginView({ inApp }: { inApp: boolean }) {
+export function LoginView({ inApp, redirect }: { inApp: boolean; redirect: string | null }) {
   /**
    * 삐용 로그인으로 보낼 차례인가 — 앱 밖이고 삐용 화면 주소가 있을 때.
    * ★ 주소가 비면 보내지 않고 지금처럼 이 화면을 쓴다(기본값 없음 · 결정 2026-10-05).
    * ★ iframe 안인지는 서버가 모른다 — 처음에는 입력칸을 감춰 두고(`.toBbiyong`), 마운트 뒤
    *   혼자 열렸으면 보내고, 안에 떴으면 지금의 안쪽 로그인(startInnerLogin)을 그대로 한다.
    */
-  const toBbiyong = !inApp && BBIYONG_SIGN_IN_URL !== '';
+  // ★ 판정은 shared `loginToSignIn` 한 곳 — 앱 · 에스원 주소 없음 · 돌아갈 주소가 현황판 QR 예약이면 넘기지 않는다(2026-12-22).
+  const toBbiyong = loginToSignIn({ inApp, signInUrl: BBIYONG_SIGN_IN_URL, redirect });
   const [showPassword, setShowPassword] = useState(false);
   /**
    * 비밀번호 초기화 안내를 펼쳤는가.
@@ -196,7 +199,9 @@ export function LoginView({ inApp }: { inApp: boolean }) {
 
       // ★ router.push 가 아니라 전체 이동이다. 방금 구운 세션 쿠키를 서버가
       //   첫 렌더부터 보게 하려는 것이고, 클라이언트에 남은 로그인 화면 상태도 함께 버린다.
-      window.location.assign(body.home as string);
+      // ★ 2026-12-22 (erp-kiosk-qr-return) — 돌아갈 주소(`redirect`)가 ERP 안 주소면 그곳, 아니면 홈.
+      //   밖 주소 · // · 프로토콜 붙은 값 막기는 틀 안 로그인과 같은 `embedLoginTarget` 한 곳(lib/embed.ts 와 같다).
+      window.location.assign(embedLoginTarget(window.location.search, body.home as string));
     } catch {
       setError('서버에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요');
     } finally {
