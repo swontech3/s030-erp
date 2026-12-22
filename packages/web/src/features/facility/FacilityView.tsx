@@ -483,7 +483,7 @@ function PanelEmpty({ icon, lead, sub }: { icon: IconName; lead: string; sub?: s
 }
 
 /**
- * 상세 한 칸.
+ * 정보 표 한 쌍(이름표 | 값) — ★ 2026-12-22 한 줄에 두 쌍. `wide` 는 한 줄 전체 폭(긴 값 · 짝이 없는 칸).
  *
  * =============================================================================
  * ★★★ `<dt>`·`<dd>` 를 **`<div>` 하나로 묶는다** — 묶지 않으면 라벨과 값이 어긋난다
@@ -492,11 +492,21 @@ function PanelEmpty({ icon, lead, sub }: { icon: IconName; lead: string; sub?: s
  * 떨어져** 「건물주」 다음 칸에 값이 아니라 다음 라벨이 왔다(2026-10-03 캡처).
  * HTML5 는 `dl > div > (dt, dd)` 를 허용한다 — 격자 칸은 이제 쌍 하나다.
  */
-function Row({ label, value, memo = false }: { label: string; value: string | null; memo?: boolean }) {
+function Row({
+  label,
+  value,
+  wide = false,
+  memo = false,
+}: {
+  label: string;
+  value: string | null;
+  wide?: boolean;
+  memo?: boolean;
+}) {
   return (
-    <div className={memo ? `${styles.def} ${styles.defMemo}` : styles.def}>
-      <dt className={styles.defLabel}>{label}</dt>
-      <dd className={styles.defValue}>{dash(value)}</dd>
+    <div className={`${styles.info}${wide || memo ? ` ${styles.infoWide}` : ''}${memo ? ` ${styles.infoMemo}` : ''}`}>
+      <dt className={styles.infoLabel}>{label}</dt>
+      <dd className={styles.infoValue}>{dash(value)}</dd>
     </div>
   );
 }
@@ -539,16 +549,16 @@ function BuildingPanel({
         </div>
       </div>
 
-      <dl className={styles.defs}>
+      <dl className={styles.infoTable}>
         <Row label="건물주" value={building.ownerName} />
         <Row label="건물주 연락처" value={building.ownerPhone} />
         <Row label="사업자등록번호" value={building.bizRegNo} />
         <Row label="센터장" value={building.centerManager} />
-        <Row label="임대 계약기간" value={[building.contractFrom, building.contractTo].filter(Boolean).join(' ~ ')} />
-        <Row label="주소" value={building.address} />
+        <Row label="임대 계약기간" value={[building.contractFrom, building.contractTo].filter(Boolean).join(' ~ ')} wide />
+        <Row label="주소" value={building.address} wide />
         <Row label="은행명" value={building.bankName} />
         <Row label="계좌번호" value={building.bankAccount} />
-        <Row label="예금주" value={building.accountHolder} />
+        <Row label="예금주" value={building.accountHolder} wide />
         {/* ★ 2026-12-22 — 비고는 맨 아래 한 줄 전체 폭 · 4줄 높이 */}
         <Row label="비고" value={building.memo} memo />
       </dl>
@@ -594,7 +604,7 @@ function FloorPanel({
         </div>
       </div>
 
-      <dl className={styles.defs}>
+      <dl className={styles.infoTable}>
         {/* ★ `37.00` 이 아니라 `37` 이다 — DB 가 numeric 이라 꼬리에 0 이 붙어 온다. */}
         <Row label="평수" value={area(floor.areaSqm)} />
         <Row label="월임대료" value={money(floor.monthlyRent)} />
