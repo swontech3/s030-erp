@@ -394,6 +394,16 @@
   word-break: break-word;
 }
 
+/* 비고 — 한 줄 전체 폭 · 최소 4줄 높이. 수정 창에서 바꾼 줄을 그대로 보인다 */
+.defMemo {
+  grid-column: 1 / -1;
+}
+
+.defMemo > .defValue {
+  min-height: calc(var(--text-body-lh) * 4em);
+  white-space: pre-wrap;
+}
+
 /* ── 표 ─────────────────────────────────────────────────────────────────── */
 
 /*
@@ -692,6 +702,11 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+/* 건물 · 층 창의 입력칸 — 40px(계약 폼의 `cf.input` 은 44px 이고 다른 화면과 같이 써서 여기서만 낮춘다) */
+.inputs40 input:not([type='checkbox']):not([type='file']) {
+  height: var(--control-h-sm);
 }
 
 /* 팝업 본문 안내 글 — 종전 `cf.modalDesc`(가운데) 대신 Dialog 설명과 같은 왼쪽 정렬 */

@@ -125,16 +125,19 @@ export function BuildingDialog({ building, onClose, onSaved }: Props) {
         </>
       }
     >
-      <div className={styles.dlgBody}>
+      <div className={`${styles.dlgBody} ${styles.inputs40}`}>
       {error ? (
         <p className={cf.fieldError} role="alert">
           {error}
         </p>
       ) : null}
       <div className={styles.grid2}>
-        <Field label="건물명" full>
+        <label className={`${cf.field} ${styles.full}`}>
+          <span className={cf.label}>
+            건물명 <span className={cf.req}>*</span>
+          </span>
           <input className={cf.input} value={form.name} onChange={set('name')} autoFocus />
-        </Field>
+        </label>
         <Field label="주소" full>
           <input className={cf.input} value={form.address} onChange={set('address')} />
         </Field>
@@ -175,7 +178,7 @@ export function BuildingDialog({ building, onClose, onSaved }: Props) {
 
       <div className={styles.section}>
         <Field label="비고" full>
-          <textarea className={cf.textarea} rows={2} value={form.memo} onChange={set('memo')} />
+          <textarea className={cf.textarea} rows={4} value={form.memo} onChange={set('memo')} />
         </Field>
       </div>
 

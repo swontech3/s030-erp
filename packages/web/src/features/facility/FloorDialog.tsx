@@ -111,17 +111,20 @@ export function FloorDialog({ buildingId, buildingName, floor, onClose, onSaved 
         </>
       }
     >
-      <div className={styles.dlgBody}>
+      <div className={`${styles.dlgBody} ${styles.inputs40}`}>
       {error ? (
         <p className={cf.fieldError} role="alert">
           {error}
         </p>
       ) : null}
       <div className={styles.grid2}>
-        <Field label="층 번호">
+        <label className={cf.field}>
+          <span className={cf.label}>
+            층 번호 <span className={cf.req}>*</span>
+          </span>
           {/* ★ 글자다 — 「B1」을 넣을 수 있어야 한다. */}
           <input className={cf.input} value={form.floorNo} onChange={set('floorNo')} placeholder="3" autoFocus />
-        </Field>
+        </label>
         <Field label="층명">
           <input className={cf.input} value={form.name} onChange={set('name')} placeholder="라운지층" />
         </Field>
