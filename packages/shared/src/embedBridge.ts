@@ -13,6 +13,8 @@
  * ERP 바깥 : 내 안에 뜬 삐용이 「준비됨」 → ERP 서버에서 삐용 토큰을 받아(자기 쿠키) **저장하지 않고** 바로 넘긴다
  */
 
+import { KIOSK_QR_PATH, KIOSK_QR_SRC } from './domain/kiosk-device';
+
 export const EMBED_READY = 'embed-ready';
 export const EMBED_LOGIN = 'embed-login';
 
@@ -122,6 +124,32 @@ export function embedLoginTarget(search: string, home: string): string {
   } catch {
     return home;
   }
+}
+
+/**
+ * 로그인 뒤 돌아갈 주소(로그인 화면 주소의 `redirect` 값)가 현황판 QR 예약 주소(`/booking?…&src=kiosk`)인가.
+ * (2026-12-22 erp-kiosk-qr-return 대표 결정 — 이 경우에만 에스원 /SignIn 으로 넘기지 않고 ERP 로그인 폼을 보인다)
+ * ★ 밖 주소 막기는 `embedLoginTarget` 한 곳 — 거기서 ERP 안 주소로 인정된 값만 본다(// · 프로토콜 · 역슬래시는 아니다).
+ * ★ 글자가 아니면(같은 이름 칸 여럿 → 배열 · 없음) 아니다.
+ */
+export function isKioskQrRedirect(redirect: unknown): boolean {
+  if (typeof redirect !== 'string' || redirect === '') return false;
+  const target = embedLoginTarget(`?redirect=${encodeURIComponent(redirect)}`, '');
+  if (!target) return false;
+  const u = new URL(target, 'http://erp.invalid');
+  return u.pathname === KIOSK_QR_PATH && u.searchParams.get('src') === KIOSK_QR_SRC;
+}
+
+/**
+ * 로그인 화면이 사람을 에스원 로그인(/SignIn)으로 넘길 차례인가 — 2026-11-27 결정(erp-login-redirect) 그대로에
+ * 2026-12-22 예외 하나(현황판 QR 예약으로 돌아갈 때는 ERP 폼).
+ *   · 앱 웹뷰 → ERP 폼 · 에스원 화면 주소가 비면 → ERP 폼(기본값 없음 · 결정 2026-10-05)
+ *   · 돌아갈 주소가 현황판 QR 예약 → ERP 폼
+ *   · 그 밖 → 에스원
+ * ★ 틀(iframe) 안인지는 서버가 모른다 — 그 판단은 부르는 쪽(LoginView)이 마운트 뒤에 그대로 한다.
+ */
+export function loginToSignIn(opts: { inApp: boolean; signInUrl: string; redirect: unknown }): boolean {
+  return !opts.inApp && opts.signInUrl !== '' && !isKioskQrRedirect(opts.redirect);
 }
 
 /**
