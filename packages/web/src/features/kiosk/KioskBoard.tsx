@@ -336,15 +336,17 @@ export function KioskBoard({ qrSvg, qrUrl }: Props) {
                 {fmt(nowMin)}:{pad2(at.getSeconds())}
               </span>
             </div>
+          </div>
+
+          <div className={styles.topRow}>
+            <p className={`${styles.headline}${isLive ? ` ${styles.isLive}` : ''}`} data-banner-main="1">
+              {main}
+            </p>
             <div className={styles.legend} data-legend="1">
               <span className={styles.legendMark} />
               예약된 시간
             </div>
           </div>
-
-          <p className={`${styles.headline}${isLive ? ` ${styles.isLive}` : ''}`} data-banner-main="1">
-            {main}
-          </p>
 
           <div className={`${styles.body}${stale ? ` ${styles.isStale}` : ''}`}>
             <ClockFace from={half} busy={busy} nowMin={room ? nowMin : null} pickedId={picked} onPick={setPicked} />
@@ -387,11 +389,11 @@ export function KioskBoard({ qrSvg, qrUrl }: Props) {
 
 /* ── 원시계 — 400×400 으로 그리고 칸 높이에 맞춰 늘린다 ─────────────────── */
 const C = 200;
-/** 바깥에서 안으로 — 테두리 · 눈금 · 숫자 · 바늘. 예약 부채꼴은 가운데부터 눈금 바로 바깥까지다. */
+/** 바깥에서 안으로 — 테두리 · 눈금 · 숫자 · 바늘. 예약 부채꼴은 가운데부터 테두리 안쪽 끝까지다. */
 const RIM_OUT = 199;
 const RIM_IN = 185;
-const FAN_R = 155;
-/** 풍선 글이 가리키는 자리 — 부채꼴 바로 바깥. */
+const FAN_R = RIM_IN;
+/** 풍선 글이 가리키는 자리 — 눈금과 테두리 사이. */
 const TIP_R = 168;
 const TICK_OUT = 151;
 /** 눈금 안쪽 끝 — 12 · 3 · 6 · 9 는 굵고 길게. */
@@ -403,7 +405,7 @@ const NUM_MAIN = 30;
 const NUM = 24;
 /** 바늘 길이 — 시침은 숫자 안쪽까지, 분침은 눈금 바깥 끝까지. */
 const HOUR_R = 92;
-const MINUTE_R = FAN_R - 5;
+const MINUTE_R = 150;
 const PIN_R = 10;
 
 /** 분(그 시계의 0시부터) · 반지름 → 좌표. 12시 자리에서 시계 방향. */
@@ -412,7 +414,7 @@ function polar(min: number, radius: number): [number, number] {
   return [C + radius * Math.sin(a), C - radius * Math.cos(a)];
 }
 
-/** 예약 부채꼴 — 시계판 가운데부터 눈금 바깥까지. ★ 가운데에서 한 번 끊어 그린다 — 긴 예약은 호 하나로는 방향이 뒤집힌다. */
+/** 예약 부채꼴 — 시계판 가운데부터 테두리 안쪽 끝까지. ★ 가운데에서 한 번 끊어 그린다 — 긴 예약은 호 하나로는 방향이 뒤집힌다. */
 function fanPath(s: number, e: number): string {
   const at = (m: number) => polar(m, FAN_R).map((v) => v.toFixed(2)).join(' ');
   const arc = `A ${FAN_R} ${FAN_R} 0 0 1`;
@@ -484,13 +486,12 @@ function ClockFace({
               <stop offset="1" className={styles.rimMid} />
             </linearGradient>
           </defs>
-          {/* 테두리 → 시계판 → 안쪽 그림자. 엷은 색은 모두 흰 바탕 위에 토큰 색을 옅게 얹은 것이다 */}
+          {/* 테두리 → 시계판. 엷은 색은 모두 흰 바탕 위에 토큰 색을 옅게 얹은 것이다 */}
           <circle cx={C} cy={C} r={RIM_OUT} className={styles.base} />
           <circle cx={C} cy={C} r={RIM_OUT} fill="url(#kiosk-rim)" className={styles.rim} data-rim="1" />
           <circle cx={C} cy={C} r={RIM_IN} className={styles.base} />
           <circle cx={C} cy={C} r={RIM_IN} fill="url(#kiosk-plate)" />
-          <circle cx={C} cy={C} r={RIM_IN} fill="url(#kiosk-inset)" className={styles.rim} />
-          {/* 부채꼴 → 눈금 · 숫자 · 로고 → 바늘. ★ 위에 얹는 글자 · 바늘은 누름을 받지 않는다 — 부채꼴 어디를 눌러도 풍선 글이 뜬다 */}
+          {/* 부채꼴 → 안쪽 그림자 → 눈금 · 숫자 · 로고 → 바늘. ★ 위에 얹는 글자 · 바늘은 누름을 받지 않는다 — 부채꼴 어디를 눌러도 풍선 글이 뜬다 */}
           {/* ★ 흰 바탕을 먼저 깐다 — 미색 위에 바로 얹으면 아쿠아가 노란 기와 섞여 녹색으로 보인다 */}
           {bands.map((b) => (
             <path key={b.id} d={fanPath(b.s, b.e)} className={styles.base} />
@@ -509,6 +510,8 @@ function ClockFace({
               }}
             />
           ))}
+          {/* 안쪽 그림자는 부채꼴 위에 — 부채꼴이 테두리에 닿아도 오목한 모양이 이어진다 */}
+          <circle cx={C} cy={C} r={RIM_IN} fill="url(#kiosk-inset)" className={`${styles.rim} ${styles.through}`} />
           {Array.from({ length: 60 }, (_, i) => {
             if (i % 5 !== 0) {
               const [x, y] = polar(i * 12, TICK_OUT - 1);

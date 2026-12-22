@@ -109,7 +109,6 @@
 
 /* ── 머리 — 왼쪽 로고 · 회의실 / 오른쪽 날짜 · 시계 ── */
 .head {
-  position: relative;
   flex: 0 0 auto;
   min-height: 88px;
   display: flex;
@@ -162,28 +161,33 @@
   font-variant-numeric: tabular-nums;
 }
 
-/*
- * 범례 — 시각 바로 아래, 오른쪽 끝을 시각과 맞춘다.
- * ★ 머리 기준으로 띄워 놓는다 — 줄을 차지하면 시계 지름이 줄고, 더 내리면 끊김 때 「오후 예약」 목록과 겹친다.
- */
+/* 왼쪽 위 큰 글자와 범례가 함께 쓰는 줄 */
+.topRow {
+  position: relative;
+  flex: 0 0 auto;
+}
+
+/* 범례 — 시계 바로 위 가운데. ★ 띄워 놓는다 — 줄을 따로 차지하면 시계 지름이 줄어든다 */
 .legend {
   position: absolute;
-  right: 0;
-  top: 78px;
+  left: 50%;
+  bottom: 0;
+  transform: translateX(-50%);
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-size: 18px;
-  line-height: 20px;
-  color: var(--text-muted);
+  gap: 10px;
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 28px;
+  color: var(--text-heading);
   white-space: nowrap;
 }
 
 /* 부채꼴과 같은 색 — 흰 바탕 위 --color-secondary 35% */
 .legendMark {
   position: relative;
-  width: 18px;
-  height: 18px;
+  width: 24px;
+  height: 24px;
   border-radius: var(--radius-xs);
   background: var(--surface);
   overflow: hidden;
