@@ -4,9 +4,12 @@
  * 회의실 상세(수정 팝업) — 「등록 기기」 (052 · ERP 방 2026-12-19 erp-kiosk-device).
  *
  * ★ 이 화면(센터 관리)은 운영사만 연다. 등록 · 목록 · 해제도 api 가 운영사만 받는다(`routes/kioskDevices.ts`).
- * ★★ [이 기기를 현황판으로 등록] 은 **지금 이 브라우저**를 현황판으로 만든다 — 성공하면 ERP 로그인이 끊기고
+ * ★★ [등록] 은 **지금 이 브라우저**를 현황판으로 만든다 — 성공하면 ERP 로그인이 끊기고
  *    `/kiosk` 로 넘어간다. 벽에 걸 태블릿에서 운영사가 로그인해 누르는 단추다.
- * ★ 한 회의실에 기기 여럿. 기기를 다른 회의실로 옮길 때는 [해제] 뒤 그 회의실에서 다시 등록.
+ * ★ 회의실마다 1대(2026-12-22 erp-kiosk-one 대표 결정) — 새로 등록하면 서버가 이전 기기를 자동 해제한다
+ *   (한 트랜잭션 · 그 출입증은 바로 못 쓴다). 그래서 「등록 기기」는 목록 대신 **한 줄**이다.
+ *   052 뒤 여러 대가 남은 회의실(개발 DB)은 자료를 바꾸지 않는다 — 가장 최근 1대만 보이고 다음 등록 때 정리된다.
+ *   기기를 다른 회의실로 옮길 때는 [해제] 뒤 그 회의실에서 다시 등록.
  * ★ 출입증 값은 이 화면에 오지 않는다(쿠키에만 — httpOnly).
  *
  * 모양은 옆 칸 · 단추 · 표와 같다 — 구역 제목(`sectionTitle`) · `Field` 입력 · 보통 단추 · 공통 표 · 줄 안 작은 지우기 단추.
@@ -70,6 +73,8 @@ export function KioskDeviceSection({ facilityId, disabled }: { facilityId: strin
   }
 
   const off = disabled || busy;
+  /** 가장 최근 1대 — api 는 등록한 순서로 준다. 없으면 null(빈 줄 없이 입력 칸만). */
+  const device = devices && devices.length > 0 ? devices[devices.length - 1] : null;
 
   return (
     <div className={styles.section}>
@@ -80,7 +85,7 @@ export function KioskDeviceSection({ facilityId, disabled }: { facilityId: strin
         </p>
       ) : null}
 
-      {devices && devices.length > 0 ? (
+      {device ? (
         <div style={{ marginBottom: 12 }}>
           <Table cols={DEVICE_COLS}>
             <TableHead>
@@ -90,26 +95,24 @@ export function KioskDeviceSection({ facilityId, disabled }: { facilityId: strin
               <span>마지막 연 시각</span>
               <span />
             </TableHead>
-            {devices.map((d) => (
-              <TableRow key={d.deviceId}>
-                <span className={tableCell.ellipsis}>{d.deviceName}</span>
-                <span className={styles.num}>{ymd(new Date(d.createdAt))}</span>
-                <span className={tableCell.ellipsis}>{d.createdByName ?? '—'}</span>
-                <span className={styles.num}>{d.lastOpenedAt ? ymdHm(new Date(d.lastOpenedAt)) : '—'}</span>
-                <span className={tableCell.center}>
-                  <Button size="sm" variant="danger" style={BTN_XS} disabled={off} onClick={() => void release(d)}>
-                    해제
-                  </Button>
-                </span>
-              </TableRow>
-            ))}
+            <TableRow>
+              <span className={tableCell.ellipsis}>{device.deviceName}</span>
+              <span className={styles.num}>{ymd(new Date(device.createdAt))}</span>
+              <span className={tableCell.ellipsis}>{device.createdByName ?? '—'}</span>
+              <span className={styles.num}>{device.lastOpenedAt ? ymdHm(new Date(device.lastOpenedAt)) : '—'}</span>
+              <span className={tableCell.center}>
+                <Button size="sm" variant="danger" style={BTN_XS} disabled={off} onClick={() => void release(device)}>
+                  해제
+                </Button>
+              </span>
+            </TableRow>
           </Table>
         </div>
       ) : null}
 
       <div style={{ display: 'flex', alignItems: 'flex-end', gap: 8 }}>
         <div style={{ flex: 1, minWidth: 0 }}>
-          <Field label="기기 이름">
+          <Field label="현황판 등록할 기기명">
             <input
               className={cf.input}
               value={deviceName}
@@ -125,7 +128,7 @@ export function KioskDeviceSection({ facilityId, disabled }: { facilityId: strin
           disabled={off || deviceName.trim() === ''}
           onClick={() => void register()}
         >
-          이 기기를 현황판으로 등록
+          등록
         </Button>
       </div>
     </div>

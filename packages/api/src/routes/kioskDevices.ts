@@ -17,7 +17,9 @@
  *
  * ★ 출입증 원문은 응답 본문으로 **web 에만** 간다. web 은 그 값을 쿠키에 싣고 브라우저에는 돌려주지 않는다.
  *   DB 에는 해시만 남는다. 기록(로그)에 찍지 않는다.
- * ★ 한 회의실에 기기 여럿. 다른 회의실로 옮기는 길은 없다 — 해제 뒤 다시 등록.
+ * ★ 회의실마다 기기 1대(대표 결정 2026-12-22 erp-kiosk-one) — 새로 등록하면 그 회의실의 이전 기기는 자동 해제
+ *   (그 출입증은 바로 못 쓴다). 지우기 · 넣기는 한 트랜잭션이다(`replaceKioskDevice`).
+ *   다른 회의실로 옮기는 길은 없다 — 해제 뒤 다시 등록.
  */
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { randomUUID } from 'node:crypto';
@@ -26,7 +28,7 @@ import { revokeSession } from '../session/store.ts';
 import { withCompanyScope, type CompanyScope } from '../db/withCompanyScope.ts';
 import {
   deleteKioskDevice,
-  insertKioskDevice,
+  replaceKioskDevice,
   listKioskDevices,
   type KioskDeviceRow,
 } from '../db/kioskDevices.ts';
@@ -40,14 +42,15 @@ const OPERATOR_SCOPE: CompanyScope = { role: 'operator', companyId: null };
 export interface KioskDeviceDeps {
   facilityExists: (facilityId: string) => Promise<boolean>;
   listDevices: (facilityId: string) => Promise<KioskDeviceRow[]>;
-  insertDevice: (args: {
+  /** 그 회의실의 이전 기기를 지우고 새 기기를 넣는다(한 트랜잭션) — 해제된 이전 기기 수. */
+  replaceDevice: (args: {
     deviceId: string;
     facilityId: string;
     deviceName: string;
     tokenHash: string;
     createdBy: string;
     createdByName: string | null;
-  }) => Promise<void>;
+  }) => Promise<number>;
   deleteDevice: (facilityId: string, deviceId: string) => Promise<number>;
   /** 등록한 사람 이름 — 에스원 프로필. 못 가져오면 null(등록은 막지 않는다). */
   profileName: (memberId: number) => Promise<string | null>;
@@ -67,7 +70,7 @@ const defaultDeps: KioskDeviceDeps = {
       return (r.rowCount ?? 0) > 0;
     }),
   listDevices: (facilityId) => withCompanyScope(OPERATOR_SCOPE, (client) => listKioskDevices(client, facilityId)),
-  insertDevice: (args) => withCompanyScope(OPERATOR_SCOPE, (client) => insertKioskDevice(client, args)),
+  replaceDevice: (args) => withCompanyScope(OPERATOR_SCOPE, (client) => replaceKioskDevice(client, args)),
   deleteDevice: (facilityId, deviceId) =>
     withCompanyScope(OPERATOR_SCOPE, (client) => deleteKioskDevice(client, facilityId, deviceId)),
   profileName: async (memberId) => {
@@ -118,7 +121,7 @@ export function registerKioskDeviceRoutes(app: FastifyInstance, deps: KioskDevic
 
       const token = deps.newToken();
       const deviceId = randomUUID();
-      await deps.insertDevice({
+      await deps.replaceDevice({
         deviceId,
         facilityId: req.params.id,
         deviceName,

@@ -527,6 +527,13 @@
   gap: 12px;
 }
 
+/* ★ 2026-12-22 회의실 수정 창(erp-kiosk-one) — 창을 720 으로 넓히고 칸 여덟을 네 칸 두 줄로(창 안 상하 스크롤 없애기) */
+.grid4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
 .full {
   grid-column: 1 / -1;
 }
@@ -572,6 +579,15 @@
   flex-wrap: wrap;
 }
 
+/*
+ * ★ 2026-12-22 회의실 수정 창(erp-kiosk-one) — 제목 옆 괄호(위치).
+ *   계약호실 확인 창(.roomTitleNote)과 같은 값 — 보통 굵기 · 본문 크기.
+ */
+.titleNote {
+  font-size: var(--text-body-size);
+  font-weight: 400;
+}
+
 @media (max-width: 1023px) {
   /* 좁으면 두 칸을 위아래로 — 각자 스크롤하는 대신 셸이 구른다. */
   .page {
@@ -593,6 +609,7 @@
 
   .grid2,
   .grid3,
+  .grid4,
   .defs {
     grid-template-columns: 1fr;
   }
