@@ -795,6 +795,12 @@ function SpacePanel({
   );
 }
 
+/** 층 이름이 층 번호와 같으면(「3층」 · 「3」) 한 번만, 다르면 「3층 (라운지)」. */
+function floorOnce(floor: Floor): string {
+  const name = floor.name?.trim();
+  return name === `${floor.floorNo}층` || name === floor.floorNo ? `${floor.floorNo}층` : floorLabel(floor);
+}
+
 function MeetingRoomPanel({
   floor,
   rooms,
@@ -815,12 +821,12 @@ function MeetingRoomPanel({
     <>
       {/* ★ 받아 오는 동안 칸 맨 위에 막대(공통 로딩바 · 2026-11-15) */}
       {busy ? <LoadingBar /> : null}
-      {/* ★ 2026-12-22 — 층은 한 번만(「3층 · 1개」 · 회의실 창 제목의 `placeOfFloor` 와 같다). 추가는 맨 끝 점선 카드가 연다 */}
+      {/* ★ 2026-12-22 — 층은 한 번만(「3층 · 1개」 · 이름이 다르면 「3층 (라운지) · 1개」). 추가는 맨 끝 점선 카드가 연다 */}
       <div className={styles.panelHead}>
         <div>
           <h2 className={styles.panelTitle}>회의실관리</h2>
           <p className={styles.panelSub}>
-            {floor.floorNo}층
+            {floorOnce(floor)}
             {busy ? null : ` · ${rooms.length}개`}
           </p>
         </div>
