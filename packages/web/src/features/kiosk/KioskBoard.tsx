@@ -7,6 +7,8 @@
  * 명세: design/handoff/room-booking/06-kiosk.md
  * ★ 이 파일은 시안의 `paint()` · `paintBanner()` · `paintRows()` · `paintCards()` 를
  *   React 로 옮긴 것이다. 문구·치수·판정 순서를 시안에서 그대로 가져왔다.
+ * ★★ 2026-12-22 — 세 줄 시간표와 상태 배너를 **오전 · 오후 원시계 두 개와 그 위 큰 글자 한 줄**로 바꿨다.
+ *   운영 시간은 이 화면에 표시하지 않는다. 머리 · 다음 예약 · QR 은 그대로다.
  *
  * =============================================================================
  * ★★★ 보여 주는 것은 **시각과 「예약됨」뿐이다**
@@ -39,12 +41,13 @@ const POLL_MS = 30_000;
 const TICK_MS = 1_000;
 /** 이 이상 끊기면 현황 판정을 멈춘다(분). */
 const STALE_MIN = 30;
-/**
- * ★ 2026-12-20 예약 시간 줄은 세 줄 — 운영 시작 ~ 13시 / 13시 ~ 18시 / 18시 ~ 운영 끝.
- *   맨 앞 · 맨 끝은 회의실 운영 시간 설정 값이고, 줄을 나누는 자리만 여기 둔다(분).
- */
-const ROW_BREAKS = [13 * 60, 18 * 60];
-const SLOT = 30;
+/** 시계 하나가 맡는 시간 — 12시간(분). */
+const HALF_DAY = 12 * 60;
+/** 원시계 두 개 — 왼쪽 오전(0 ~ 12시) · 오른쪽 오후(12 ~ 24시). */
+const HALVES = [
+  { from: 0, label: '오전' },
+  { from: HALF_DAY, label: '오후' },
+];
 
 interface Busy {
   startTime: string;
@@ -91,6 +94,8 @@ export function KioskBoard({ qrSvg, qrUrl }: Props) {
   const [fade, setFade] = useState(false);
   const [dev, setDev] = useState<string | null>(null);
   const [scale, setScale] = useState(1);
+  /** 누른 예약 띠 — 풍선 글로 시간을 보인다. 12시를 걸친 예약은 누른 쪽 시계에 뜬다. */
+  const [picked, setPicked] = useState<{ id: string; from: number } | null>(null);
 
   const stamp = useRef('');
   /** 서버 시각 보정을 이미 했는가 — **첫 응답 한 번만** 맞춘다(06-kiosk §7). */
@@ -246,50 +251,12 @@ export function KioskBoard({ qrSvg, qrUrl }: Props) {
     );
   }
 
-  /* ── 배너 — 판정 순서를 시안 `paintBanner` 그대로 따른다 ──────────────── */
-  let bannerLive = false;
-  let main = '';
-  let sub = '';
-  if (stale) {
-    main = '현황을 확인할 수 없습니다';
-    sub = '연결되면 자동으로 갱신됩니다';
-  } else if (!room) {
-    main = '불러오는 중';
-    sub = '';
-  } else if (nowMin < open) {
-    main = '운영 시작 전';
-    sub = `${fmt(open)}부터${next ? ` · 첫 예약 ${next.startTime}` : ''}`;
-  } else if (nowMin >= close) {
-    main = '운영 종료';
-    // ★ 「내일 09:00」 — 다음 운영일의 그 회의실 open 이다(휴무일 처리는 TBD · §3).
-    sub = `내일 ${room.openTime}부터`;
-  } else if (live) {
-    bannerLive = true;
-    main = `사용 중 · ${live.endTime}까지`;
-    /* 바로 이어지는 예약이 있으면 비는 시각이 아니라 연속 사용임을 알린다 */
-    const cont = busy.find((b) => b.startTime === live.endTime);
-    sub = cont
-      ? `이어서 예약 ${cont.startTime}–${cont.endTime}`
-      : next
-        ? `다음 예약 ${next.startTime}`
-        : '이후 예약 없음';
-  } else {
-    main = next ? `비어 있음 · ${next.startTime}까지` : '비어 있음';
-    sub = next ? `다음 예약 ${next.startTime}–${next.endTime}` : '오늘 남은 예약 없음';
-  }
-
-  /* ── 타임라인 행 — 운영시간을 13시 · 18시에서 나눈다(2026-12-20 세 줄) ───── */
-  const total = room ? (close - open) / SLOT : 0;
-  const rows: { from: number; to: number }[] = [];
-  if (room) {
-    // 운영 시간 밖의 나눔 자리는 버린다 — 운영 시간이 짧은 회의실은 줄이 그만큼 줄어든다.
-    const edges = [open, ...ROW_BREAKS.filter((m) => m > open && m < close), close];
-    for (let i = 0; i + 1 < edges.length; i += 1) {
-      rows.push({ from: (edges[i]! - open) / SLOT, to: (edges[i + 1]! - open) / SLOT });
-    }
-  }
-  /** 가장 긴 줄이 꽉 찬 폭 — 짧은 줄의 폭을 줄여 **모든 줄의 한 시간 칸 폭을 같게** 한다(§4). */
-  const unit = rows.reduce((most, r) => Math.max(most, r.to - r.from), 0) || total;
+  /* ── 시계 위 한 줄 ─────────────────────────────────────────────────────── */
+  let main = '지금 비어 있음';
+  if (stale) main = '현황을 확인할 수 없습니다';
+  else if (!room) main = '불러오는 중';
+  else if (live) main = `사용 중 · ${live.endTime}까지`;
+  const isLive = !stale && live !== null;
 
   const cards = upcoming.slice(0, 3);
   /* ★ 2026-12-20 「12월 20일(일)」 — 시계 왼쪽에 붙는다. 시각은 시계(HH:MM)가 1분마다 바꾼다 */
@@ -313,13 +280,11 @@ export function KioskBoard({ qrSvg, qrUrl }: Props) {
   };
 
   return (
-    <div className={styles.stage}>
+    /* ★ 예약 띠 밖을 누르면 풍선 글을 닫는다(띠는 누름을 여기까지 올리지 않는다) */
+    <div className={styles.stage} onClick={() => setPicked(null)}>
       <div className={styles.board} style={{ '--k-scale': scale } as React.CSSProperties}>
-        {outside ? (
-          <div className={styles.dim} data-dim="1">
-            <span>운영 시간 외</span>
-          </div>
-        ) : null}
+        {/* ★ 어둡게만 한다(번인 · 눈부심) — 「운영 시간 외」 글자는 2026-12-22 뺐다 */}
+        {outside ? <div className={styles.dim} data-dim="1" /> : null}
         {dev ? (
           <div className={styles.dev} data-dev="1">
             {dev.split('\n').map((line) => (
@@ -359,80 +324,23 @@ export function KioskBoard({ qrSvg, qrUrl }: Props) {
             </div>
           </div>
 
-          <div className={`${styles.banner}${bannerLive ? ` ${styles.isLive}` : ''}`} data-banner="1">
-            <span className={styles.dot} />
-            <span className={styles.bannerMain} data-banner-main="1">
-              {main}
-            </span>
-            <span className={styles.bannerSub} data-banner-sub="1">
-              {sub}
-            </span>
-          </div>
+          <p className={`${styles.headline}${isLive ? ` ${styles.isLive}` : ''}`} data-banner-main="1">
+            {main}
+          </p>
 
           <div className={`${styles.body}${stale ? ` ${styles.isStale}` : ''}`}>
-            <div className={styles.rows} data-rows="1">
-              {rows.map(({ from, to }) => {
-                const span = to - from;
-                const t0 = open + from * SLOT;
-                const t1 = open + to * SLOT;
-                const pct = (slots: number) => (slots / span) * 100;
-                const hours: number[] = [];
-                for (let m = Math.ceil(t0 / 60) * 60; m <= t1; m += 60) hours.push(m);
-                return (
-                  <div key={t0} className={styles.row} data-row="1">
-                    {/* ★ 2026-12-20 줄 이름 칸(09–13)은 뺐다 — 시간 눈금이 이미 「09시 … 13시」를 보여 준다. 그 폭은 시간 줄이 쓴다 */}
-                    <div className={styles.timeline} style={{ width: `calc(100% * ${span / unit})` }}>
-                      <div className={styles.ticks}>
-                        {hours.map((m) => (
-                          <span
-                            key={m}
-                            style={{
-                              left: `${pct((m - t0) / SLOT)}%`,
-                              transform:
-                                m === t0 ? 'none' : m === t1 ? 'translateX(-100%)' : 'translateX(-50%)',
-                              opacity: m < nowMin ? 0.3 : 1,
-                            }}
-                          >
-                            {pad2(m / 60)}시
-                          </span>
-                        ))}
-                        {nowMin >= t0 && nowMin < t1 ? (
-                          <span className={styles.tri} style={{ left: `${pct((nowMin - t0) / SLOT)}%` }} />
-                        ) : null}
-                      </div>
-                      <div className={styles.track}>
-                        {Array.from({ length: span - 1 }, (_, i) => i + 1).map((i) => (
-                          <div
-                            key={i}
-                            className={`${styles.grid}${(t0 + i * SLOT) % 60 ? ` ${styles.gridHalf}` : ''}`}
-                            style={{ left: `${pct(i)}%` }}
-                          />
-                        ))}
-                        {busy.map((b) => {
-                          const s = Math.max(toMin(b.startTime), t0);
-                          const e = Math.min(toMin(b.endTime), t1);
-                          if (e <= s) return null;
-                          return (
-                            <div
-                              key={`${b.startTime}-${b.endTime}`}
-                              className={styles.bar}
-                              data-bar="1"
-                              style={{ left: `${pct((s - t0) / SLOT)}%`, width: `${pct((e - s) / SLOT)}%` }}
-                            />
-                          );
-                        })}
-                        {nowMin >= t0 && nowMin < t1 ? (
-                          <div
-                            className={styles.now}
-                            data-now="1"
-                            style={{ left: `${pct((nowMin - t0) / SLOT)}%` }}
-                          />
-                        ) : null}
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
+            <div className={styles.clocks}>
+              {HALVES.map((half) => (
+                <HalfClock
+                  key={half.from}
+                  from={half.from}
+                  label={half.label}
+                  busy={busy}
+                  nowMin={room ? nowMin : null}
+                  pickedId={picked?.from === half.from ? picked.id : null}
+                  onPick={(id) => setPicked({ id, from: half.from })}
+                />
+              ))}
             </div>
 
             <div className={styles.foot}>
@@ -473,6 +381,113 @@ export function KioskBoard({ qrSvg, qrUrl }: Props) {
             </div>
           </div>
         </div>
+      </div>
+    </div>
+  );
+}
+
+/* ── 원시계 — 400×400 으로 그리고 칸 높이에 맞춰 늘린다 ─────────────────── */
+const C = 200;
+const FACE_R = 198;
+const BAND_OUT = 194;
+const BAND_IN = 160;
+
+/** 분(그 시계의 0시부터) · 반지름 → 좌표. 12시 자리에서 시계 방향. */
+function polar(min: number, radius: number): [number, number] {
+  const a = (min / HALF_DAY) * 2 * Math.PI;
+  return [C + radius * Math.sin(a), C - radius * Math.cos(a)];
+}
+
+/** 예약 띠 조각. ★ 가운데에서 한 번 끊어 그린다 — 12시간을 꽉 채우면 시작과 끝이 같은 점이라 호 하나로는 안 그려진다. */
+function bandPath(s: number, e: number): string {
+  const at = (m: number, radius: number) => polar(m, radius).map((v) => v.toFixed(2)).join(' ');
+  const mid = (s + e) / 2;
+  const out = `A ${BAND_OUT} ${BAND_OUT} 0 0 1`;
+  const back = `A ${BAND_IN} ${BAND_IN} 0 0 0`;
+  return (
+    `M ${at(s, BAND_OUT)} ${out} ${at(mid, BAND_OUT)} ${out} ${at(e, BAND_OUT)} ` +
+    `L ${at(e, BAND_IN)} ${back} ${at(mid, BAND_IN)} ${back} ${at(s, BAND_IN)} Z`
+  );
+}
+
+/** 12시간 시계 하나 — 예약된 시간만 가장자리에 띠로 칠한다. 바늘은 지금이 이 12시간 안일 때만 있다. */
+function HalfClock({
+  from,
+  label,
+  busy,
+  nowMin,
+  pickedId,
+  onPick,
+}: {
+  /** 이 시계가 시작하는 분 — 오전 0 · 오후 720 */
+  from: number;
+  label: string;
+  busy: readonly Busy[];
+  /** 지금(분). 아직 못 받았으면 null */
+  nowMin: number | null;
+  pickedId: string | null;
+  onPick: (id: string) => void;
+}) {
+  const bands = busy.flatMap((b) => {
+    const s = Math.max(toMin(b.startTime), from) - from;
+    const e = Math.min(toMin(b.endTime), from + HALF_DAY) - from;
+    // ★ 12시를 걸친 예약은 두 시계가 제 몫만 그리고, 풍선 글은 어느 쪽이든 예약 전체 시간을 말한다
+    return e > s ? [{ id: `${b.startTime}-${b.endTime}`, s, e, text: `${b.startTime} ~ ${b.endTime}` }] : [];
+  });
+  const picked = bands.find((b) => b.id === pickedId) ?? null;
+  const tip = picked ? polar((picked.s + picked.e) / 2, (BAND_OUT + BAND_IN) / 2) : null;
+  const hand = nowMin !== null && nowMin >= from && nowMin < from + HALF_DAY ? polar(nowMin - from, BAND_IN - 6) : null;
+
+  return (
+    <div className={styles.half} data-half={from === 0 ? 'am' : 'pm'}>
+      <span className={styles.halfLabel}>{label}</span>
+      <div className={styles.dial} data-dial="1">
+        <svg viewBox="0 0 400 400" className={styles.face}>
+          <circle cx={C} cy={C} r={FACE_R} className={styles.plate} />
+          {bands.map((b) => (
+            <path
+              key={b.id}
+              d={bandPath(b.s, b.e)}
+              className={styles.band}
+              data-bar="1"
+              role="button"
+              aria-label={`예약 ${b.text}`}
+              onClick={(ev) => {
+                ev.stopPropagation();
+                onPick(b.id);
+              }}
+            />
+          ))}
+          {Array.from({ length: 12 }, (_, h) => {
+            const [x1, y1] = polar(h * 60, BAND_IN - 4);
+            const [x2, y2] = polar(h * 60, BAND_IN - (h % 3 === 0 ? 20 : 14));
+            return <line key={h} x1={x1} y1={y1} x2={x2} y2={y2} className={styles.tick} />;
+          })}
+          {[12, 3, 6, 9].map((h) => {
+            const [x, y] = polar((h % 12) * 60, 116);
+            return (
+              <text key={h} x={x} y={y} className={styles.num}>
+                {h}
+              </text>
+            );
+          })}
+          {hand ? (
+            <g data-now="1">
+              <line x1={C} y1={C} x2={hand[0]} y2={hand[1]} className={styles.hand} />
+              <circle cx={C} cy={C} r={9} className={styles.pin} />
+            </g>
+          ) : null}
+        </svg>
+        {picked && tip ? (
+          <div
+            /* 위쪽 띠는 아래로 띄운다 — 위로 띄우면 시계 위 큰 글자를 가린다 */
+            className={`${styles.tip}${tip[1] < C / 2 ? ` ${styles.tipBelow}` : ''}`}
+            data-tip="1"
+            style={{ left: `${tip[0] / 4}%`, top: `${tip[1] / 4}%` }}
+          >
+            {picked.text}
+          </div>
+        ) : null}
       </div>
     </div>
   );
