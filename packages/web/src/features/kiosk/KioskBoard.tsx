@@ -8,7 +8,7 @@
  * ★ 이 파일은 시안의 `paint()` · `paintBanner()` · `paintRows()` · `paintCards()` 를
  *   React 로 옮긴 것이다. 문구·치수·판정 순서를 시안에서 그대로 가져왔다.
  * ★★ 2026-12-22 — 세 줄 시간표와 상태 배너를 **오전 · 오후 원시계 두 개와 그 위 큰 글자 한 줄**로 바꿨다.
- *   운영 시간은 이 화면에 표시하지 않는다. 머리 · 다음 예약 · QR 은 그대로다.
+ *   운영 시간은 이 화면에서 다루지 않는다(글자도, 어둡게 하기도 없다 — 늘 같은 밝기). 머리 · 다음 예약 · QR 은 그대로다.
  *
  * =============================================================================
  * ★★★ 보여 주는 것은 **시각과 「예약됨」뿐이다**
@@ -219,7 +219,6 @@ export function KioskBoard({ qrSvg, qrUrl }: Props) {
   const stale = offline && offMin >= STALE_MIN;
 
   const room = board?.room ?? null;
-  const open = room ? toMin(room.openTime) : 0;
   const close = room ? toMin(room.closeTime) : 0;
   const busy = useMemo(
     () => [...(board?.busy ?? [])].sort((a, z) => toMin(a.startTime) - toMin(z.startTime)),
@@ -261,7 +260,6 @@ export function KioskBoard({ qrSvg, qrUrl }: Props) {
   const cards = upcoming.slice(0, 3);
   /* ★ 2026-12-20 「12월 20일(일)」 — 시계 왼쪽에 붙는다. 시각은 시계(HH:MM)가 1분마다 바꾼다 */
   const dayLabel = board ? `${at.getMonth() + 1}월 ${at.getDate()}일(${WEEKDAY_SHORT[at.getDay()]})` : '';
-  const outside = !!room && (nowMin < open || nowMin >= close);
 
   const onTap = () => {
     tapCount.current += 1;
@@ -283,8 +281,6 @@ export function KioskBoard({ qrSvg, qrUrl }: Props) {
     /* ★ 예약 띠 밖을 누르면 풍선 글을 닫는다(띠는 누름을 여기까지 올리지 않는다) */
     <div className={styles.stage} onClick={() => setPicked(null)}>
       <div className={styles.board} style={{ '--k-scale': scale } as React.CSSProperties}>
-        {/* ★ 어둡게만 한다(번인 · 눈부심) — 「운영 시간 외」 글자는 2026-12-22 뺐다 */}
-        {outside ? <div className={styles.dim} data-dim="1" /> : null}
         {dev ? (
           <div className={styles.dev} data-dev="1">
             {dev.split('\n').map((line) => (

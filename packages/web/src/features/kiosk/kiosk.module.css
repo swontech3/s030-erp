@@ -410,15 +410,6 @@
   text-align: center;
 }
 
-/* ── 운영시간 외 — 어둡게만 (번인·눈부심 완화, 06-kiosk §8) ── */
-.dim {
-  position: absolute;
-  inset: 0;
-  z-index: 40;
-  background: rgba(11, 17, 32, 0.6);
-  pointer-events: none;
-}
-
 /* ── 우하단 3회 탭 → 개발 정보 5초 (06-kiosk §2) ── */
 .dev {
   position: absolute;
