@@ -1,7 +1,7 @@
 /**
  * 법인 설립 보완 시안(MOCK)의 가짜 자료 · 문구.
  *
- * ★ `GUIDE` · `RECOMMEND` · `OUT_OF_SCOPE` 의 글은 화면설계서 「안내 문구」 표 **그대로**다
+ * ★ `GUIDE` · `RECOMMEND`(`ai` 는 가짜 글) · `OUT_OF_SCOPE` 의 글은 화면설계서 「안내 문구」 표 **그대로**다
  *   (s02-front/docs/법인 설립 화면 보완 화면설계서.md). 고칠 때는 설계서를 먼저 고친다.
  * ★ 실제 화면은 이 문구 · 선택지를 공통 코드에서 읽는다 — 여기 박아 둔 것은 시안이기 때문이다.
  */
@@ -83,12 +83,14 @@ export const ANSWERS: readonly { code: Answer; name: string }[] = [
   { code: 'no', name: '아니오' },
   { code: 'unknown', name: '잘 모르겠음' },
 ];
-export const QUESTIONS = ['투자를 받을 계획이 있나요?', '지분을 자유롭게 넘기고 싶나요?', '대외 신뢰가 중요한가요?'] as const;
+export const QUESTIONS = ['투자를 받을 계획', '지분을 자유롭게 넘길지', '대외 신뢰가 중요한지'] as const;
 
 export interface Recommendation {
   title: string;
   types: readonly IncorpEntityType[];
   text: string;
+  /** 글 끝에 붙는 표시 — AI 추천에만. */
+  mark?: string;
 }
 
 const RECOMMEND = {
@@ -102,21 +104,23 @@ const RECOMMEND = {
     types: ['R', 'A'],
     text: '투자나 지분 이동 계획이 없다면 두 유형 모두 괜찮습니다. 가족·소수 동업처럼 지분을 묶어 두고 싶다면 유한회사도 좋습니다.',
   },
-  unsure: {
+  /** ★ 가짜 글이다 — 실제로는 범용 AI 서버가 도움 질문의 답으로 추천 유형과 이유를 쓴다. */
+  ai: {
     title: '주식회사',
     types: ['R'],
-    text: '가장 많이 쓰는 주식회사를 추천합니다. 나중에 투자를 받게 되어도 바꿀 필요가 없습니다.',
+    text: '아직 정하지 못한 답이 있어, 나중에 계획이 바뀌어도 대응하기 쉬운 주식회사를 추천합니다. 투자를 받거나 지분을 넘기게 되어도 회사 유형을 바꿀 필요가 없습니다. 지분을 가족·동업자끼리 묶어 두는 것이 더 중요하다면 유한회사도 살펴보세요.',
+    mark: '(AI 추천, 참고용)',
   },
 } satisfies Record<string, Recommendation>;
 
 /**
- * 추천 규칙 — 하나라도 「예」 → 주식회사 · 모두 「아니오」 → 둘 다 · 「잘 모르겠음」 2개 이상 → 주식회사.
- * ★ 설계서에 없는 경우(「아니오」 2 · 「잘 모르겠음」 1)는 「잘 모를 때」로 보인다 — 보고 「정할 것」.
+ * 추천 규칙(설계서 ①) — 하나라도 「예」 → 주식회사 · 모두 「아니오」 → 둘 다 · 그 밖(「잘 모르겠음」이 섞임) → AI 추천 자리.
+ * ★ AI 를 못 쓸 때의 「잘 모를 때」 글은 시안에서 보이지 않는다.
  */
 export function recommend(answers: readonly (Answer | null)[]): Recommendation | null {
   if (answers.some((a) => a === null)) return null;
   if (answers.includes('yes')) return RECOMMEND.stock;
-  return answers.every((a) => a === 'no') ? RECOMMEND.both : RECOMMEND.unsure;
+  return answers.every((a) => a === 'no') ? RECOMMEND.both : RECOMMEND.ai;
 }
 
 /**
@@ -126,6 +130,8 @@ export function recommend(answers: readonly (Answer | null)[]): Recommendation |
 export const LABEL_NOTES: Partial<Record<keyof IncorporationInfo, string | null>> = {
   nameEn: '영문 상호명을 작성하지 않으면 정관에 영문 상호명이 빠집니다.',
   publicNoticeMethod: '회사 홈페이지 또는 일간 신문',
+  fiscalStart: '예: 01-01',
+  fiscalEnd: '예: 12-31',
   meetingTime: '발기인총회 의사록의 시각',
   paymentBank: null,
   ceoPhone: null,
@@ -141,7 +147,25 @@ export const CASH_ONLY_NOTE = '현금출자만 진행합니다.';
 export type GuideKey = 'type' | 'people' | 'capital' | 'hq' | 'name';
 
 /** 팝업 하나 = 제목 + 글 묶음. 묶음이 둘이면(③) 작은 제목을 붙인다. */
-export const GUIDE: Record<GuideKey, { title: string; blocks: readonly { heading?: string; text: string }[] }> = {
+export interface Guide {
+  title: string;
+  blocks: readonly { heading?: string; text: string }[];
+}
+
+/** ③ 유한회사 — 1주 금액 대신 출자 1좌 금액. 발행할 주식 총수는 유한회사에 없다. */
+const LTD_CAPITAL_GUIDE: Guide = {
+  title: '자본 · 출자 안내',
+  blocks: [
+    {
+      heading: '출자 1좌 금액',
+      text: '출자 1좌 금액은 출자 한 단위의 금액입니다. 자본금 = 1좌 금액 × 출자 좌수이며, 최소 100원입니다.',
+    },
+  ],
+};
+
+export const guideOf = (item: GuideKey, isLtd: boolean): Guide => (item === 'capital' && isLtd ? LTD_CAPITAL_GUIDE : GUIDE[item]);
+
+const GUIDE: Record<GuideKey, Guide> = {
   type: {
     title: '회사 유형 안내',
     blocks: [
@@ -175,7 +199,7 @@ export const GUIDE: Record<GuideKey, { title: string; blocks: readonly { heading
     title: '본점 주소 안내',
     blocks: [
       {
-        text: '서울 등 대도시(과밀억제권역)에 본점을 두고 법인을 설립하면 등록면허세가 일반 세율보다 최대 3배까지 무거워질 수 있습니다. 예상 비용은 본점 주소를 기준으로 계산해 보여 드립니다.',
+        text: '서울 등 대도시(과밀억제권역)에 본점을 두고 법인을 설립하면 등록면허세가 일반 세율보다 최대 3배까지 무거워질 수 있습니다.',
       },
     ],
   },
@@ -191,14 +215,22 @@ export const GUIDE: Record<GuideKey, { title: string; blocks: readonly { heading
 
 // ── 대상 밖 — 법무사 연결 ────────────────────────────────────────────────────
 
-export type OutReason = 'founders' | 'foreign' | 'minor' | 'capital';
+export type OutReason = 'founders' | 'officer' | 'foreign' | 'minor' | 'capital';
 
-export const OUT_OF_SCOPE: Record<OutReason, string> = {
+const OUT_OF_SCOPE: Record<OutReason, string> = {
+  /** ★ 설계서 표에는 없는 글 — 「3명째 안내는 그대로 둔다」(2026-12-22)에 따라 남긴다. 유한회사는 `LTD_THIRD`. */
   founders: '발기인이 3명 이상이면 법무사가 진행합니다.',
+  officer: '발기인이 아닌 사람을 이사·감사로 선임하려면 법무사가 진행합니다.',
   foreign: '외국인·법인 발기인은 추가 서류가 필요해 법무사가 진행합니다.',
   minor: '미성년자 발기인은 법정대리인 동의가 필요해 법무사가 진행합니다.',
   capital: '자본금 10억 원 이상은 법무사가 진행합니다.',
 };
+
+/** 대상 밖 이유 — 유한회사는 「발기인」을 「사원」으로 읽는다(표의 「(유한회사는 사원)」). */
+export const outText = (reason: OutReason, founder: string): string => OUT_OF_SCOPE[reason].replaceAll('발기인', founder);
+
+/** ② 유한회사 사원 3명째. */
+export const LTD_THIRD = '사원이 2명 이하로 등록해 주세요.';
 
 /** 대상 기준 — 설계서 「공통 코드로 둘 것」. */
 export const FOUNDER_MAX = 2;

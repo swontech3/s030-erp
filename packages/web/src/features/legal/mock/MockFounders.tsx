@@ -3,7 +3,7 @@
 /**
  * ② 발기인 정보(유한회사는 사원 정보) — 칸 · 표 · 입력 줄은 지금 화면(`PersonsSection`) 그대로다. 더한 것은 셋:
  *   · 개인정보 동의 — 동의 전에는 주민등록번호 · 주소 칸이 잠긴다
- *   · 3명째 추가 · 외국인 · 미성년자 → 법무사 연결 안내
+ *   · 발기인이 아닌 이사 · 감사 · 외국인 · 미성년자 → 법무사 연결 안내
  *   · 제목 옆 [안내]
  * ★ 시안 — 목록은 화면에만 있다. 표의 주민번호는 지금 화면처럼 가려서 보인다.
  */
@@ -18,7 +18,7 @@ import form from '../corp-change-detail.module.css';
 import styles from './incorp-mock.module.css';
 import { MockAddressInput } from './MockAddressInput';
 import { GuideButton, LawyerNotice } from './MockNotices';
-import { EMPTY_ADDRESS, FOUNDER_MAX, rrnReason, type MockPerson, type OutReason } from './incorp-mock-data';
+import { EMPTY_ADDRESS, FOUNDER_MAX, LTD_THIRD, rrnReason, type MockPerson, type OutReason } from './incorp-mock-data';
 
 /** 칸 폭 — 지금 화면의 `PEOPLE_COLS`(CorpChangeDetail)와 같은 값. */
 const COLS = 'minmax(90px, 0.8fr) 70px minmax(90px, 0.8fr) 110px 140px minmax(160px, 1.6fr) 136px';
@@ -48,15 +48,19 @@ const blank = (): MockPerson => ({
   address: EMPTY_ADDRESS,
 });
 
+/** 발기인이 아닌데 임원 — 받지 않는다(설계서 ② 임원). */
+const isOutsideOfficer = (p: MockPerson) => !p.isFounder && (p.isDirector || p.isAuditor || p.isRepresentative);
+
 /** 목록에서 대상 밖 이유 — 같은 이유는 한 번만. */
 export function personReasons(persons: readonly MockPerson[]): OutReason[] {
   const found = persons.filter((p) => p.isFounder).map((p) => rrnReason(p.rrn));
-  return [...new Set(found)].filter((r): r is OutReason => r !== null);
+  return [...new Set([persons.some(isOutsideOfficer) ? ('officer' as const) : null, ...found])].filter((r): r is OutReason => r !== null);
 }
 
 export function MockFounders({
   persons,
   terms,
+  isLtd,
   unitsLabel,
   locked,
   onChange,
@@ -64,6 +68,7 @@ export function MockFounders({
 }: {
   persons: MockPerson[];
   terms: IncorpTerms;
+  isLtd: boolean;
   unitsLabel: string;
   /** 회사 유형을 고르기 전. */
   locked: boolean;
@@ -73,20 +78,23 @@ export function MockFounders({
   const [agreed, setAgreed] = useState(false);
   /** 입력 중인 한 명 — `id` 가 비면 새로 넣는 중. */
   const [draft, setDraft] = useState<MockPerson | null>(null);
-  /** 3명째를 추가하려 했다. */
-  const [third, setThird] = useState(false);
+  /** 3명째를 추가하려 했다 — 그때의 유형을 적어, 유형을 바꾸면 안내가 사라진다. */
+  const [thirdOf, setThirdOf] = useState<string | null>(null);
+  const third = thirdOf === terms.founder;
+  const setThird = (on: boolean) => setThirdOf(on ? terms.founder : null);
   const [seq, setSeq] = useState(1);
 
   const founders = persons.filter((p) => p.isFounder);
+  const full = founders.length >= FOUNDER_MAX;
   const rrnBad = draft !== null && draft.rrn !== '' && !isRrnShape(draft.rrn);
   const reasons: OutReason[] = [
-    ...(third ? (['founders'] as const) : []),
+    ...(third && !isLtd ? (['founders'] as const) : []),
     // 고치는 중인 사람은 입력 칸의 값으로 본다
     ...personReasons([...persons.filter((p) => p.id !== draft?.id), ...(draft ? [draft] : [])]),
   ];
 
   const add = () => {
-    if (founders.length >= FOUNDER_MAX) {
+    if (full) {
       setThird(true);
       return;
     }
@@ -94,7 +102,7 @@ export function MockFounders({
   };
 
   const save = () => {
-    if (!draft || rrnBad) return;
+    if (!draft || rrnBad || isOutsideOfficer(draft)) return;
     const others = persons.filter((p) => p.id !== draft.id);
     if (draft.isFounder && others.filter((p) => p.isFounder).length >= FOUNDER_MAX) {
       setThird(true);
@@ -131,7 +139,10 @@ export function MockFounders({
           variant="ghost"
           size="sm"
           iconLeft={<Icon name="plus" size={16} />}
-          disabled={locked || founders.length >= FOUNDER_MAX || (draft !== null && draft.id === '')}
+          // 유한회사는 막힌 모양만 — 눌러야 「사원이 2명 이하로 …」 글이 나온다
+          disabled={locked || (full && !isLtd) || (draft !== null && draft.id === '')}
+          aria-disabled={full || undefined}
+          style={full && isLtd && !locked ? { opacity: 0.45, cursor: 'not-allowed' } : undefined}
           onClick={add}
         >
           {terms.founder} 추가
@@ -293,16 +304,22 @@ export function MockFounders({
             <Button type="button" variant="ghost" size="sm" onClick={() => setDraft(null)}>
               취소
             </Button>
-            <Button type="button" variant="primary" size="sm" iconLeft={<Icon name="save" size={16} />} disabled={locked || rrnBad} onClick={save}>
+            <Button type="button" variant="primary" size="sm" iconLeft={<Icon name="save" size={16} />} disabled={locked || rrnBad || isOutsideOfficer(draft)} onClick={save}>
               {draft.id ? '목록에 반영' : '목록에 추가'}
             </Button>
           </div>
         </div>
       ) : null}
 
+      {third && isLtd ? (
+        <div className={`${styles.warn} ${styles.noticeGap}`} role="status" data-mock-warn="third">
+          <Icon name="triangle-alert" size={14} />
+          <span>{LTD_THIRD}</span>
+        </div>
+      ) : null}
       {reasons.length > 0 ? (
         <div className={styles.noticeGap}>
-          <LawyerNotice reasons={reasons} onSent={onSent} onClose={reasons.length === 1 && third ? () => setThird(false) : undefined} />
+          <LawyerNotice reasons={reasons} founder={terms.founder} onSent={onSent} onClose={reasons.length === 1 && third ? () => setThird(false) : undefined} />
         </div>
       ) : null}
     </section>

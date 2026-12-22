@@ -51,7 +51,7 @@ export function EntityTypeSection({ value, onPick }: { value: IncorpEntityType |
           {QUESTIONS.map((q, i) => (
             <div key={q} className={styles.question}>
               <span>
-                {i + 1}. {q}
+                {'①②③'[i]} {q}
               </span>
               <span className={styles.seg} role="group" aria-label={q}>
                 {ANSWERS.map((a) => (
@@ -72,6 +72,7 @@ export function EntityTypeSection({ value, onPick }: { value: IncorpEntityType |
             <p className={styles.recommend} role="status" data-mock-advice="1">
               <strong>추천 유형: {advice.title}</strong>
               {advice.text}
+              {advice.mark ? <span className={form.labelNote}> {advice.mark}</span> : null}
             </p>
           ) : null}
         </div>

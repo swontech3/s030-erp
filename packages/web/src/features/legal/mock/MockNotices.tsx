@@ -11,14 +11,14 @@ import { Button, Dialog, Icon } from '@/components/ds';
 import { BTN_XS } from '@/features/billing/BillingTable';
 import form from '../corp-change-detail.module.css';
 import styles from './incorp-mock.module.css';
-import { GUIDE, OUT_OF_SCOPE, type GuideKey, type OutReason } from './incorp-mock-data';
+import { guideOf, outText, type GuideKey, type OutReason } from './incorp-mock-data';
 
 /** 두 팝업이 같이 쓰는 폭. */
 const DIALOG_WIDTH = 560;
 
-export function GuideButton({ item }: { item: GuideKey }) {
+export function GuideButton({ item, isLtd = false }: { item: GuideKey; /** 유한회사 — ③ 의 글이 다르다. */ isLtd?: boolean }) {
   const [open, setOpen] = useState(false);
-  const guide = GUIDE[item];
+  const guide = guideOf(item, isLtd);
   return (
     <>
       <Button
@@ -60,10 +60,13 @@ const GUIDE_BTN = { ...BTN_XS, height: 24, padding: '0 8px', gap: 4 } as const;
 
 export function LawyerNotice({
   reasons,
+  founder,
   onSent,
   onClose,
 }: {
   reasons: readonly OutReason[];
+  /** 발기인 · 사원 — 이유 글의 사람 이름. */
+  founder: string;
   /** 시안 — 메일은 보내지 않고, 상태 이름만 「법무사 연결」로 바뀌는 것을 보인다. */
   onSent: () => void;
   /** 누른 일만 되돌리면 되는 안내(3명째 추가)에만 — 닫기. */
@@ -71,7 +74,7 @@ export function LawyerNotice({
 }) {
   const [asking, setAsking] = useState(false);
   if (reasons.length === 0) return null;
-  const lines = reasons.map((r) => OUT_OF_SCOPE[r]);
+  const lines = reasons.map((r) => outText(r, founder));
   return (
     <div className={`${form.banner} ${form.bannerWarning} ${styles.lawyer}`} role="status" data-mock-lawyer={reasons.join(' ')}>
       <Icon name="triangle-alert" size={16} />

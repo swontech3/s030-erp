@@ -112,6 +112,8 @@ export function IncorporationMock() {
   const capitalAmount = toCount(capital);
   const divides = capitalAmount !== null && capitalAmount > 0 && capitalAmount % par === 0;
   const issued = divides ? capitalAmount / par : null;
+  /** 설계서 ① 이 정한 유한회사 이름 — shared 는 아직 「출자좌수」. */
+  const issuedLabel = isLtd ? '출자 좌수' : '발행 주식 수';
   const parLabel = isLtd ? '출자 1좌 금액' : '1주 금액';
   const founders = persons.filter((p) => p.isFounder);
   const founderUnits = founders.reduce((s, p) => s + p.units, 0);
@@ -292,7 +294,8 @@ export function IncorporationMock() {
           <MockFounders
             persons={persons}
             terms={terms}
-            unitsLabel={terms.units}
+            isLtd={isLtd}
+            unitsLabel={isLtd ? issuedLabel : terms.units}
             locked={locked}
             onChange={setPersons}
             onSent={onSent}
@@ -302,7 +305,7 @@ export function IncorporationMock() {
             <div className={form.sectionHeader}>
               <div className={form.sectionTitle}>
                 <h2>{terms.capitalSection.replace('·', ' · ')} 정보</h2>
-                <GuideButton item="capital" />
+                <GuideButton item="capital" isLtd={isLtd} />
                 <span className={form.labelNote}>({CASH_ONLY_NOTE})</span>
               </div>
             </div>
@@ -353,7 +356,7 @@ export function IncorporationMock() {
                 )}
                 <div className={form.field}>
                   <span className={form.label}>
-                    {isLtd ? '출자좌수' : '발행 주식 수'}
+                    {issuedLabel}
                     <span className={styles.auto}>자동 계산</span>
                   </span>
                   <span className={`${form.readValue} ${form.tabular}${issued === null ? ` ${form.readEmpty}` : ''}`} data-mock-issued="1">
@@ -361,7 +364,7 @@ export function IncorporationMock() {
                   </span>
                 </div>
               </div>
-              {overCapital ? <LawyerNotice reasons={['capital']} onSent={onSent} /> : null}
+              {overCapital ? <LawyerNotice reasons={['capital']} founder={terms.founder} onSent={onSent} /> : null}
               {capitalAmount !== null && capitalAmount > 0 && !divides ? (
                 <div className={styles.warn} role="status" data-mock-warn="divide">
                   <Icon name="triangle-alert" size={14} />
@@ -373,7 +376,7 @@ export function IncorporationMock() {
               <div className={form.formRow}>
                 <div className={`${form.field} ${form.span4}`}>
                   <span className={form.label}>
-                    {terms.founder}별 {isLtd ? '출자좌수' : '주식 수'}
+                    {terms.founder}별 {isLtd ? issuedLabel : '주식 수'}
                     <span className={styles.auto}>자동 계산</span>
                   </span>
                   <span className={`${form.readValue} ${form.tabular}`} data-mock-shares="1">
@@ -392,7 +395,7 @@ export function IncorporationMock() {
                       <Icon name="triangle-alert" size={14} />
                       <span>
                         {terms.founder}의 합계 {krw(founderUnits)}
-                        {terms.unitWord}가 {isLtd ? '출자좌수' : '발행 주식 수'} {krw(issued)}
+                        {terms.unitWord}가 {issuedLabel} {krw(issued)}
                         {terms.unitWord}와 다릅니다. 서류를 만들 수 없습니다.
                       </span>
                     </div>
