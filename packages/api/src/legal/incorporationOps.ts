@@ -397,7 +397,11 @@ export async function saveIncorporationInfo(
     id,
     info,
     entityType,
-    entityHelp: type.value.helpAnswers ? recommendEntity(type.value.helpAnswers, setup.value) : row.entityHelp,
+    // 답이 그대로면 그때의 추천 이유를 지킨다 — 나중에 고친 문구로 덮어쓰지 않는다
+    entityHelp:
+      type.value.helpAnswers && type.value.helpAnswers.join() !== row.entityHelp?.answers.join()
+        ? recommendEntity(type.value.helpAnswers, setup.value)
+        : row.entityHelp,
     actor: actorOf(session),
   });
   return readIncorporationDetail(client, session, id);

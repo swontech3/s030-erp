@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
+  breaksIncorpSetup,
   checkIncorpInfoLimits,
   checkIncorpPersonLimits,
   fillText,
@@ -34,6 +35,13 @@ describe('공통 코드 → 설정', () => {
   it('빠진 코드 · 틀린 값은 이름으로 알린다', () => {
     const r = readIncorpSetup(ROWS.filter((x) => x.code !== 'CONSENT').map((x) => (x.code === 'FOUNDER_MAX' ? { ...x, description: '둘' } : x)));
     expect(r).toEqual({ ok: false, missing: ['LAW_EST_TX/CONSENT', 'LAW_EST_ST/FOUNDER_MAX'] });
+  });
+  it('코드 관리 — 비우거나 틀린 값은 막고 글 고치기는 된다', () => {
+    const b = (category: string, code: string, v: string | null) => breaksIncorpSetup(ROWS, { category, code }, v);
+    expect(b('LAW_EST_TX', 'RC_NO', null)).toBe(true);
+    expect(b('LAW_EST_ST', 'FOUNDER_MAX', '둘')).toBe(true);
+    expect(b('LAW_EST_TX', 'RC_NO', '새 글')).toBe(false);
+    expect(b('LAW_EST_ST', 'FOUNDER_MAX', '3')).toBe(false);
   });
   it('★ 어느 글에도 「법무사」 · 「30일」이 없다', () => {
     expect(JSON.stringify(DATA)).not.toMatch(/법무사|30일/);

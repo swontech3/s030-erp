@@ -10,6 +10,8 @@
 import type { CorpChangeFieldError } from './corp-change.ts';
 import { INCORP_LTD_ENTITY_TYPE, isIncorpEntityType, type IncorpEntityType, type IncorporationInfo } from './incorporation.ts';
 
+/** `readIncorpSetup` 이 읽는 분류. */
+export const INCORP_SETUP_CATEGORIES: readonly string[] = ['LAW_EST_QS', 'LAW_EST_RC', 'LAW_EST_TX', 'LAW_EST_PV', 'LAW_EST_ST'];
 export const INCORP_SETUP_USE_TP = '000';
 export const INCORP_QUESTION_CATEGORY = 'LAW_EST_QS';
 export const INCORP_RULE_CATEGORY = 'LAW_EST_RC';
@@ -234,4 +236,14 @@ export function checkIncorpInfoLimits(
     errors.push({ field: 'unitsAuthorized', message: setup.texts.WARN_AUTH });
   }
   return errors;
+}
+
+/** 코드 관리에서 이 줄의 설명을 이렇게 고치면 설정을 읽을 수 없게 되는가 — 되면 모든 설립 건이 열리지 않는다. */
+export function breaksIncorpSetup(
+  rows: Parameters<typeof readIncorpSetup>[0],
+  line: { category: string; code: string },
+  description: string | null,
+): boolean {
+  const read = readIncorpSetup(rows.map((r) => (r.category === line.category && r.code === line.code ? { ...r, description } : r)));
+  return !read.ok && (read.missing.includes(`${line.category}/${line.code}`) || read.missing.includes(line.category));
 }

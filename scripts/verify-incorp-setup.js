@@ -63,6 +63,12 @@ async function main() {
     check('S4', '만든 쪽 · 고친 쪽 = 운영사', r.created_role === 'operator' && r.updated_role === 'operator', r.updated_role);
     check('S5', '이사 1명 → 대표이사 자동', d.persons.filter((p) => p.isRepresentative).map((p) => p.name).join() === '김일', d.persons);
 
+    await c.query(`UPDATE public.tb_s080_incorporations SET entity_help = jsonb_set(entity_help, '{reason}', '"그때 글"') WHERE id = $1`, [id]);
+    await ops.saveIncorporationInfo(c, OP, id, { info: INFO, helpAnswers: ['N', 'U', 'N'] });
+    const kept = (await row(id)).entity_help.reason;
+    await ops.saveIncorporationInfo(c, OP, id, { info: INFO, helpAnswers: ['N', 'N', 'N'] });
+    check('S6', '같은 답이면 추천 이유 그대로 · 답이 바뀌면 새로', kept === '그때 글' && (await row(id)).entity_help.types.join() === 'R,A', kept);
+
     // 저장된 건의 사람
     const add = await ops.addIncorpPerson(c, OP, id, P('박삼'));
     check('P1', '3명째 발기인 추가 → 거절', fields(add).join() === 'isFounder', add);

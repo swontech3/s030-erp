@@ -421,11 +421,14 @@ export function IncorporationDetail({ draft, saved: initialSaved, picked = null,
   const [typeNotice, setTypeNotice] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
+  /** 고치면 그 칸의 오류 글이 사라진다. */
+  const clearError = (name: string) => setFieldErrors(({ [name]: _own, [`info.${name}`]: _info, ...rest }) => rest);
   const setText = (name: Exclude<InfoName, 'hq'>, value: string) => {
     setForm((f) => ({ ...f, text: { ...f.text, [name]: value } }));
-    // 고치면 그 칸의 오류 글이 사라진다
-    setFieldErrors(({ [name]: _own, [`info.${name}`]: _info, ...rest }) => rest);
+    clearError(name);
   };
+  /** 발행할 주식 총수를 고치는 중 — 지우는 동안 기본값이 다시 차지 않게 한다. */
+  const [authFocus, setAuthFocus] = useState(false);
 
   // ── 사람 — 두 모드 모두 이 자리가 들고 있다 ─────────────────────────────
   // ★ 새 건에서 회사를 골랐으면 대표자 한 줄을 미리 넣는다(결정 2026-11-02) — 저장된 건은 저장된 사람 그대로.
@@ -859,6 +862,17 @@ export function IncorporationDetail({ draft, saved: initialSaved, picked = null,
           value={shown}
           disabled={disabled}
           inputMode="numeric"
+          onFocus={() => {
+            if (name !== 'unitsAuthorized') return;
+            setText(name, shown);
+            setAuthFocus(true);
+          }}
+          onBlur={() => {
+            if (name !== 'unitsAuthorized') return;
+            // 기본값 그대로면 비워 둔다 — 자본금을 고칠 때 따라간다
+            if (issued !== null && info.unitsAuthorized === issued * setup.authTimes) setText(name, '');
+            setAuthFocus(false);
+          }}
           onChange={(e) => setText(name, formatMoneyInput(e.currentTarget))}
         />
         {error ? <span className={styles.fieldError}>{error}</span> : null}
@@ -1022,7 +1036,10 @@ export function IncorporationDetail({ draft, saved: initialSaved, picked = null,
                   className={`${styles.select}${errorFor('companyTypePosition') ? ` ${styles.inputInvalid}` : ''}`}
                   value={form.companyTypePosition}
                   disabled={disabled}
-                  onChange={(e) => setForm((f) => ({ ...f, companyTypePosition: e.target.value }))}
+                  onChange={(e) => {
+                    setForm((f) => ({ ...f, companyTypePosition: e.target.value }));
+                    clearError('companyTypePosition');
+                  }}
                 >
                   {positions.map((p) => (
                     <option key={p.code} value={p.code}>
@@ -1050,7 +1067,12 @@ export function IncorporationDetail({ draft, saved: initialSaved, picked = null,
                 <AddressInput
                   value={form.hq}
                   disabled={disabled}
-                  onChange={(hq) => setForm((f) => ({ ...f, hq }))}
+                  onChange={(hq) => {
+                    // 다른 건물을 찾으면 앞 주소의 상세(계약 호실 · 건물 이름)를 남기지 않는다
+                    const moved = form.hq.zipCode !== '' && hq.zipCode !== form.hq.zipCode;
+                    setForm((f) => ({ ...f, hq: moved ? { ...hq, addressDetail: '' } : hq }));
+                    clearError('hq');
+                  }}
                   onError={notify}
                 />
                 {errorFor('hq') ? <span className={styles.fieldError}>{errorFor('hq')}</span> : null}
@@ -1079,8 +1101,8 @@ export function IncorporationDetail({ draft, saved: initialSaved, picked = null,
 
           {/*
             ── 자본 · 주식 정보(유한회사는 자본 · 출자 정보) ──
-            ★ 1행 자본금 · 1주의 금액 · 발행할 주식의 총수 · 설립시 발행주식 총수(화면 이름표만, `SCREEN_LABELS`)(유한회사에 없는 칸은 비운다).
-              「사람별 합계」(표시만, 결정 2026-11-02)는 행을 정하지 않아 2행에 둔다.
+            ★ 1행 자본금 · 1주의 금액 · 발행할 주식의 총수 · 발행 주식 수(자동 계산). 유한회사에는 총수 칸이 없다.
+              2행은 발기인별 주식 수 · 지분율(표시만)과 합계가 다를 때의 경고다.
           */}
           <section className={styles.section}>
             <div className={styles.sectionHeader}>
@@ -1120,7 +1142,7 @@ export function IncorporationDetail({ draft, saved: initialSaved, picked = null,
                       'unitsAuthorized',
                       '발행할 주식 총수',
                       fillText(setup.texts.NOTE_AUTH, { 배수: String(setup.authTimes) }),
-                      form.text.unitsAuthorized || showCount(info.unitsAuthorized),
+                      authFocus ? form.text.unitsAuthorized : form.text.unitsAuthorized || showCount(info.unitsAuthorized),
                     )}
                 <div className={styles.field}>
                   <span className={styles.label}>
@@ -1361,7 +1383,11 @@ const draftOf = (p: IncorpPersonView): PersonDraft => ({
 
 /** 역할 체크 — 발기인을 풀면 임원 체크도 함께 풀린다(발기인이 아닌 임원은 받지 않는다). */
 const withRole = (p: PersonDraft, key: RoleKey, on: boolean): PersonDraft =>
-  key === 'isFounder' && !on ? { ...p, isFounder: false, isDirector: false, isAuditor: false, isRepresentative: false } : { ...p, [key]: on };
+  key === 'isFounder' && !on
+    ? { ...p, isFounder: false, isDirector: false, isAuditor: false, isRepresentative: false }
+    : key === 'isDirector' && !on
+      ? { ...p, isDirector: false, isRepresentative: false } // 이사가 아니면 대표도 아니다
+      : { ...p, [key]: on };
 
 /**
  * 사람 표 + 입력 칸. 저장 · 삭제가 어디로 가는지는 부모가 정한다(임시 모드는 화면에서만, 저장된 건은
@@ -1427,13 +1453,16 @@ function PersonsSection({
   const oneDirector = draft !== null && others.filter((p) => p.isDirector).length + (draft.isDirector ? 1 : 0) === 1;
   const roleBlocked = (key: RoleKey) =>
     draft !== null &&
-    ((!draft.isFounder && (key !== 'isFounder' || (othersFull && !isLtd))) || (key === 'isRepresentative' && oneDirector));
+    // 예전 건의 「발기인이 아닌 임원」은 체크를 풀 수는 있게 둔다
+    ((!draft.isFounder && !draft[key] && (key !== 'isFounder' || (othersFull && !isLtd))) || (key === 'isRepresentative' && oneDirector));
   const roleChecked = (key: RoleKey) => draft !== null && (key === 'isRepresentative' && oneDirector ? draft.isDirector : draft[key]);
 
   const save = async () => {
     if (!draft || rrnMessage) return;
     if (draft.isFounder && othersFull) {
       setThird(true);
+      // 주식회사는 [추가] 가 잠겨 있어 예전 건(3명 이상)을 고칠 때만 온다 — 까닭을 알린다
+      if (!isLtd) setError(`${terms.founder}은 ${setup.founderMax}명까지입니다. 넘는 사람을 먼저 삭제해 주세요.`);
       return;
     }
     setThird(false);
