@@ -3,7 +3,7 @@
  *
  * ★★★ 누가 무엇을 보는지는 **RLS 가 가른다**(042 `erp_org_scope`). 이 파일은 단체 조건을 적지 않는다 —
  *    반드시 `scopeOfSession` 스코프 안에서 부른다(법인변경 `db/corpChanges.ts` 머리말과 같다).
- * ★★ ERP 회사표(`tb_s080_companies`)는 **읽지도 쓰지도 않는다**(결정 2026-10-11 — 설립 건은 삐용 단체가 키,
+ * ★★ ERP 회사표(`tb_s080_companies`)에는 **쓰지 않는다** — 읽는 것은 새 건의 본점 기본값(입주사의 계약 호실, 2026-12-23 `tenantHeadOffice`)뿐이다(결정 2026-10-11 — 설립 건은 삐용 단체가 키,
  *    상호 · 본점은 설립 건에 둔다, 완료 뒤 ERP 에 쓰지 않는다). 단체코드만 법인변경과 같이 읽는다(`tenantOrgCode`).
  * ★★ 사람 수정 · 삭제는 **`incorporation_id` 를 함께 건다** — 다른 건의 사람 ID 로 두드리면 0건이다.
  *    부모 건과 다른 단체의 사람은 복합 FK 가 만들 수 없게 한다(042).
@@ -18,9 +18,13 @@ import type {
   IncorporationListFilter,
 } from '@swonbiz/shared/domain/incorporation-detail';
 import { INCORP_ENTITY_TYPE, isIncorpEntityType, type IncorpEntityType } from '@swonbiz/shared/domain/incorporation';
+import { INCORP_SETUP_USE_TP, BUILD_ZIP_CATEGORY, type IncorpTypeHelp } from '@swonbiz/shared/domain/incorporation-setup';
+import { CONTRACT_PREMISES, type ScopeRole } from '@swonbiz/shared';
+import { subleaseTargetLabel } from '@swonbiz/shared/domain/contract-document';
 import type { IncorpPrintLogItem } from '@swonbiz/shared/domain/incorporation-print';
 import type { ScopedClient } from './withCompanyScope.ts';
 import type { RrnStored } from './corpChanges.ts';
+import { listCodes } from './lookups.ts';
 
 interface Rows<T> {
   rows: T[];
@@ -101,6 +105,14 @@ export interface IncorporationRow {
   cancelReason: string | null;
   writtenOn: string | null;
   completedOn: string | null;
+  privacyConsentOn: string | null;
+  entityHelp: IncorpTypeHelp | null;
+}
+
+/** 누가 — 회원 ID 와 운영사 · 입주사 쪽(053). */
+export interface IncorpActor {
+  id: string;
+  role: ScopeRole;
 }
 
 const INC_COLUMNS = `id, org_id, org_code, entity_type, status,
@@ -113,7 +125,8 @@ const INC_COLUMNS = `id, org_id, org_code, entity_type, status,
        to_char(created_at, 'YYYY-MM-DD') AS created_on,
        status_before_cancel, cancel_reason,
        to_char(written_at, 'YYYY-MM-DD') AS written_on,
-       to_char(completed_at, 'YYYY-MM-DD') AS completed_on`;
+       to_char(completed_at, 'YYYY-MM-DD') AS completed_on,
+       to_char(privacy_consent_at AT TIME ZONE 'Asia/Seoul', 'YYYY-MM-DD') AS privacy_consent_on, entity_help`;
 
 interface IncRow {
   id: string;
@@ -145,6 +158,8 @@ interface IncRow {
   cancel_reason: string | null;
   written_on: string | null;
   completed_on: string | null;
+  privacy_consent_on: string | null;
+  entity_help: IncorpTypeHelp | null;
 }
 
 const toRow = (r: IncRow): IncorporationRow => ({
@@ -180,6 +195,8 @@ const toRow = (r: IncRow): IncorporationRow => ({
   cancelReason: r.cancel_reason,
   writtenOn: r.written_on,
   completedOn: r.completed_on,
+  privacyConsentOn: r.privacy_consent_on,
+  entityHelp: r.entity_help,
 });
 
 /** 건 하나 — 안 보이면(없거나 남의 단체) null. `forUpdate` 는 법인변경과 같은 뜻. */
@@ -215,7 +232,10 @@ export async function insertIncorporation(
     orgCode: string | null;
     entityType: IncorpEntityType;
     info: IncorpInfoInput;
-    actor: string;
+    actor: IncorpActor;
+    /** 개인정보 동의 — true 면 지금 · 이 사람으로 남긴다. */
+    privacyConsent?: boolean;
+    entityHelp?: IncorpTypeHelp | null;
   },
 ): Promise<void> {
   await q(
@@ -226,19 +246,22 @@ export async function insertIncorporation(
         capital_amount, par_value, units_authorized, units_issued,
         public_notice_method, fiscal_start, fiscal_end, planned_date, purposes,
         meeting_time, payment_bank, ceo_phone, metro_surcharge,
-        created_at, updated_at, created_by, updated_by)
+        created_at, updated_at, created_by, updated_by, created_role, updated_role,
+        privacy_consent_at, privacy_consent_by, entity_help)
      VALUES ($1, $2, $3, $4, $5, $6, $7,
              $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21::date, $22,
              $23, $24, $25, $26,
-             now(), now(), $27, $27)`,
-    [args.id, args.status, OPERATOR_ID, args.orgId, args.orgCode, args.entityType, ESTABLISHMENT_METHOD, ...infoParams(args.info), args.actor],
+             now(), now(), $27, $27, $28, $28,
+             CASE WHEN $29::boolean THEN now() END, CASE WHEN $29::boolean THEN $27 END, $30::jsonb)`,
+    [args.id, args.status, OPERATOR_ID, args.orgId, args.orgCode, args.entityType, ESTABLISHMENT_METHOD, ...infoParams(args.info),
+      args.actor.id, args.actor.role, args.privacyConsent === true, args.entityHelp ? JSON.stringify(args.entityHelp) : null],
   );
 }
 
 /** 설립 정보 — 통째로 바꾼다. 상태 확인은 부르는 쪽이 같은 트랜잭션에서 먼저(`forUpdate`). */
 export async function updateIncorporationInfo(
   client: ScopedClient,
-  args: { id: string; info: IncorpInfoInput; actor: string },
+  args: { id: string; info: IncorpInfoInput; entityType: IncorpEntityType; entityHelp: IncorpTypeHelp | null; actor: IncorpActor },
 ): Promise<void> {
   await q(
     client,
@@ -248,14 +271,51 @@ export async function updateIncorporationInfo(
             capital_amount = $8, par_value = $9, units_authorized = $10, units_issued = $11,
             public_notice_method = $12, fiscal_start = $13, fiscal_end = $14, planned_date = $15::date, purposes = $16,
             meeting_time = $17, payment_bank = $18, ceo_phone = $19, metro_surcharge = $20,
-            updated_at = now(), updated_by = $21
+            updated_at = now(), updated_by = $21, updated_role = $22, entity_type = $23, entity_help = $24::jsonb
       WHERE id = $1`,
-    [args.id, ...infoParams(args.info), args.actor],
+    [args.id, ...infoParams(args.info), args.actor.id, args.actor.role, args.entityType, args.entityHelp ? JSON.stringify(args.entityHelp) : null],
   );
 }
 
-export async function touchIncorporation(client: ScopedClient, id: string, actor: string): Promise<void> {
-  await q(client, `UPDATE public.tb_s080_incorporations SET updated_at = now(), updated_by = $2 WHERE id = $1`, [id, actor]);
+export async function touchIncorporation(client: ScopedClient, id: string, actor: IncorpActor): Promise<void> {
+  await q(client, `UPDATE public.tb_s080_incorporations SET updated_at = now(), updated_by = $2, updated_role = $3 WHERE id = $1`, [id, actor.id, actor.role]);
+}
+
+/** 개인정보 동의 — 받은 사람 · 시각. 이미 있으면 처음 것을 그대로 둔다. */
+export async function recordIncorpConsent(client: ScopedClient, id: string, actor: IncorpActor): Promise<void> {
+  await q(
+    client,
+    `UPDATE public.tb_s080_incorporations
+        SET privacy_consent_at = now(), privacy_consent_by = $2, updated_at = now(), updated_by = $2, updated_role = $3
+      WHERE id = $1 AND privacy_consent_at IS NULL`,
+    [id, actor.id, actor.role],
+  );
+}
+
+/**
+ * 입주사의 본점 기본값 — 종료일이 안 지난 확정 계약 가운데 가장 늦게 끝나는 것(2026-12-23). 없으면 null = 비입주사.
+ * 주소 모양은 전대차 계약서의 사업장 주소 줄과 같다: `{건물 주소} {계약호실}호 {건물 이름}`. 우편번호는 공통 코드 `BUILD_ZIP`.
+ */
+export async function tenantHeadOffice(client: ScopedClient, orgId: number): Promise<{ zipCode: string; address: string; addressDetail: string } | null> {
+  const { rows } = await q<{ build_id: string; contract_room: string | null }>(
+    client,
+    `SELECT k.build_id, k.contract_room
+       FROM public.tb_s080_contracts k
+       JOIN public.tb_s080_companies c ON c.company_id = k.company_id
+      WHERE c.link_s020_org_id = $1 AND k.status = 'confirmed'
+        AND k.end_date::date >= (now() AT TIME ZONE 'Asia/Seoul')::date
+      ORDER BY k.end_date DESC, k.contract_id LIMIT 1`,
+    [orgId],
+  );
+  const k = rows[0];
+  if (!k) return null;
+  const zip = (await listCodes(client, [{ category: BUILD_ZIP_CATEGORY, useTp: INCORP_SETUP_USE_TP }])).find((c) => c.code === k.build_id);
+  const t = subleaseTargetLabel({ buildingAddress: CONTRACT_PREMISES.PREFIX, buildingSuffix: CONTRACT_PREMISES.SUFFIX, contractRoom: k.contract_room });
+  return {
+    zipCode: (zip?.description ?? '').trim(),
+    address: t.prefix,
+    addressDetail: [t.room ? `${t.room}호` : '', t.suffix].filter(Boolean).join(' '),
+  };
 }
 
 /**
@@ -265,10 +325,10 @@ export async function touchIncorporation(client: ScopedClient, id: string, actor
  */
 export async function updateIncorporationStatus(
   client: ScopedClient,
-  args: { id: string; from: string; to: string; actor: string; cancelReason?: string | null; snapshot?: unknown },
+  args: { id: string; from: string; to: string; actor: IncorpActor; cancelReason?: string | null; snapshot?: unknown },
 ): Promise<boolean> {
-  const params: unknown[] = [args.id, args.from, args.to, args.actor];
-  const set = ['status = $3', 'updated_at = now()', 'updated_by = $4'];
+  const params: unknown[] = [args.id, args.from, args.to, args.actor.id, args.actor.role];
+  const set = ['status = $3', 'updated_at = now()', 'updated_by = $4', 'updated_role = $5'];
   if (args.to === 'X') {
     params.push(args.cancelReason ?? null);
     set.push('status_before_cancel = $2', 'cancelled_at = now()', `cancel_reason = $${params.length}`);
@@ -428,6 +488,16 @@ export async function updateIncorpPerson(
     params,
   );
   return rows[0] ? toPerson(rows[0]) : null;
+}
+
+/** 대표이사 체크만 맞춘다 — `ids` 만 대표, 나머지는 해제(`settleRepresentatives`). */
+export async function setIncorpRepresentatives(client: ScopedClient, incorporationId: string, ids: readonly string[]): Promise<void> {
+  await q(
+    client,
+    `UPDATE public.tb_s080_incorp_persons SET is_representative = (id = ANY($2::text[])), updated_at = now()
+      WHERE incorporation_id = $1 AND is_representative <> (id = ANY($2::text[]))`,
+    [incorporationId, ids],
+  );
 }
 
 /** 사람 삭제 — `incorporation_id` 를 함께 건다. */

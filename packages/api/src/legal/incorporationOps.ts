@@ -11,7 +11,9 @@
  * ★★ ERP 회사표에 쓰지 않는다(결정 2026-10-11) — 단 하나, 완료(C) 때 회사유형만 적는다(결정 2026-11-05,
  *   `incorpCompanyType.ts`). 다른 칸은 그대로 링크 안내.
  * ★ 상호 표기위치는 코드표 `NAME_POSITION` 에 있는 값만(F · B). 비면 기본값 F 로 저장한다(결정 2026-10-11).
- * ★ 회사 형태(결정 2026-10-31)는 코드표 `MEMBER_TYPE`/001 에 켜져 있는 R · A 만 — 새 건을 만들 때만 받는다.
+ * ★ 회사 형태(결정 2026-10-31)는 코드표 `MEMBER_TYPE`/001 에 켜져 있는 R · A 만 — 서류작성중(P)이면 바꿀 수 있다(2026-12-23).
+ * ★ 입력 제한(2026-12-23) — 자본금 · 1주 금액 · 발행할 총수 · 발기인 인원 · 외국인 · 미성년자 · 동의는 **저장할 때** 거절한다
+ *   (shared `incorporation-setup.ts`, 화면과 같은 함수). 문구 · 기준값은 공통 코드에서 읽는다(`setupOf`).
  *   형태가 이름표 · 검증 · 경고 · 상호 합치기를 가른다(shared `incorporation.ts`).
  */
 import { randomUUID } from 'node:crypto';
@@ -47,6 +49,8 @@ import {
   incorporationDisplayName,
   parseIncorpInfo,
   parseIncorpPersonBody,
+  parseIncorpType,
+  type IncorpPersonInput,
   type IncorpFirstSaveInput,
   type IncorpInfoInput,
   type IncorpPersonView,
@@ -57,6 +61,25 @@ import {
   type IncorporationListItem,
   type IncorporationListResponse,
 } from '@swonbiz/shared/domain/incorporation-detail';
+import {
+  INCORP_BASE_CATEGORY,
+  INCORP_PAR_CATEGORY,
+  INCORP_QUESTION_CATEGORY,
+  INCORP_RULE_CATEGORY,
+  INCORP_SETUP_USE_TP,
+  INCORP_TEXT_CATEGORY,
+  checkIncorpInfoLimits,
+  checkIncorpPersonLimits,
+  issuedUnits,
+  readIncorpSetup,
+  recommendEntity,
+  settleRepresentatives,
+  settleUnits,
+  setupText,
+  type IncorpSetup,
+} from '@swonbiz/shared/domain/incorporation-setup';
+import type { CorpChangeFieldError } from '@swonbiz/shared/domain/corp-change';
+import type { IncorpEntityType } from '@swonbiz/shared/domain/incorporation';
 import { pickCorpChangeOptions, type CodeOption } from '@swonbiz/shared/domain/corp-change-list';
 import { encrypt } from '../lib/crypto.ts';
 import type { ScopedClient } from '../db/withCompanyScope.ts';
@@ -70,10 +93,14 @@ import {
   insertIncorporation,
   listIncorpPersons,
   listIncorporations,
+  recordIncorpConsent,
+  setIncorpRepresentatives,
+  tenantHeadOffice,
   touchIncorporation,
   updateIncorpPerson,
   updateIncorporationInfo,
   updateIncorporationStatus,
+  type IncorpActor,
   type IncorporationRow,
 } from '../db/incorporations.ts';
 import type { OpError, OpResult } from './corpChangeOps.ts';
@@ -94,7 +121,29 @@ const REFUSAL_STATUS: Readonly<Record<TransitionRefusal, OpError['status']>> = {
   unknown_status: 409,
 };
 
-const actorOf = (session: { s020MemberId: number }) => String(session.s020MemberId);
+const actorOf = (session: ErpSession): IncorpActor => ({ id: String(session.s020MemberId), role: session.role });
+
+/** 문구 · 선택지 · 기준값 — 공통 코드. 빠진 것이 있으면 무엇이 없는지 알리고 멈춘다(짐작해 메우지 않는다). */
+async function setupOf(client: ScopedClient): Promise<OpResult<IncorpSetup>> {
+  const categories = [INCORP_QUESTION_CATEGORY, INCORP_RULE_CATEGORY, INCORP_TEXT_CATEGORY, INCORP_PAR_CATEGORY, INCORP_BASE_CATEGORY];
+  const read = readIncorpSetup(await listCodes(client, categories.map((category) => ({ category, useTp: INCORP_SETUP_USE_TP }))));
+  return read.ok ? read : fail(409, 'setup_missing', `법인설립 공통 코드가 없거나 올바르지 않습니다: ${read.missing.join(', ')}`);
+}
+
+/** 코드표에 켜져 있는 회사 형태인가 — 기본값(R)은 늘 받는다. */
+async function checkEntity(client: ScopedClient, entity: IncorpEntityType): Promise<OpError | null> {
+  if (entity === INCORP_ENTITY_TYPE || (await entityTypes(client)).some((c) => c.code === entity)) return null;
+  const message = '회사 형태가 올바르지 않습니다';
+  return fail(400, 'invalid_request', message, [{ field: 'entityType', message }]);
+}
+
+const refuseWith = (errors: CorpChangeFieldError[]): OpError => fail(400, 'invalid_request', errors[0]!.message, errors);
+const limitsOf = (p: IncorpPersonInput, storedRrn: string | null = null) => ({
+  ...p,
+  hasAddress: Boolean(p.zipCode || p.address || p.addressDetail),
+  hasNewRrn: p.rrn !== undefined,
+  rrn: p.rrn ?? storedRrn,
+});
 const sealRrn = (digits: string): RrnStored => ({ cipher: encrypt(digits), masked: maskRrn(digits) });
 
 /** 단체코드(표시용) — 법인변경과 같다(운영사 = 팝업 값, 회사 = ERP 의 입주사 코드 또는 null). */
@@ -177,6 +226,9 @@ export async function readIncorporationDraft(
   target: OrgTarget,
 ): Promise<OpResult<IncorporationDraftResponse>> {
   const orgCode = await orgCodeFor(client, session, target);
+  const setup = await setupOf(client);
+  if (!setup.ok) return setup;
+  const hqDefault = await tenantHeadOffice(client, target.orgId);
   return {
     ok: true,
     value: {
@@ -189,6 +241,9 @@ export async function readIncorporationDraft(
       defaultNamePosition: DEFAULT_NAME_POSITION,
       entityTypes: await entityTypes(client),
       defaultEntityType: INCORP_ENTITY_TYPE,
+      setup: setup.value,
+      isTenant: hqDefault !== null,
+      hqDefault,
     },
   };
 }
@@ -202,13 +257,30 @@ export async function createIncorporation(
   session: ErpSession,
   input: IncorpFirstSaveInput,
 ): Promise<OpResult<{ id: string }>> {
-  // 회사 형태 — 기본값(R)이 아니면 코드표에 켜져 있어야 한다(위치와 같은 규칙, 자리 `entityType`)
-  if (input.entityType !== INCORP_ENTITY_TYPE && !(await entityTypes(client)).some((c) => c.code === input.entityType)) {
-    const message = '회사 형태가 올바르지 않습니다';
-    return fail(400, 'invalid_request', message, [{ field: 'entityType', message }]);
-  }
+  const badEntity = await checkEntity(client, input.entityType);
+  if (badEntity) return badEntity;
+  const setup = await setupOf(client);
+  if (!setup.ok) return setup;
   const settled = await settlePosition(client, input.info);
   if (!settled.ok) return settled;
+  const info = settleUnits(settled.value, input.entityType, setup.value.authTimes);
+  const errors = [
+    ...checkIncorpInfoLimits(info, setup.value, input.entityType),
+    ...input.persons.flatMap((p, i) =>
+      checkIncorpPersonLimits(
+        limitsOf(p),
+        {
+          setup: setup.value,
+          entity: input.entityType,
+          otherFounders: input.persons.slice(0, i).filter((x) => x.isFounder).length,
+          consented: input.privacyConsent,
+        },
+        (key) => `persons.${i}.${key}`,
+      ),
+    ),
+  ];
+  if (errors.length > 0) return refuseWith(errors);
+  const persons = settleRepresentatives(input.persons.map((p) => ({ ...p, id: randomUUID() })));
 
   const id = randomUUID();
   await insertIncorporation(client, {
@@ -217,12 +289,14 @@ export async function createIncorporation(
     orgId: input.orgId,
     orgCode: await orgCodeFor(client, session, input),
     entityType: input.entityType,
-    info: settled.value,
+    info,
     actor: actorOf(session),
+    privacyConsent: input.privacyConsent,
+    entityHelp: input.helpAnswers ? recommendEntity(input.helpAnswers, setup.value) : null,
   });
-  for (const p of input.persons) {
+  for (const p of persons) {
     await insertIncorpPerson(client, {
-      id: randomUUID(),
+      id: p.id,
       incorporationId: id,
       orgId: input.orgId,
       input: p,
@@ -243,10 +317,12 @@ export async function readIncorporationDetail(
 ): Promise<OpResult<IncorporationDetailResponse>> {
   const row = await getIncorporation(client, id);
   if (!row) return NOT_FOUND;
-  return { ok: true, value: await detailOf(client, session, row) };
+  const setup = await setupOf(client);
+  if (!setup.ok) return setup;
+  return { ok: true, value: await detailOf(client, session, row, setup.value) };
 }
 
-async function detailOf(client: ScopedClient, session: ErpSession, row: IncorporationRow): Promise<IncorporationDetailResponse> {
+async function detailOf(client: ScopedClient, session: ErpSession, row: IncorporationRow, setup: IncorpSetup): Promise<IncorporationDetailResponse> {
   const persons = await listIncorpPersons(client, row.id);
   const composedName = composeIncorporationName(row.info.nameKo, row.info.companyTypePosition, row.entityType);
   const types = await entityTypes(client);
@@ -263,6 +339,11 @@ async function detailOf(client: ScopedClient, session: ErpSession, row: Incorpor
     defaultNamePosition: DEFAULT_NAME_POSITION,
     entityTypes: types,
     defaultEntityType: INCORP_ENTITY_TYPE,
+    setup,
+    isTenant: (await tenantHeadOffice(client, row.orgId)) !== null,
+    hqDefault: null, // 저장된 건의 본점은 저장된 값이다
+    privacyConsentOn: row.privacyConsentOn,
+    entityHelp: row.entityHelp,
     entityType: row.entityType,
     entityTypeName: types.find((c) => c.code === row.entityType)?.name ?? row.entityType,
     info: row.info,
@@ -295,15 +376,59 @@ export async function saveIncorporationInfo(
   const raw = typeof body === 'object' && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
   const parsed = parseIncorpInfo(raw.info ?? {});
   if (!parsed.ok) return fail(400, 'invalid_request', parsed.message, parsed.errors);
+  const type = parseIncorpType(raw);
+  if (!type.ok) return fail(400, 'invalid_request', type.message, type.errors);
 
   const row = await getIncorporation(client, id, { forUpdate: true });
   if (!row) return NOT_FOUND;
-  if (!canEditCorpChange(row.status)) return NOT_EDITABLE;
+  if (!canEditCorpChange(row.status)) return NOT_EDITABLE; // ★ 회사 형태도 여기서 막힌다 — E · C 에서는 바꿀 수 없다
+  const entityType = type.value.entityType ?? row.entityType;
+  const badEntity = await checkEntity(client, entityType);
+  if (badEntity) return badEntity;
+  const setup = await setupOf(client);
+  if (!setup.ok) return setup;
 
   const settled = await settlePosition(client, parsed.value);
   if (!settled.ok) return settled;
-  await updateIncorporationInfo(client, { id, info: settled.value, actor: actorOf(session) });
+  const info = settleUnits(settled.value, entityType, setup.value.authTimes);
+  const errors = checkIncorpInfoLimits(info, setup.value, entityType);
+  if (errors.length > 0) return refuseWith(errors);
+  await updateIncorporationInfo(client, {
+    id,
+    info,
+    entityType,
+    // 답이 그대로면 그때의 추천 이유를 지킨다 — 나중에 고친 문구로 덮어쓰지 않는다
+    entityHelp:
+      type.value.helpAnswers && type.value.helpAnswers.join() !== row.entityHelp?.answers.join()
+        ? recommendEntity(type.value.helpAnswers, setup.value)
+        : row.entityHelp,
+    actor: actorOf(session),
+  });
   return readIncorporationDetail(client, session, id);
+}
+
+/** 개인정보 동의(저장된 건) — 받은 사람 · 시각을 남긴다. 새 건은 첫 저장이 함께 남긴다. */
+export async function consentIncorporation(client: ScopedClient, session: ErpSession, id: string): Promise<OpResult<IncorporationDetailResponse>> {
+  const parent = await lockEditable(client, id);
+  if (!parent.ok) return parent;
+  await recordIncorpConsent(client, id, actorOf(session));
+  return readIncorporationDetail(client, session, id);
+}
+
+/** 작성완료 때 한 번 더 — 저장 제한(저장된 값) + 나누어떨어지지 않는 자본금. */
+function completeErrors(row: IncorporationRow, persons: readonly IncorpPersonView[], setup: IncorpSetup): CorpChangeFieldError[] {
+  const { entityType: entity, info } = row;
+  const errors = checkIncorpInfoLimits(info, setup, entity);
+  if (info.capitalAmount && info.parValue && issuedUnits(info.capitalAmount, info.parValue) === null) {
+    errors.push({ field: 'parValue', message: setupText(setup, 'WARN_DIVIDE', entity) });
+  }
+  persons.forEach((p, i) => {
+    const otherFounders = persons.slice(0, i).filter((x) => x.isFounder).length;
+    const ctx = { setup, entity, otherFounders, consented: row.privacyConsentOn !== null };
+    const own = { ...p, hasAddress: Boolean(p.zipCode || p.address || p.addressDetail), hasNewRrn: p.rrnMasked !== null, rrn: p.rrnMasked };
+    errors.push(...checkIncorpPersonLimits(own, ctx, (key) => `persons.${i}.${key}`));
+  });
+  return errors;
 }
 
 // =============================================================================
@@ -332,6 +457,8 @@ export async function transitionIncorporation(
   if (row.status !== from) return STALE;
   const completing = row.status === 'P' && to === 'E';
   const persons = completing ? await listIncorpPersons(client, row.id) : [];
+  const setup = completing ? await setupOf(client) : null;
+  if (setup && !setup.ok) return setup;
 
   const check = checkIncorporationTransition({
     from: row.status,
@@ -340,6 +467,7 @@ export async function transitionIncorporation(
     statusBeforeCancel: row.statusBeforeCancel,
     content: completing ? { info: row.info, persons: persons.map(personForValidation) } : undefined,
     entityType: row.entityType,
+    ...(setup ? { founderMax: setup.value.founderMax, extra: () => completeErrors(row, persons, setup.value) } : {}),
   });
   if (!check.ok) {
     const status = REFUSAL_STATUS[check.code];
@@ -389,6 +517,27 @@ async function lockEditable(client: ScopedClient, id: string): Promise<OpResult<
   return { ok: true, value: row };
 }
 
+/** 저장 제한 — 외국인 · 미성년자 · 인원 · 발기인 아닌 임원 · 동의(shared). 저장된 번호는 마스킹 값으로 본다. */
+async function checkPerson(client: ScopedClient, row: IncorporationRow, p: IncorpPersonInput, personId: string | null): Promise<OpError | null> {
+  const setup = await setupOf(client);
+  if (!setup.ok) return setup;
+  const all = await listIncorpPersons(client, row.id);
+  const errors = checkIncorpPersonLimits(limitsOf(p, all.find((x) => x.id === personId)?.rrnMasked ?? null), {
+    setup: setup.value,
+    entity: row.entityType,
+    otherFounders: all.filter((x) => x.isFounder && x.id !== personId).length,
+    consented: row.privacyConsentOn !== null,
+  });
+  return errors.length > 0 ? refuseWith(errors) : null;
+}
+
+/** 사람이 바뀐 뒤 — 대표이사를 맞추고(이사 1명이면 그 이사) 그 사람의 최종 모양을 돌려준다. */
+async function settlePersons(client: ScopedClient, id: string, personId: string | null): Promise<IncorpPersonView | undefined> {
+  const settled = settleRepresentatives(await listIncorpPersons(client, id), personId);
+  await setIncorpRepresentatives(client, id, settled.filter((p) => p.isRepresentative).map((p) => p.id));
+  return settled.find((p) => p.id === personId);
+}
+
 export async function addIncorpPerson(
   client: ScopedClient,
   session: ErpSession,
@@ -400,6 +549,8 @@ export async function addIncorpPerson(
   const parent = await lockEditable(client, id);
   if (!parent.ok) return parent;
   const p = parsed.value;
+  const refused = await checkPerson(client, parent.value, p, null);
+  if (refused) return refused;
   const person = await insertIncorpPerson(client, {
     id: randomUUID(),
     incorporationId: id,
@@ -407,8 +558,9 @@ export async function addIncorpPerson(
     input: p,
     rrn: p.rrn ? sealRrn(p.rrn) : null,
   });
+  const settled = await settlePersons(client, id, person.id);
   await touchIncorporation(client, id, actorOf(session));
-  return { ok: true, value: person };
+  return { ok: true, value: settled ?? person };
 }
 
 export async function editIncorpPerson(
@@ -423,6 +575,8 @@ export async function editIncorpPerson(
   const parent = await lockEditable(client, id);
   if (!parent.ok) return parent;
   const p = parsed.value;
+  const refused = await checkPerson(client, parent.value, p, personId);
+  if (refused) return refused;
   const person = await updateIncorpPerson(client, {
     id: personId,
     incorporationId: id,
@@ -431,8 +585,9 @@ export async function editIncorpPerson(
   });
   // ★ 다른 건의 사람 ID 면 0건 — 404(그 사람이 다른 건에 있다는 것을 알려 주지 않는다).
   if (!person) return fail(404, 'not_found', '사람을 찾을 수 없습니다');
+  const settled = await settlePersons(client, id, person.id);
   await touchIncorporation(client, id, actorOf(session));
-  return { ok: true, value: person };
+  return { ok: true, value: settled ?? person };
 }
 
 export async function removeIncorpPerson(
@@ -445,6 +600,7 @@ export async function removeIncorpPerson(
   if (!parent.ok) return parent;
   const gone = await deleteIncorpPerson(client, { id: personId, incorporationId: id });
   if (!gone) return fail(404, 'not_found', '사람을 찾을 수 없습니다');
+  await settlePersons(client, id, null);
   await touchIncorporation(client, id, actorOf(session));
   return { ok: true, value: null };
 }

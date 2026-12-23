@@ -24,6 +24,10 @@ describe('sidoOf — 시·도 줄임말 → 정식 이름', () => {
     expect(sidoOf(`${short} 어느구 어느로 1`)).toBe(full);
   });
 
+  it('「서울시」도 서울특별시로 본다(2026-12-23)', () => {
+    expect(sidoOf('서울시 강남구 봉은사로55길 19')).toBe('서울특별시');
+  });
+
   it('표는 17개뿐이다', () => {
     expect(Object.keys(SIDO_FULL_NAMES)).toHaveLength(17);
   });

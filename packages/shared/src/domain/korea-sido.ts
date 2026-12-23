@@ -33,5 +33,7 @@ export const SIDO_FULL_NAMES: Readonly<Record<string, string>> = {
 /** 주소 → 시·도 정식 이름. 첫 낱말이 표에 있으면 정식 이름, 없으면 첫 낱말 그대로, 주소가 비면 ''. */
 export function sidoOf(address: string | null | undefined): string {
   const first = (address ?? '').trim().split(/\s+/)[0] ?? '';
+  // 계약 정보의 건물 주소는 「서울시 …」로 시작한다(2026-12-23) — 이것도 서울이다
+  if (first === '서울시') return SIDO_FULL_NAMES.서울!;
   return SIDO_FULL_NAMES[first] ?? first;
 }

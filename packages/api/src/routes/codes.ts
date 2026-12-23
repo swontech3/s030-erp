@@ -69,6 +69,8 @@ import {
   type UsageHit,
 } from '../db/codes.ts';
 import { CODE_USAGE, pinnedRefFor, usageRefsFor } from '@swonbiz/shared/domain/code-usage';
+import { INCORP_SETUP_CATEGORIES, INCORP_SETUP_USE_TP, breaksIncorpSetup } from '@swonbiz/shared/domain/incorporation-setup';
+import { listCodes } from '../db/lookups.ts';
 import { CODE_BIZ_TP_CODES, isLockedBizTp, isLockedPartition } from '@swonbiz/shared/domain/code-biz-tp';
 
 const OPERATOR = 'operator';
@@ -744,6 +746,12 @@ export function registerCodeRoutes(app: FastifyInstance): void {
         if (dup) return { kind: 'duplicate' as const, code, category: line.category, useTp: line.use_tp };
       }
 
+      /* 법인설립 설정(2026-12-23) — 비우거나 틀린 값이면 모든 설립 건이 열리지 않는다. 고친 뒤의 모양으로 먼저 읽어 본다. */
+      if (INCORP_SETUP_CATEGORIES.includes(line.category) && line.use_tp === INCORP_SETUP_USE_TP) {
+        const rows = await listCodes(client, INCORP_SETUP_CATEGORIES.map((category) => ({ category, useTp: INCORP_SETUP_USE_TP })));
+        if (breaksIncorpSetup(rows, line, text(req.body?.description))) return { kind: 'bad-setup' as const };
+      }
+
       await updateLine(client, {
         lineId: line.line_id,
         patch: {
@@ -761,6 +769,8 @@ export function registerCodeRoutes(app: FastifyInstance): void {
     switch (result.kind) {
       case 'missing':
         return notFound(reply, '코드값');
+      case 'bad-setup':
+        return badRequest(reply, '법인설립 화면이 쓰는 값입니다 — 설명 칸을 비우거나 다른 모양의 값으로 바꿀 수 없습니다');
       case 'locked':
         return inUse(reply, lockedText('코드값'));
       case 'pinned':

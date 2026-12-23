@@ -250,7 +250,7 @@ export const CONTRACT_LESSOR = {
   /** 이용계약서 서명란 「갑 :」 뒤에 오는 주소. */
   ADDRESS_FULL: "서울특별시 강남구 봉은사로 55길 19, 3층(삼성동, 우리빌딩)",
   /** 전대차 서명란 주소. 시안이 이용계약서와 **다른 표기**를 쓴다 — 그대로 둔다. */
-  ADDRESS_SHORT: "서울시 강남구 봉은사로55길 19, 3층(우리빌딩)",
+  ADDRESS_SHORT: "서울특별시 강남구 봉은사로55길 19, 3층(우리빌딩)",
   TEL: "070-4355-2312",
 } as const;
 
@@ -262,7 +262,7 @@ export const CONTRACT_LESSOR = {
  *    최종 모양: `{PREFIX} {계약호실}호 {SUFFIX}`
  */
 export const CONTRACT_PREMISES = {
-  PREFIX: "서울시 강남구 봉은사로55길 19, 3층",
+  PREFIX: "서울특별시 강남구 봉은사로55길 19, 3층",
   SUFFIX: "(삼성동, 우리빌딩)",
 } as const;
 
