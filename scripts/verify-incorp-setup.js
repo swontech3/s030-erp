@@ -120,7 +120,7 @@ async function main() {
     await as(t);
     const td = await ops.readIncorporationDraft(c, t, { orgId: TENANT, orgCode: null });
     check('H1', '입주사 — 전대차 계약서와 같은 주소 + 우편번호(회사 세션)',
-      td.ok && td.value.isTenant && `${td.value.hqDefault.address} ${td.value.hqDefault.addressDetail}` === '서울시 강남구 봉은사로55길 19, 3층 1-6호 (삼성동, 우리빌딩)' && td.value.hqDefault.zipCode === '06097', td.value?.hqDefault ?? td);
+      td.ok && td.value.isTenant && `${td.value.hqDefault.address} ${td.value.hqDefault.addressDetail}` === '서울특별시 강남구 봉은사로55길 19, 3층 1-6호 (삼성동, 우리빌딩)' && td.value.hqDefault.zipCode === '06097', td.value?.hqDefault ?? td);
     await as(OP);
     const outs = [await ops.readIncorporationDraft(c, OP, { orgId: ORG, orgCode: null }), await ops.readIncorporationDraft(c, OP, { orgId: EXPIRED, orgCode: null })];
     check('H2', '비입주사 · 종료일 지난 계약 → 빈칸', outs.every((o) => o.ok && !o.value.isTenant && o.value.hqDefault === null), outs.map((o) => o.value?.hqDefault));

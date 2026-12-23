@@ -262,7 +262,7 @@ export const CONTRACT_LESSOR = {
  *    최종 모양: `{PREFIX} {계약호실}호 {SUFFIX}`
  */
 export const CONTRACT_PREMISES = {
-  PREFIX: "서울시 강남구 봉은사로55길 19, 3층",
+  PREFIX: "서울특별시 강남구 봉은사로55길 19, 3층",
   SUFFIX: "(삼성동, 우리빌딩)",
 } as const;
 
