@@ -13,8 +13,8 @@
  * ★ 상호는 「순수 상호 + 회사유형 + 위치(앞 F / 뒤 B)」를 합친다(결정 2026-10-11, `composeIncorporationName`).
  *   위치 선택지는 코드표 `NAME_POSITION`, 기본값은 앞(F).
  *   ★ 유한회사(A)도 같은 방식이다(결정 2026-11-02) — 「유한회사」를 위치대로 합친다. 10-31 의 「입력값 그대로」는 버렸다.
- * ★ 회사 형태(주식회사 R · 유한회사 A, 코드표 `MEMBER_TYPE`/001)는 **새 건을 만들 때만** 고른다(첫 저장의 `entityType`).
- *   저장된 건은 바꾸지 않는다. 보내지 않으면 주식회사(지금까지와 같다).
+ * ★ 회사 형태(주식회사 R · 유한회사 A, 코드표 `MEMBER_TYPE`/001) — 첫 저장의 `entityType`. 저장된 건도 서류작성중(P)이면
+ *   바꿀 수 있다(2026-12-23, 작성완료에서 되돌린 건 포함). 첫 저장에 보내지 않으면 주식회사.
  */
 import type { ScopeRole } from '../session.ts';
 import { parseDay } from './day.ts';
@@ -30,6 +30,7 @@ import {
   type IncorpEntityType,
   type IncorporationInfo,
 } from './incorporation.ts';
+import { isHelpAnswers, type HelpAnswer, type IncorpSetup, type IncorpTypeHelp } from './incorporation-setup.ts';
 
 export { maskRrn };
 
@@ -307,10 +308,36 @@ export interface IncorpFirstSaveInput extends OrgTarget {
   entityType: IncorpEntityType;
   info: IncorpInfoInput;
   persons: IncorpPersonInput[];
+  /** 도움 질문의 답 셋 — 묻지 않았으면 null. 추천 유형 · 이유는 서버가 붙인다. */
+  helpAnswers: HelpAnswer[] | null;
+  /** 개인정보 동의 — true 일 때만 받은 사람 · 시각을 남긴다. */
+  privacyConsent: boolean;
+}
+
+/** 설립 정보 저장에 함께 오는 것 — 보내지 않은 칸은 undefined(그대로 둔다). */
+export interface IncorpTypeInput {
+  entityType: IncorpEntityType | undefined;
+  helpAnswers: HelpAnswer[] | undefined;
+}
+
+/** `{ entityType?, helpAnswers? }` — 첫 저장 · 설립 정보 저장이 같이 읽는다. */
+export function parseIncorpType(raw: Record<string, unknown>): Parsed<IncorpTypeInput> {
+  const errors: CorpChangeFieldError[] = [];
+  const { entityType, helpAnswers } = raw;
+  if (entityType != null && !isIncorpEntityType(entityType)) errors.push({ field: 'entityType', message: '회사 형태는 주식회사 · 유한회사 중 하나입니다' });
+  if (helpAnswers != null && !isHelpAnswers(helpAnswers)) errors.push({ field: 'helpAnswers', message: '도움 질문의 답이 올바르지 않습니다' });
+  if (errors.length > 0) return badAt(errors);
+  return {
+    ok: true,
+    value: {
+      entityType: isIncorpEntityType(entityType) ? entityType : undefined,
+      helpAnswers: isHelpAnswers(helpAnswers) ? helpAnswers : undefined,
+    },
+  };
 }
 
 /**
- * 첫 [저장] 본문 `{ orgId?, orgCode?, entityType?, info, persons[] }` — 하나라도 틀리면 아무것도 만들지 않는다.
+ * 첫 [저장] 본문 `{ orgId?, orgCode?, entityType?, helpAnswers?, privacyConsent?, info, persons[] }` — 하나라도 틀리면 아무것도 만들지 않는다.
  * 남의 단체(403)가 먼저다.
  */
 export function parseIncorpFirstSave(
@@ -322,12 +349,8 @@ export function parseIncorpFirstSave(
   if (!org.ok) return org;
 
   const errors: CorpChangeFieldError[] = [];
-  const rawEntity = body.entityType;
-  let entityType: IncorpEntityType = INCORP_ENTITY_TYPE;
-  if (rawEntity !== undefined && rawEntity !== null) {
-    if (isIncorpEntityType(rawEntity)) entityType = rawEntity;
-    else errors.push({ field: 'entityType', message: '회사 형태는 주식회사 · 유한회사 중 하나입니다' });
-  }
+  const type = parseIncorpType(body);
+  if (!type.ok) errors.push(...(type.errors ?? []));
   const info = parseIncorpInfo(body.info ?? {});
   if (!info.ok) errors.push(...(info.errors ?? [{ field: 'info', message: info.message }]));
 
@@ -341,8 +364,18 @@ export function parseIncorpFirstSave(
       else errors.push(...(parsed.errors ?? [{ field: `persons.${i}`, message: parsed.message }]));
     });
   }
-  if (errors.length > 0 || !info.ok) return badAt(errors);
-  return { ok: true, value: { ...org.value, entityType, info: info.value, persons } };
+  if (errors.length > 0 || !info.ok || !type.ok) return badAt(errors);
+  return {
+    ok: true,
+    value: {
+      ...org.value,
+      entityType: type.value.entityType ?? INCORP_ENTITY_TYPE,
+      info: info.value,
+      persons,
+      helpAnswers: type.value.helpAnswers ?? null,
+      privacyConsent: body.privacyConsent === true,
+    },
+  };
 }
 
 // =============================================================================
@@ -382,11 +415,17 @@ export interface IncorporationDraftResponse {
   entityTypes: CodeOption[];
   /** 형태 기본값(R). */
   defaultEntityType: IncorpEntityType;
+  /** 공통 코드에서 읽은 문구 · 선택지 · 기준값(2026-12-23). */
+  setup: IncorpSetup;
+  /** 입주사인가 — 종료일이 안 지난 확정 계약이 있는 회사. */
+  isTenant: boolean;
+  /** 새 건의 본점에 채울 계약 주소 + 호실. 비입주사는 null. */
+  hqDefault: { zipCode: string; address: string; addressDetail: string } | null;
 }
 
 export interface IncorporationDetailResponse extends IncorporationDraftResponse {
   id: string;
-  /** 이 건의 회사 형태 — 만들 때 고른 것(바꾸지 않는다). */
+  /** 이 건의 회사 형태. */
   entityType: IncorpEntityType;
   /** 형태 이름(코드표), 없으면 코드값. */
   entityTypeName: string;
@@ -404,6 +443,10 @@ export interface IncorporationDetailResponse extends IncorporationDraftResponse 
   cancelReason: string | null;
   writtenOn: string | null;
   completedOn: string | null;
+  /** 개인정보 동의를 받은 날 `YYYY-MM-DD`. 없으면 null — 주민번호 · 주소를 받지 않는다. */
+  privacyConsentOn: string | null;
+  /** 도움 질문의 답 · 추천 이유. */
+  entityHelp: IncorpTypeHelp | null;
   /** 막지 않는 경고(`incorporationWarnings`). */
   warnings: string[];
 }

@@ -52,7 +52,7 @@ async function main() {
       const caseE = async (orgId, entityType) => {
         await as(OP);
         const id = randomUUID();
-        await insertIncorporation(c, { id, status: 'E', orgId, orgCode: null, entityType, info: info.value, actor: 'verify' });
+        await insertIncorporation(c, { id, status: 'E', orgId, orgCode: null, entityType, info: info.value, actor: { id: 'verify', role: 'operator' } });
         return id;
       };
       const complete = async (s, id) => {

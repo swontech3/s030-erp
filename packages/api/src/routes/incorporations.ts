@@ -16,6 +16,7 @@ import { scopeOfSession, withCompanyScope, type ScopedClient } from '../db/withC
 import type { OpResult } from '../legal/corpChangeOps.ts';
 import {
   addIncorpPerson,
+  consentIncorporation,
   createIncorporation,
   deleteIncorporationOp,
   editIncorpPerson,
@@ -85,7 +86,7 @@ export function registerIncorporationRoutes(app: FastifyInstance, deps: Incorpor
     return send(reply, result);
   });
 
-  /** 설립 정보 저장 `{ info }` — P 만, 내용 검증 없음(임시 저장). 성공하면 새 상세. */
+  /** 설립 정보 저장 `{ info, entityType?, helpAnswers? }` — P 만(임시 저장, 입력 제한만 본다). 성공하면 새 상세. */
   app.patch<{ Params: { id: string }; Body: unknown }>('/legal/incorporations/:id', async (req, reply) => {
     const session = requireSession(req);
     const result = await deps.run(session, (client) => saveIncorporationInfo(client, session, req.params.id, req.body));
@@ -104,6 +105,12 @@ export function registerIncorporationRoutes(app: FastifyInstance, deps: Incorpor
     const session = requireSession(req);
     const result = await deps.run(session, (client) => deleteIncorporationOp(client, session, req.params.id, req.query?.from));
     return result.ok ? reply.code(204).send() : send(reply, result);
+  });
+
+  /** 개인정보 동의 — 받은 사람 · 시각을 남긴다(본문 없음). P 만. 성공하면 새 상세. */
+  app.post<{ Params: { id: string } }>('/legal/incorporations/:id/consent', async (req, reply) => {
+    const session = requireSession(req);
+    return send(reply, await deps.run(session, (client) => consentIncorporation(client, session, req.params.id)));
   });
 
   app.post<{ Params: { id: string }; Body: unknown }>('/legal/incorporations/:id/persons', async (req, reply) => {
