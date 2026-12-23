@@ -13,7 +13,8 @@
  *     `incorpFieldDefsOf`). 수권 · 발행 주식 수 · 공고방법 칸은 유한회사에 없어 보이지 않는다(정관 36조에 자리가 없다)
  *   · 사람은 발기인 · 이사 · 감사 · 대표이사 체크(겹쳐 체크 가능) + 인수수량 + 취임일
  *   · 사업목적은 텍스트 칸 하나(한 줄에 하나 — 법인변경과 같은 `purposeLines`), 고르기 팝업을 쓴다
- *   · 정관이 고정 배치라 **사업목적 최대 20줄 · 발기인 최대 5명** — 넘으면 작성완료(P→E) 때 거절
+ *   · 정관이 고정 배치라 **사업목적 최대 20줄** — 넘으면 작성완료(P→E) 때 거절
+ *   · 발기인(사원) 최대 인원은 공통 코드 `LAW_EST_ST`/`FOUNDER_MAX` 다(2026-12-23, `incorporation-setup.ts`) — 저장 때도 막는다
  *
  * =============================================================================
  * ★★ 상태 흐름은 법인변경과 하나다 — P → E → C, 그리고 X (S · A 없음)
@@ -96,9 +97,6 @@ export function incorpMethodOf(entity: IncorpEntityType): string {
 
 /** 정관 고정 배치의 한도(결정 3). */
 export const INCORP_PURPOSE_MAX = 20;
-export const INCORP_FOUNDER_MAX = 5;
-/** 유한회사 사원 한도 — 대상이 사원 1~2명이다(결정 2026-10-31). 정관(유한회사)의 표 · 서명란도 2명으로 높이를 잡았다. */
-export const INCORP_LTD_MEMBER_MAX = 2;
 /** 유한회사 정관은 자본금 10억 원 미만(공증 면제) 기준이다(결정 2026-10-31) — 넘으면 경고만. */
 export const INCORP_LTD_CAPITAL_LIMIT = 1_000_000_000;
 
@@ -126,7 +124,7 @@ export interface IncorpFieldDef {
   type: IncorpFieldType;
   /** 작성완료(P→E) 때 필수인가. ★ 필수 표시는 여기 한 곳이다 — 검증과 화면의 `*` 가 이 값을 읽는다. */
   required: boolean;
-  /** 칸 아래 안내. */
+  /** 이름표 옆 괄호 안내(2026-12-23). 공통 코드에서 읽는 글은 여기 없다(`incorporation-setup.ts`). */
   hint?: string;
 }
 
@@ -135,39 +133,38 @@ export interface IncorpFieldDef {
  * ★ 상호 · 본점은 설립 건에 둔다(결정 7). 입주 예정사의 본점은 ERP 계약 호실 주소가 기본값이다(화면 · API 몫).
  */
 export const INCORP_FIELD_DEFS: readonly IncorpFieldDef[] = [
-  { name: 'nameKo', label: '상호(국문)', type: 'text', required: true, hint: '「주식회사」를 빼고 적습니다' },
-  { name: 'nameEn', label: '상호(영문)', type: 'text', required: false, hint: '비우면 정관에 영문 상호 문장이 빠집니다' },
+  { name: 'nameKo', label: '상호(국문)', type: 'text', required: true, hint: '주식회사 빼고 작성' },
+  { name: 'nameEn', label: '상호(영문)', type: 'text', required: false, hint: '영문 상호명을 작성하지 않으면 정관에 영문 상호명이 빠집니다.' },
   { name: 'hq', label: '본점', type: 'address', required: true },
   { name: 'capitalAmount', label: '자본금', type: 'amount', required: true },
   { name: 'parValue', label: '1주의 금액', type: 'amount', required: true },
   { name: 'unitsAuthorized', label: '발행할 주식의 총수', type: 'count', required: true },
   { name: 'unitsIssued', label: '설립 때 발행하는 주식의 총수', type: 'count', required: true },
-  { name: 'publicNoticeMethod', label: '공고방법', type: 'text', required: false, hint: '비우면 「회사의 인터넷 홈페이지」' },
-  { name: 'fiscalStart', label: '사업연도 시작', type: 'monthDay', required: true, hint: 'MM-DD (예: 01-01)' },
-  { name: 'fiscalEnd', label: '사업연도 끝', type: 'monthDay', required: true, hint: 'MM-DD (예: 12-31)' },
+  { name: 'publicNoticeMethod', label: '공고방법', type: 'text', required: false, hint: '회사 홈페이지 또는 일간 신문' },
+  { name: 'fiscalStart', label: '사업연도 시작', type: 'monthDay', required: true, hint: '예: 01-01' },
+  { name: 'fiscalEnd', label: '사업연도 끝', type: 'monthDay', required: true, hint: '예: 12-31' },
   { name: 'plannedDate', label: '설립예정일', type: 'date', required: true },
   {
     name: 'meetingTime',
     label: '개회시간',
     type: 'time',
     required: false,
-    hint: `발기인총회 의사록의 시각입니다. 폐회시간은 ${CLOSING_AFTER_MINUTES}분 뒤로 찍힙니다`,
+    hint: '발기인총회 의사록의 시각',
   },
-  { name: 'paymentBank', label: '납입은행(지점)', type: 'text', required: false, hint: '조사보고서 · 주식인수증의 납입기관입니다' },
-  { name: 'ceoPhone', label: '대표이사 전화', type: 'text', required: false, hint: '설립등기신청서 서명란의 전화입니다' },
+  { name: 'paymentBank', label: '납입은행(지점)', type: 'text', required: false },
+  { name: 'ceoPhone', label: '대표이사 전화', type: 'text', required: false },
   {
     name: 'metroSurcharge',
     label: '대도시 중과',
     type: 'check',
     required: false,
-    hint: '등록면허세를 3배로 계산합니다. 본점이 서울이면 기본으로 체크됩니다',
   },
   {
     name: 'purposes',
     label: '사업목적',
     type: 'textarea',
     required: true,
-    hint: `설립 때 목적 전체를 한 줄에 하나씩 적습니다(최대 ${INCORP_PURPOSE_MAX}줄). 「위 각 호에 부대되는 일체의 사업」은 서류가 붙입니다`,
+    hint: `설립목적은 최대 ${INCORP_PURPOSE_MAX}줄`,
   },
 ];
 
@@ -198,7 +195,7 @@ const LTD_HIDDEN: ReadonlySet<string> = new Set(['unitsAuthorized', 'unitsIssued
 
 const LTD_FIELD_DEFS: readonly IncorpFieldDef[] = INCORP_FIELD_DEFS.filter((d) => !LTD_HIDDEN.has(d.name)).map((d) =>
   d.name === 'nameKo'
-    ? { ...d, hint: '「유한회사」를 빼고 적습니다' }
+    ? { ...d, hint: '유한회사 빼고 작성' }
     : d.name === 'parValue'
       ? { ...d, label: '1좌의 금액' }
       : d,
@@ -353,8 +350,13 @@ export function validateIncorporationPerson(
  * 칸 → 사람 → 서로 맞물리는 값(자본금 · 주식 수 · 인수수량 합 · 한도) 순으로 본다.
  * 유한회사(`entity` A)는 `validateLtdIncorporation` — 칸 · 이름표 · 한도 · 자본금 맞추기가 다르다.
  */
-export function validateIncorporation(content: IncorporationContent, entity: IncorpEntityType = INCORP_ENTITY_TYPE): CorpChangeFieldError[] {
-  if (entity === INCORP_LTD_ENTITY_TYPE) return validateLtdIncorporation(content);
+export function validateIncorporation(
+  content: IncorporationContent,
+  /** 발기인(사원) 최대 인원 — 공통 코드 값. */
+  founderMax: number,
+  entity: IncorpEntityType = INCORP_ENTITY_TYPE,
+): CorpChangeFieldError[] {
+  if (entity === INCORP_LTD_ENTITY_TYPE) return validateLtdIncorporation(content, founderMax);
   const { info, persons } = content;
   const errors = INCORP_FIELD_DEFS.flatMap((d) => checkInfoField(d, info[d.name]));
 
@@ -370,8 +372,8 @@ export function validateIncorporation(content: IncorporationContent, entity: Inc
   persons.forEach((p, i) => errors.push(...validateIncorporationPerson(p, i)));
   const founders = persons.filter((p) => p.isFounder);
   if (founders.length === 0) errors.push({ field: 'persons', message: '발기인을 1명 이상 등록하세요' });
-  if (founders.length > INCORP_FOUNDER_MAX) {
-    errors.push({ field: 'persons', message: `발기인은 ${INCORP_FOUNDER_MAX}명까지입니다(지금 ${founders.length}명) — 정관에 들어가는 사람 수입니다` });
+  if (founders.length > founderMax) {
+    errors.push({ field: 'persons', message: `발기인은 ${founderMax}명까지입니다(지금 ${founders.length}명) — 정관에 들어가는 사람 수입니다` });
   }
   if (!persons.some((p) => p.isRepresentative)) errors.push({ field: 'persons', message: '대표이사를 1명 이상 등록하세요' });
 
@@ -426,7 +428,7 @@ export function incorpPersonsCapital(
  *   · 사원 1명 이상 · 2명까지(대상 1~2명 · 정관 표 높이)
  *   · 자본금 = 1좌의 금액 × 사원 출자좌수 합(정관 제4조 · 제5조 · 제6조가 맞물린다)
  */
-function validateLtdIncorporation(content: IncorporationContent): CorpChangeFieldError[] {
+function validateLtdIncorporation(content: IncorporationContent, founderMax: number): CorpChangeFieldError[] {
   const { info, persons } = content;
   const errors = LTD_FIELD_DEFS.flatMap((d) => checkInfoField(d, info[d.name]));
 
@@ -440,8 +442,8 @@ function validateLtdIncorporation(content: IncorporationContent): CorpChangeFiel
   persons.forEach((p, i) => errors.push(...validateIncorporationPerson(p, i, INCORP_LTD_ENTITY_TYPE)));
   const members = persons.filter((p) => p.isFounder);
   if (members.length === 0) errors.push({ field: 'persons', message: '사원을 1명 이상 등록하세요' });
-  if (members.length > INCORP_LTD_MEMBER_MAX) {
-    errors.push({ field: 'persons', message: `사원은 ${INCORP_LTD_MEMBER_MAX}명까지입니다(지금 ${members.length}명) — 유한회사 설립은 사원 1~2명이 대상입니다` });
+  if (members.length > founderMax) {
+    errors.push({ field: 'persons', message: `사원은 ${founderMax}명까지입니다(지금 ${members.length}명) — 유한회사 설립은 사원 1~2명이 대상입니다` });
   }
   if (!persons.some((p) => p.isRepresentative)) errors.push({ field: 'persons', message: '대표이사를 1명 이상 등록하세요' });
 
@@ -503,7 +505,18 @@ export function checkIncorporationTransition(req: {
   content?: IncorporationContent;
   /** 회사 형태 — 없으면 주식회사. */
   entityType?: IncorpEntityType;
+  /** 발기인(사원) 최대 인원(공통 코드) — `content` 와 함께 준다. */
+  founderMax?: number;
+  /** 저장 제한 등 더 볼 것 — 작성완료 검증 뒤에 붙는다(같은 칸의 오류가 있으면 뺀다). */
+  extra?: () => CorpChangeFieldError[];
 }): TransitionCheck {
-  const { content, entityType, ...rest } = req;
-  return checkLegalTransition({ ...rest, validate: content ? () => validateIncorporation(content, entityType) : undefined });
+  const { content, entityType, founderMax = 0, extra, ...rest } = req;
+  const validate = content
+    ? () => {
+        const base = validateIncorporation(content, founderMax, entityType);
+        const more = extra?.() ?? [];
+        return [...more, ...base.filter((e) => !more.some((m) => m.field === e.field))];
+      }
+    : undefined;
+  return checkLegalTransition({ ...rest, validate });
 }

@@ -46,6 +46,8 @@
  */
 
 /** 코드값을 담는 업무 컬럼 하나. */
+import { INCORP_TEXT_CODES } from './incorporation-setup.ts';
+
 export interface CodeUsageRef {
   /** 코드 카테고리(머리). */
   category: string;
@@ -225,6 +227,35 @@ export interface PinnedCodeRef {
  * ★ 이름 변경은 허용한다. 앱이 보는 것은 코드값이고 이름은 화면 문구다.
  */
 export const PINNED_CODES: readonly PinnedCodeRef[] = [
+  /** 법인설립 화면 보완(2026-12-23) — 도움 질문 · 추천 규칙 · 문구 · 기준값의 자리. 값은 설명 칸이라 고칠 수 있다. */
+  {
+    category: 'LAW_EST_QS',
+    useTp: '000',
+    codes: ['Q1', 'Q2', 'Q3'],
+    source: 'packages/shared/src/domain/incorporation-setup.ts (INCORP_QUESTION_CODES)',
+    label: '법인설립 도움 질문',
+  },
+  {
+    category: 'LAW_EST_RC',
+    useTp: '000',
+    codes: ['YES', 'NO', 'ETC'],
+    source: 'packages/shared/src/domain/incorporation-setup.ts (INCORP_RULE_CODES)',
+    label: '법인설립 회사 유형 추천 규칙',
+  },
+  {
+    category: 'LAW_EST_TX',
+    useTp: '000',
+    codes: INCORP_TEXT_CODES,
+    source: 'packages/shared/src/domain/incorporation-setup.ts (INCORP_TEXT_CODES)',
+    label: '법인설립 안내 문구',
+  },
+  {
+    category: 'LAW_EST_ST',
+    useTp: '000',
+    codes: ['AUTH_TIMES', 'FOUNDER_MAX', 'CAPITAL_LIMIT', 'ADULT_AGE', 'IROS_URL'],
+    source: 'packages/shared/src/domain/incorporation-setup.ts (INCORP_BASE_CODES)',
+    label: '법인설립 기준값',
+  },
   {
     category: 'ROOM_ST',
     useTp: '000',

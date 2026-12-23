@@ -47,8 +47,9 @@ const asOperator = (fn) => withCompanyScope({ role: 'operator', companyId: null 
  * ★ 2026-11-07 174 → 176 — 세무 세무사 전달 서류(218 TAX_HANDOFF_TP) 쓰임 1줄 + 고정 코드 1줄.
  * ★ 2026-11-08 176 → 178 — 세무 항목 지정 검색조건(222 TAX_CLS_STATUS · TAX_CLS_SOURCE) 고정 코드 2줄(담는 칸이 없어 쓰임은 없다).
  * ★ 2026-11-08 178 → 179 — 세무 세금 납부 구분(223 TAX_PAY_SRC) 고정 코드 1줄.
+ * ★ 2026-12-23 179 → 183 — 법인설립 화면 보완(LAW_EST_QS · RC · TX · ST) 고정 코드 4줄.
  */
-const EXPECTED_ITEMS = 179;
+const EXPECTED_ITEMS = 183;
 let pass = 0;
 let fail = 0;
 const failures = [];
