@@ -59,8 +59,11 @@ export function UseNoteInput({ value, onChange, options, ariaLabel, placeholder,
       const el = inputRef.current;
       if (!el) return;
       const r = el.getBoundingClientRect();
-      // 표를 스크롤해 칸이 가려지면 닫는다
-      if (document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) !== el) {
+      // 표를 스크롤해 칸이 가려지면 닫는다(옮기기 전의 제 목록이 덮은 것은 뺀다)
+      const top = document
+        .elementsFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+        .find((x) => !panelRef.current?.contains(x));
+      if (top !== el) {
         setOpen(false);
         return;
       }
