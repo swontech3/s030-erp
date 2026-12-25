@@ -1,12 +1,13 @@
 /**
- * [AI 추천] — 가짜 AI 로 본다(2026-10-27). 실제 Claude 확인은 키를 넣은 뒤에 한다.
+ * [AI 추천] — 가짜 AI 로 본다(2026-10-27). 실제 답은 공통 AI 서버가 떠 있을 때 따로 본다.
  *
  *   · 후보 밖 업종코드는 버린다 · 문구는 서버 문구 · 깨진 JSON / 키 없음 / 호출 실패 → 일반 추천 그대로 + 안내
- *   · Claude 호출 모양(주소 · 머리 · 모델 · 최대 길이)과 실패 응답
+ *   · 공통 AI 서버에 넘기는 것(작업 이름 · 열쇠 · 회사 · 본문 · 제한 시간)과 잘린 답(2026-12-26)
  */
 import { describe, expect, it } from 'vitest';
 import { AI_FAIL_MESSAGE } from '@swonbiz/shared/domain/biz-purpose-recommend-ai';
-import { claudePick, runAiPick, type AiPick, type AiPrep } from './bizRecommendAi.ts';
+import type { AiServerAnswer, AiServerCall } from '../lib/aiServer.ts';
+import { aiServerPick, runAiPick, type AiPick, type AiPrep } from './bizRecommendAi.ts';
 
 const cand = (bizCode: string, itemName: string, text: string) => ({
   bizCode,
@@ -24,7 +25,7 @@ const PREP: AiPrep = {
   truncated: false,
   enabled: true,
   candidates: [cand('552303', '커피 전문점', '커피 전문점 운영업'), cand('552304', '커피 음료점', '커피 음료점')],
-  settings: { model: 'claude-sonnet-5-5', maxPicks: 5, reasonMax: 100, maxTokens: 1000 },
+  settings: { maxPicks: 5, reasonMax: 100, maxTokens: 1000 },
 };
 
 const general = { items: PREP.items, truncated: false };
@@ -75,7 +76,7 @@ describe('runAiPick', () => {
     const log = quietLog();
     const r = await runAiPick(PREP, '카페', null, log);
     expect(r).toEqual({ ...general, ai: { ok: false, message: AI_FAIL_MESSAGE.noKey } });
-    expect(log.warns.join()).toContain('ANTHROPIC_API_KEY');
+    expect(log.warns.join()).toContain('AI_KEY_LEGAL');
   });
 
   it('★ 호출 실패 · 시간 초과(던짐) → 일반 추천 + 안내 — 라우트까지 던지지 않는다', async () => {
@@ -111,34 +112,38 @@ describe('runAiPick', () => {
   });
 });
 
-describe('claudePick', () => {
-  it('Messages API — 키는 머리에, 모델 · 최대 길이는 설정에서. 글 조각을 잇는다', async () => {
-    let url = '';
-    let init: RequestInit = {};
-    const fake = (async (u: string, i: RequestInit) => {
-      url = u;
-      init = i;
-      return new Response(JSON.stringify({ content: [{ type: 'text', text: '{"picks"' }, { type: 'text', text: ':[]}' }] }), {
-        status: 200,
-      });
-    }) as unknown as typeof fetch;
-    const text = await claudePick('test-key', fake)({ system: 'S', user: 'U', settings: PREP.settings! });
-    expect(text).toBe('{"picks":[]}');
-    expect(url).toBe('https://api.anthropic.com/v1/messages');
-    const headers = init.headers as Record<string, string>;
-    expect(headers['x-api-key']).toBe('test-key');
-    expect(headers['anthropic-version']).toBe('2023-06-01');
-    expect(JSON.parse(init.body as string)).toEqual({
-      model: 'claude-sonnet-5-5',
-      max_tokens: 1000,
-      system: 'S',
-      messages: [{ role: 'user', content: 'U' }],
+describe('aiServerPick', () => {
+  const REQ = { system: 'S', user: 'U', settings: PREP.settings! };
+  const picking = (answer: AiServerAnswer) => {
+    const calls: AiServerCall[] = [];
+    const pick = aiServerPick('legal-key', 9003, async (call) => {
+      calls.push(call);
+      return answer;
     });
-    expect(init.signal).toBeInstanceOf(AbortSignal);
+    return { calls, pick };
+  };
+
+  it('★ 공통 AI 서버로 — 작업 이름 · 열쇠 · 회사 · 28초. 모델은 보내지 않는다. 글 조각을 잇는다', async () => {
+    const { calls, pick } = picking({
+      content: [{ type: 'text', text: '{"picks"' }, { type: 'thinking' }, { type: 'text', text: ':[]}' }],
+      stop_reason: 'end_turn',
+    });
+    expect(await pick(REQ)).toBe('{"picks":[]}');
+    expect(calls).toEqual([
+      {
+        task: 'legal-biz-purpose',
+        key: 'legal-key',
+        companyId: 9003,
+        body: { max_tokens: 1000, system: 'S', messages: [{ role: 'user', content: 'U' }] },
+        timeoutMs: 28_000,
+      },
+    ]);
   });
 
-  it('실패 응답은 던진다(runAiPick 이 접는다)', async () => {
-    const fake = (async () => new Response('{"type":"error"}', { status: 529 })) as unknown as typeof fetch;
-    await expect(claudePick('k', fake)({ system: 'S', user: 'U', settings: PREP.settings! })).rejects.toThrow('529');
+  it('잘린 답(max_tokens) · 거절(refusal)은 던진다(runAiPick 이 접는다)', async () => {
+    for (const stop_reason of ['max_tokens', 'refusal']) {
+      const { pick } = picking({ content: [{ type: 'text', text: '{"picks":[]}' }], stop_reason });
+      await expect(pick(REQ)).rejects.toThrow(stop_reason);
+    }
   });
 });

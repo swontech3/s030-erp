@@ -10,7 +10,8 @@
  *   · AI 는 「후보 안에서 고르기」만 한다. 후보 밖 업종코드는 버린다
  *   · 사업목적 문구는 **서버 문구로 고정** — AI 에게 문구를 받지 않는다(업종코드 · 이유만)
  *   · 인허가는 지금처럼 고른 업종의 상세(`GET /recommend/:bizCode`)가 「검토됨」만 준다 — AI 에게 묻지 않는다
- *   · 설정값은 공통 코드 `AI_SETTING`(파티션 000): MODEL · MAX_PICKS · REASON_MAX · MAX_TOKENS · ENABLED(Y 일 때만 켜짐)
+ *   · 설정값은 공통 코드 `AI_SETTING`(파티션 000): MAX_PICKS · REASON_MAX · MAX_TOKENS · ENABLED(Y 일 때만 켜짐)
+ *     모델은 공통 AI 서버가 정한다(파티션 001) — 000 의 MODEL 은 읽지 않는다(2026-12-26)
  *   · 실패(키 없음 · 호출 실패 · 시간 초과 · 검사에서 남는 줄 없음)는 일반 추천 그대로 + 안내
  *
  * ★ 서버 검사 — 하나라도 어기면 그 줄을 버린다. 남는 줄이 없으면 실패다.
@@ -29,7 +30,6 @@ export const AI_SETTING_USE_TP = '000';
 
 /** AI 설정(공통 코드 `AI_SETTING`). */
 export interface AiSettings {
-  model: string;
   maxPicks: number;
   reasonMax: number;
   maxTokens: number;
@@ -90,15 +90,14 @@ const posInt = (s: string | undefined): number | null => {
   return /^[0-9]+$/.test(t) && Number(t) > 0 ? Number(t) : null;
 };
 
-/** 공통 코드 줄(코드값 · 이름) → 설정. 넷 중 하나라도 없거나 모양이 틀리면 null. */
+/** 공통 코드 줄(코드값 · 이름) → 설정. 셋 중 하나라도 없거나 모양이 틀리면 null. */
 export function parseAiSettings(rows: readonly { code: string; name: string }[]): AiSettings | null {
   const by = new Map(rows.map((r) => [r.code, r.name]));
-  const model = (by.get('MODEL') ?? '').trim();
   const maxPicks = posInt(by.get('MAX_PICKS'));
   const reasonMax = posInt(by.get('REASON_MAX'));
   const maxTokens = posInt(by.get('MAX_TOKENS'));
-  if (model === '' || maxPicks === null || reasonMax === null || maxTokens === null) return null;
-  return { model, maxPicks, reasonMax, maxTokens };
+  if (maxPicks === null || reasonMax === null || maxTokens === null) return null;
+  return { maxPicks, reasonMax, maxTokens };
 }
 
 /** AI 에게 주는 지시(system). */

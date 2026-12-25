@@ -193,11 +193,12 @@ const ntsServiceKey = process.env.DATA_GO_KR_KEY?.trim() || null;
 const smtp = smtpConfigOf(process.env);
 
 /**
- * Claude API 키 — 사업목적 [AI 추천](결정 2026-10-27).
+ * 공통 AI 서버(packages/ai) — 주소와 법무 열쇠(2026-12-26 · `lib/aiServer.ts`).
  *
- * ★ **없어도 기동한다.** 없으면 [AI 추천]만 「쓸 수 없습니다」 — 일반 추천은 그대로 나온다.
+ * ★ **없어도 기동한다.** 없으면 사업목적 [AI 추천]만 「쓸 수 없습니다」 — 일반 추천은 그대로 나온다.
  */
-const anthropicApiKey = process.env.ANTHROPIC_API_KEY?.trim() || null;
+const aiServerUrl = process.env.AI_SERVER_URL?.trim().replace(/\/+$/, '') || null;
+const aiKeyLegal = process.env.AI_KEY_LEGAL?.trim() || null;
 
 /**
  * 삐용 서버끼리 비밀 키 — 새 문의 알림(앱 1단계 3-마, 2026-11-16 · `bbiyong/notifyInquiry.ts`).
@@ -251,8 +252,9 @@ export const env = {
   ntsServiceKey,
   /** SMTP 설정. `null` 이면 메일 보내기만 꺼진다. */
   smtp,
-  /** Claude API 키. `null` 이면 [AI 추천]만 꺼진다. */
-  anthropicApiKey,
+  /** 공통 AI 서버 주소(끝 `/` 없음) · 법무 열쇠. 하나라도 `null` 이면 [AI 추천]만 꺼진다. */
+  aiServerUrl,
+  aiKeyLegal,
   /** 삐용 서버끼리 비밀 키. `null` 이면 새 문의 알림만 꺼진다. */
   bbiyongServerKey,
   port: Number(process.env.PORT ?? 3001),
