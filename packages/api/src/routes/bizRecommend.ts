@@ -38,7 +38,7 @@ import { requireSession } from '../session/hook.ts';
 import { scopeOfSession, withCompanyScope, type ScopedClient } from '../db/withCompanyScope.ts';
 import { loadBizAliases, loadBizDict, loadBizEntry, loadCatalogTexts, loadReviewedLicenses } from '../db/bizRecommend.ts';
 import { listCodes } from '../db/lookups.ts';
-import { claudePick, runAiPick, type AiPrep } from '../legal/bizRecommendAi.ts';
+import { aiServerPick, runAiPick, type AiPrep } from '../legal/bizRecommendAi.ts';
 
 /** 후보 찾기 — 사전 · 바꿔 부르는 말을 읽어 shared 규칙으로 고른다. */
 export async function recommendBizOp(
@@ -108,7 +108,7 @@ const defaultDeps: BizRecommendDeps = {
     runAiPick(
       await run(session, (client) => prepareAiOp(client, q)),
       q,
-      env.anthropicApiKey ? claudePick(env.anthropicApiKey) : null,
+      env.aiServerUrl && env.aiKeyLegal ? aiServerPick(env.aiKeyLegal, session.s020OrgId) : null,
       log,
     ),
 };
