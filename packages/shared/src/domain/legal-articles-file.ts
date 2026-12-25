@@ -43,7 +43,7 @@ export function incorpArticlesFormName(entityType: string): string {
   return entityType === INCORP_LTD_ENTITY_TYPE ? '정관(유한회사)' : '정관';
 }
 
-/** 올려 둔 정관 파일 한 개. 주소는 싣지 않는다 — 볼 때 따로 받는다(만료되는 주소). */
+/** 올려 둔 정관 파일 한 개. 주소는 싣지 않는다 — 볼 때 따로 받는다. */
 export interface ArticlesFileInfo {
   fileId: string;
   originalName: string;

@@ -138,7 +138,7 @@ async function objectExists(path) {
   check('스토리지에 실물이 있다', path1 ? await objectExists(path1) : false, path1);
   check('원본 이름(한글)이 보존된다', rows1[0]?.original_name === '최현수_신분증.jpg', rows1[0]?.original_name);
   check('★ 경로에 사람 이름이 없다', path1 ? !/[가-힣]/.test(path1) : false, path1);
-  check('응답의 url 이 서명 URL 이다(token 포함)', /token=/.test(up1Body.file?.url ?? ''), up1Body.file?.url?.slice(0, 80));
+  check('응답의 url 이 ERP 주소다(저장소 주소 아님)', (up1Body.file?.url ?? '').startsWith('/api/companies/'), up1Body.file?.url?.slice(0, 80));
 
   // ══ ② 재업로드하면 옛 실물이 안 남는다 ══════════════════════════════
   console.log('\n[2] 같은 종류 재업로드 시 옛 파일이 스토리지에 안 남는다');
@@ -168,10 +168,12 @@ async function objectExists(path) {
   });
   check('anon 키로도 200 이 아니다', anonRes.status !== 200, `status ${anonRes.status}`);
 
-  // 반대 확인 — 서명 URL 은 **열린다**. 안 열리면 위 셋은 의미가 없다.
-  const signed = up2Body.file?.url;
-  const signedRes = signed ? await fetch(signed) : { status: 0 };
-  check('서명 URL 은 실제로 열린다 (대조군)', signedRes.status === 200, `status ${signedRes.status}`);
+  // 반대 확인 — ERP 주소로는 **열린다**. 안 열리면 위 셋은 의미가 없다. (웹 `/api` 를 뗀 것이 API 경로다)
+  const viewPath = up2Body.file?.url?.replace(/^\/api/, '');
+  const viewRes = viewPath ? await fetch(`${API}${viewPath}`, { headers: withSid(operator, {}) }) : { status: 0 };
+  check('ERP 주소로는 실제로 열린다 (대조군)', viewRes.status === 200, `status ${viewRes.status}`);
+  const noSid = viewPath ? await fetch(`${API}${viewPath}`) : { status: 200 };
+  check('세션이 없으면 ERP 주소도 안 열린다', noSid.status === 401, `status ${noSid.status}`);
 
   // DB 에 주소가 저장되지 않았는지
   const urlCol = await db.query(

@@ -48,7 +48,7 @@ export interface CompanyFile {
   createdAt: string;
   /** 「기타」의 서류 이름(그 밖은 null) */
   docName: string | null;
-  /** 서명 URL — 만료된다. 담아 두지 않는다 */
+  /** 볼 ERP 주소(shared `fileViewHref`) */
   url: string | null;
 }
 
@@ -195,7 +195,7 @@ export function ContractAttach({
   );
 
   /**
-   * [보기] — 저장된 파일. ★ 열기 전에 목록을 다시 받는다(손에 든 주소는 만료된다 · 예전 SectionDocs 와 같다)
+   * [보기] — 저장된 파일. ★ 열기 전에 목록을 다시 받는다(그새 지워졌거나 바뀌었을 수 있다 · 예전 SectionDocs 와 같다)
    */
   const viewSaved = async (fileId: string) => {
     if (!companyId) return;

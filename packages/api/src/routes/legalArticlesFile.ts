@@ -2,7 +2,8 @@
  * 법무 회사별 정관 파일(결정 2026-11-07) — 법인변경 상세 「기본정보」 카드의 「정관 파일」.
  *
  *   GET  /legal/orgs/:orgId/articles-file        { file, canUpload, completedIncorporationId }
- *   GET  /legal/orgs/:orgId/articles-file/url    { url, originalName } — 만료되는 주소(no-store). 없으면 404
+ *   GET  /legal/orgs/:orgId/articles-file/url    { url, originalName } — 아래 view 의 ERP 주소(no-store). 없으면 404
+ *   GET  /legal/orgs/:orgId/articles-file/view   파일 그대로(화면 안에서 열림). 권한은 url 과 같다
  *   POST /legal/orgs/:orgId/articles-file        올리기 · 바꾸기 — 본문은 파일 바이트, 원본 이름은 `X-File-Name`
  *
  * ★ 단체는 법인변경과 같은 규칙으로 읽는다(`parseOrgTarget`) — 회사 세션이 남의 단체를 적으면 403.
@@ -35,7 +36,9 @@ import {
   legalOrgTarget,
   operatorIdForLegalOrg,
 } from '../db/legalArticlesFile.ts';
-import { putObject, removeObject, signedUrl, StorageError } from '../lib/storage.ts';
+import { getObject, putObject, removeObject, StorageError } from '../lib/storage.ts';
+import { sendStoredFile } from '../lib/fileView.ts';
+import { fileViewHref } from '@swonbiz/shared/domain/file-view';
 import { canEditLegalCompany } from '../legal/companyEditGrant.ts';
 
 /** 바꿔 끼울 수 있는 바깥 — 시험이 DB · 저장소 · 삐용 없이 순서와 권한을 본다. */
@@ -45,7 +48,7 @@ export interface LegalArticlesFileDeps {
   companyEditor(session: ErpSession): Promise<boolean>;
   putObject(args: { path: string; body: Buffer; contentType: string }): Promise<void>;
   removeObject(path: string): Promise<void>;
-  signedUrl(path: string): Promise<string>;
+  getObject(path: string): Promise<Buffer>;
 }
 
 const defaultDeps: LegalArticlesFileDeps = {
@@ -53,7 +56,7 @@ const defaultDeps: LegalArticlesFileDeps = {
   companyEditor: (session) => canEditLegalCompany(session),
   putObject,
   removeObject,
-  signedUrl,
+  getObject,
 };
 
 const toInfo = (row: FileRow) => ({
@@ -111,12 +114,17 @@ export function registerLegalArticlesFileRoutes(app: FastifyInstance, deps: Lega
     if (!org.ok) return bad(reply, org.status, org.message);
     const row = await deps.run(session, (client) => findArticlesFile(client, org.value.orgId));
     if (!row) return bad(reply, 404, '올려 둔 정관 파일이 없습니다');
-    try {
-      return reply.send({ url: await deps.signedUrl(row.storage_path), originalName: row.original_name });
-    } catch (err) {
-      req.log.error({ err, fileId: row.id }, '정관 파일 서명 URL 발급 실패');
-      return reply.code(502).send({ error: 'storage_unavailable', message: '파일 저장소에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요' });
-    }
+    return reply.send({ url: fileViewHref({ kind: 'articles', orgId: org.value.orgId }), originalName: row.original_name });
+  });
+
+  app.get<{ Params: { orgId: string } }>('/legal/orgs/:orgId/articles-file/view', async (req, reply) => {
+    const session = requireSession(req);
+    reply.header('Cache-Control', 'no-store');
+    const org = orgOf(session, req.params.orgId);
+    if (!org.ok) return bad(reply, org.status, org.message);
+    const row = await deps.run(session, (client) => findArticlesFile(client, org.value.orgId));
+    if (!row) return bad(reply, 404, '올려 둔 정관 파일이 없습니다');
+    return sendStoredFile(req, reply, row, deps.getObject);
   });
 
   app.post<{ Params: { orgId: string } }>('/legal/orgs/:orgId/articles-file', async (req, reply) => {

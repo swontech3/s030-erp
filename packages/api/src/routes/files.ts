@@ -66,7 +66,9 @@ import {
   replaceFile,
   type FileRow,
 } from '../db/files.ts';
-import { putObject, removeObject, signedUrl, StorageError } from '../lib/storage.ts';
+import { putObject, removeObject, StorageError } from '../lib/storage.ts';
+import { sendStoredFile } from '../lib/fileView.ts';
+import { fileViewHref } from '@swonbiz/shared/domain/file-view';
 import { scanBizReg } from '../lib/bizRegScan.ts';
 import { openNewCompanyKey, openStaged, sealNewCompanyKey, sealStaged } from '../contracts/stagedFiles.ts';
 import type { BizRegFields } from '@swonbiz/shared/domain/biz-reg-ocr';
@@ -131,19 +133,24 @@ export function registerFileRoutes(app: FastifyInstance): void {
     });
     if (rows === null) return notFound(reply);
 
-    // ★ 서명 URL 은 **행마다 스토리지를 한 번 부른다.** 서류는 최대 4장이라 4회다.
-    //   한 장이 실패해도 목록 전체를 죽이지 않는다 — 나머지는 보여주고 그 칸만 null 이다.
-    const files = await Promise.all(
-      rows.map(async (row) => {
-        try {
-          return toFile(row, await signedUrl(row.storage_path));
-        } catch (err) {
-          req.log.error({ err, fileId: row.id }, '서명 URL 발급 실패 — 그 칸만 비운다');
-          return toFile(row, null);
-        }
-      }),
-    );
-    return reply.send({ files });
+    return reply.send({
+      files: rows.map((row) =>
+        toFile(row, fileViewHref({ kind: 'company', companyId: req.params.id, fileId: row.id })),
+      ),
+    });
+  });
+
+  /** [보기] — 권한은 위 목록과 같다(운영사 · 회사 확인). */
+  app.get<{ Params: { id: string; fileId: string } }>('/companies/:id/files/:fileId', async (req, reply) => {
+    const blocked = assertOperator(req, reply);
+    if (blocked) return blocked;
+
+    const row = await withCompanyScope(scopeOf(requireSession(req)), async (client) => {
+      const company = await findCompany(client, req.params.id);
+      return company ? findFile(client, companyTarget(req.params.id), req.params.fileId) : null;
+    });
+    if (!row) return reply.code(404).send({ error: 'not_found', message: '첨부 서류를 찾을 수 없습니다' });
+    return sendStoredFile(req, reply, row);
   });
 
   // ── 업로드 (같은 종류가 있으면 바꾼다) ──────────────────────────────────
@@ -288,12 +295,7 @@ export function registerFileRoutes(app: FastifyInstance): void {
         });
       }
 
-      let url: string | null = null;
-      try {
-        url = await signedUrl(storagePath);
-      } catch (err) {
-        req.log.error({ err, storagePath }, '업로드는 됐고 서명 URL 만 실패 — 화면이 다시 받는다');
-      }
+      const url = fileViewHref({ kind: 'company', companyId: req.params.id, fileId });
 
       return reply.code(201).send({
         file: toFile(

@@ -474,7 +474,7 @@ function buildApp(session) {
       });
       check('건물 첨부 201', up1.statusCode === 201, `${up1.statusCode} ${up1.body.slice(0, 160)}`);
       check('★ 처음 올린 것이라 교체가 아니다', json(up1).replaced === false, String(json(up1).replaced));
-      check('서명 URL 이 왔다', typeof json(up1).file?.url === 'string' && json(up1).file.url.length > 0);
+      check('볼 ERP 주소가 왔다', (json(up1).file?.url ?? '').startsWith(`/api/facility/buildings/${aBuild}/files/`));
 
       const row1 = await asOperator(async (c) => {
         const { rows } = await c.query(

@@ -64,7 +64,9 @@ import {
 import { SPACE_STATUS } from '../db/spaceStatus.ts';
 import { deleteKioskDevicesOfFacility } from '../db/kioskDevices.ts';
 import { normalizeFacilityNo } from '@swonbiz/shared/domain/kiosk-device';
-import { putObject, removeObject, signedUrl, StorageError } from '../lib/storage.ts';
+import { putObject, removeObject, StorageError } from '../lib/storage.ts';
+import { sendStoredFile } from '../lib/fileView.ts';
+import { fileViewHref } from '@swonbiz/shared/domain/file-view';
 import {
   FACILITY_PURPOSE,
   FILE_TARGET_BUILDING,
@@ -729,18 +731,22 @@ function registerAttachRoutes(app: FastifyInstance, kind: AttachKind): void {
     });
     if (rows === null) return notFound(reply, what);
 
-    // ★ 한 장이 실패해도 목록 전체를 죽이지 않는다 — 그 칸만 `url: null` 이다.
-    const files = await Promise.all(
-      rows.map(async (row) => {
-        try {
-          return toAttachFile(row, await signedUrl(row.storage_path));
-        } catch (err) {
-          req.log.error({ err, fileId: row.id }, '서명 URL 발급 실패 — 그 칸만 비운다');
-          return toAttachFile(row, null);
-        }
-      }),
-    );
-    return reply.send({ files });
+    return reply.send({
+      files: rows.map((row) => toAttachFile(row, fileViewHref({ kind, id: req.params.id, fileId: row.id }))),
+    });
+  });
+
+  // ── [보기] — 권한은 위 목록과 같다(운영사 · 대상 확인) ────────────────
+  app.get<{ Params: { id: string; fileId: string } }>(`/facility/${kind}/:id/files/:fileId`, async (req, reply) => {
+    const session = requireSession(req);
+    if (session.role !== OPERATOR) return forbidden(reply);
+
+    const row = await withCompanyScope(OPERATOR_SCOPE, async (client) => {
+      if ((await operatorIdFor(client, req.params.id)) === null) return null;
+      return findFile(client, fileTarget(req.params.id), req.params.fileId);
+    });
+    if (!row) return notFound(reply, '첨부');
+    return sendStoredFile(req, reply, row);
   });
 
   // ── 업로드 (있으면 바꾼다) ────────────────────────────────────────────
@@ -832,12 +838,7 @@ function registerAttachRoutes(app: FastifyInstance, kind: AttachKind): void {
       });
     }
 
-    let url: string | null = null;
-    try {
-      url = await signedUrl(storagePath);
-    } catch (err) {
-      req.log.error({ err, storagePath }, '업로드는 됐고 서명 URL 만 실패 — 화면이 다시 받는다');
-    }
+    const url = fileViewHref({ kind, id: req.params.id, fileId });
 
     return reply.code(201).send({
       file: toAttachFile(

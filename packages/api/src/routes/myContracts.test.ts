@@ -121,8 +121,13 @@ function fakeDeps(over: Partial<MyContractsDeps> = {}) {
     },
     listMyFiles: async (companyId) => {
       calls.files.push(companyId);
-      return [{ row: FILE, url: 'https://signed/biz.pdf' }];
+      return [FILE];
     },
+    findMyFile: async (_s, companyId, fileId) => {
+      calls.files.push(companyId);
+      return fileId === FILE.id ? FILE : null;
+    },
+    getObject: async () => Buffer.from('%PDF-1.4'),
     depositAccount: async () => ACCOUNT,
     updateMember: async (_s, companyId, memberId, patch): Promise<UpdateMyMemberResult> => {
       calls.update.push({ companyId, memberId, patch });
@@ -247,7 +252,7 @@ describe('GET /my/contracts — 응답 칸(계약서 출력 내용만)', () => {
       { memberId: 'm-2', name: '홍길동', phone: '010-2', email: 'hong@bnk.kr', isRepresentative: false, memo: '비고' },
     ]);
     expect(body.files).toEqual([
-      { fileId: 'f-1', purpose: 'BIZ_REG', docName: null, originalName: 'biz.pdf', url: 'https://signed/biz.pdf' },
+      { fileId: 'f-1', purpose: 'BIZ_REG', docName: null, originalName: 'biz.pdf', url: '/api/my/contracts/files/f-1' },
     ]);
   });
 
@@ -376,5 +381,27 @@ describe('PATCH /my/members/:memberId — 기존 사용자 한 줄', () => {
     expect(calls.update).toHaveLength(1);
     expect(res.json().member.name).toBe('홍길순');
     expect(res.json().bbiyongSync).toEqual({ kind: 'failed', reason });
+  });
+});
+
+describe('GET /my/contracts/files/:fileId — 첨부 [보기]', () => {
+  it('입주사는 자기 회사 것을 화면 안에서 연다 — 회사는 세션에서', async () => {
+    const f = fakeDeps();
+    const a = await build(session('tenant', OWN), f.deps);
+    const res = await a.inject({ method: 'GET', url: '/my/contracts/files/f-1?companyId=남의회사' });
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toBe('%PDF-1.4');
+    expect(res.headers['content-type']).toBe(FILE.mime_type);
+    expect(res.headers['content-disposition']).toBe("inline; filename*=UTF-8''biz.pdf");
+    expect(f.calls.files).toEqual([OWN]);
+  });
+  it('없는 파일 404 · 운영사 403(목록과 같다) · 저장소가 안 되면 502 이고 저장소 글은 나가지 않는다', async () => {
+    const f = fakeDeps();
+    expect((await (await build(session('tenant', OWN), f.deps)).inject({ method: 'GET', url: '/my/contracts/files/x' })).statusCode).toBe(404);
+    expect((await (await build(session('operator', null), f.deps)).inject({ method: 'GET', url: '/my/contracts/files/f-1' })).statusCode).toBe(403);
+    const down = fakeDeps({ getObject: async () => { throw new Error('http://storage.internal'); } });
+    const res = await (await build(session('tenant', OWN), down.deps)).inject({ method: 'GET', url: '/my/contracts/files/f-1' });
+    expect(res.statusCode).toBe(502);
+    expect(res.body).not.toContain('storage.internal');
   });
 });

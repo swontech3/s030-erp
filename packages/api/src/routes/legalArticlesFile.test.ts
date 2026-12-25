@@ -69,7 +69,7 @@ function fake(opts: { answers?: Answer[]; editor?: boolean; failInsert?: boolean
     removeObject: async (path) => {
       order.push(`remove:${path}`);
     },
-    signedUrl: async (path) => `https://signed/${path}`,
+    getObject: async (path) => Buffer.from(`실물 ${path}`),
   };
   return { deps, seen, order, runs: () => runs };
 }
@@ -151,7 +151,11 @@ describe('비입주사 — 올리기 · 보기 · 바꾸기', () => {
     expect(view.canUpload).toBe(false);
     const url = await a.inject({ method: 'GET', url: '/legal/orgs/9003/articles-file/url' });
     expect(url.headers['cache-control']).toBe('no-store');
-    expect(url.json()).toEqual({ url: `https://signed/${OLD_ROW.storage_path}`, originalName: '옛 정관.pdf' });
+    expect(url.json()).toEqual({ url: '/api/legal/orgs/9003/articles-file/view', originalName: '옛 정관.pdf' });
+    const file = await a.inject({ method: 'GET', url: '/legal/orgs/9003/articles-file/view' });
+    expect(file.body).toBe(`실물 ${OLD_ROW.storage_path}`);
+    expect(file.headers['content-type']).toBe('application/pdf');
+    expect(file.headers['content-disposition']).toMatch(/^inline;/);
 
     const none = fake();
     const b = await build(session('operator', 1), none.deps);
@@ -221,6 +225,7 @@ describe('★★ 남의 단체 — 403 (DB 에 닿기 전)', () => {
   it.each([
     ['GET', '/legal/orgs/9001/articles-file'],
     ['GET', '/legal/orgs/9001/articles-file/url'],
+    ['GET', '/legal/orgs/9001/articles-file/view'],
   ] as const)('%s %s', async (method, url) => {
     const f = fake({ editor: true });
     const a = await build(session('tenant', 9003), f.deps);
