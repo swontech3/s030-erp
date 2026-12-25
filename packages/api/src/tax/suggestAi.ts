@@ -24,6 +24,8 @@ const AI_TIMEOUT_MS = 28_000;
 /** 답의 길이 — 작업의 상한(`MAX_TOKENS`)과 같다. */
 const AI_MAX_TOKENS = 1000;
 const TOOL_NAME = 'pick_accounts';
+/** 계정과목 「잘 모름」 — 사업주만 고른다. AI 목록에는 넣지 않는다(판단이 어려우면 null, 2026-12-26 대표 결정). */
+const ITEM_UNKNOWN = 'UNKNOWN';
 
 export interface SuggestAiRow {
   kind: ClassifyRowKind;
@@ -106,7 +108,8 @@ export async function suggestWithAi(
   log: { warn: (obj: object, msg: string) => void },
   call: (req: AiServerCall) => Promise<AiServerAnswer> = callAiServer,
 ): Promise<ClassifySuggestResponse> {
-  const { items, ask, rest, accounts } = prep;
+  const { items, ask, rest } = prep;
+  const accounts = prep.accounts.filter((a) => a.code !== ITEM_UNKNOWN);
   if (ask.length === 0) return { items, needNote: [], rest };
   if (!ai) {
     log.warn({}, '세무 AI 추천을 건너뛴다 — AI_SERVER_URL 또는 AI_KEY_TAX 가 없다');

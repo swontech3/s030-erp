@@ -96,6 +96,12 @@ describe('suggestWithAi — 답 가려내기', () => {
     expect(await suggestWithAi(prep(), null, log, f.call)).toEqual({ items: [past], needNote: [], rest: [] });
     expect(f.calls).toEqual([]);
   });
+  it('「잘 모름」(UNKNOWN)은 AI 목록에서 뺀다 — system · enum 에 없고, 답으로 와도 미지정', async () => {
+    const p = prep({ accounts: [...accounts, { code: 'UNKNOWN', name: '잘 모름', description: null }] });
+    const { r, calls } = await run(tool({ 1: 'UNKNOWN', 2: 'MEAL', 3: 'TEL' }), p);
+    expect(JSON.stringify(calls[0]!.body)).not.toMatch(/UNKNOWN|잘 모름/);
+    expect(r.items.map((i) => i.id)).toEqual(['past', 'x1', 'i1']);
+  });
   it('물을 줄이 없으면 부르지 않는다', async () => {
     const { r, calls } = await run(tool({}), prep({ ask: [], rest: [] }));
     expect(r).toEqual({ items: [past], needNote: [], rest: [] });
