@@ -2,7 +2,7 @@
  * 공통 AI 서버 띄우기. ★ 이 컴퓨터 안(127.0.0.1)에서만 받는다 — ERP API 와 같다.
  */
 import { loadAiEnv } from './env.ts';
-import { createPool, findTask, saveCall, type Query } from './db.ts';
+import { createPool, findLocalUrl, findTask, saveCall, type Query } from './db.ts';
 import { buildServer } from './server.ts';
 
 const env = loadAiEnv();
@@ -13,6 +13,7 @@ const app = buildServer({
   anthropicApiKey: env.anthropicApiKey,
   serviceKeys: env.serviceKeys,
   findTask: (task) => findTask(query, task),
+  findLocalUrl: () => findLocalUrl(query),
   saveCall: (call) => saveCall(query, call),
 });
 

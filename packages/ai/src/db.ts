@@ -2,7 +2,7 @@
  * DB — 작업 설정(공통 코드) 읽기와 부른 기록(tb_s080_ai_calls, 300) 쓰기. 접속 역할은 erp_app.
  */
 import pg from 'pg';
-import { AI_SETTING_CATEGORY, AI_TASK_USE_TP } from './settings.ts';
+import { AI_LOCAL_CODE, AI_LOCAL_USE_TP, AI_SETTING_CATEGORY, AI_TASK_USE_TP } from './settings.ts';
 
 /** 부른 기록 한 줄. ★ 보낸 내용 · 답 · 키를 담는 칸을 만들지 않는다. */
 export interface AiCall {
@@ -33,16 +33,22 @@ export function createPool(connectionString: string): pg.Pool {
   return pool;
 }
 
-/** 등록된(사용 중인) 작업의 설정 글. 없으면 null. */
-export async function findTask(query: Query, task: string): Promise<{ description: string | null } | null> {
+/** 공통 코드 AI_SETTING 의 사용 중인 한 줄. 없으면 null. */
+async function findSetting(query: Query, useTp: string, code: string): Promise<{ description: string | null } | null> {
   const { rows } = await query(
     `SELECT description
        FROM public.tb_s080_codes_line
       WHERE category = $1 AND use_tp = $2 AND code = $3 AND is_active = true`,
-    [AI_SETTING_CATEGORY, AI_TASK_USE_TP, task],
+    [AI_SETTING_CATEGORY, useTp, code],
   );
   return (rows[0] as { description: string | null } | undefined) ?? null;
 }
+
+/** 등록된 작업의 설정 글. */
+export const findTask = (query: Query, task: string) => findSetting(query, AI_TASK_USE_TP, task);
+
+/** 로컬 LLM 의 주소 글. */
+export const findLocalUrl = (query: Query) => findSetting(query, AI_LOCAL_USE_TP, AI_LOCAL_CODE);
 
 export async function saveCall(query: Query, c: AiCall): Promise<void> {
   await query(
