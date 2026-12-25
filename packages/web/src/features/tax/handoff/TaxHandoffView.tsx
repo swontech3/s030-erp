@@ -5,10 +5,10 @@
  *
  *   ⑧ 거래처 · 항목 지정 · 부가세 조회의 꼴 — 검색조건 / 버튼 / 목록 세 영역, 목록만 스크롤 · 머리 줄 고정:
  *   ① 검색조건 — 종류 · 신고 기간 선택 상자(지금 그대로)
- *   ② 버튼 — 왼쪽 [메일 보내기] + 「최종 발송 YYYY-MM-DD HH:mm」 / 「미발송」(고른 종류 · 신고 기간), 오른쪽 [엑셀 내려받기].
+ *   ② 버튼 — 왼쪽 (계정과목이 빈 건이 있을 때만 [항목지정](가장 이른 달 · 「미지정」) · 크림색 띠 「확인 안 된 건 n건」, 2026-12-26) · [메일 보내기] + 「최종 발송 YYYY-MM-DD HH:mm」 / 「미발송」(고른 종류 · 신고 기간), 오른쪽 [엑셀 내려받기].
  *      메일 발송 설정(SMTP)이 없으면 [메일 보내기]를 막고 막힘 안내 한 줄
- *   ③ 목록 — 시트 아홉 탭(한 줄 — 간격 · 글자만 줄임) · 맨 앞 「No」 칸(화면 순번, 엑셀에는 없다) ·
- *      목록 아래 계정과목이 빈 건이 있을 때만 「확인 안 된 건 n건」(2026-12-26, 보내기는 막지 않는다) + [항목지정](가장 이른 달 · 「미지정」)
+ *   ③ 목록 — 시트 아홉 탭(한 줄 — 간격 · 글자만 줄임) · 맨 앞 「No」 칸(화면 순번, 엑셀에는 없다)
+ * ★ 「확인 안 된 건」이 있어도 보내기는 막지 않는다.
  *   팝업 「메일 보내기」(480px 팝업 틀) — 발송인(보기만) · 참조(서버가 정함) · 수신인(체크) · 제목 · 내용(고칠 수 있게) · 첨부파일(보기만)
  * ★ 지운 것(⑧): 「보내기 전 확인」 · 「받는 사람」 · 「메일」 영역 · 보낸 이력 표 · 보내기 확인 창 · 설명 문구.
  *
@@ -158,6 +158,14 @@ export function TaxHandoffView({ month }: { month: string }) {
 
       {/* ② 버튼 — ★ 2026-11-26 세무 일관성 ③ 공통 Button(sm 40px) · 종류 · 자리는 그대로 */}
       <div className={`${t.tbar} ${t.tbarOut}`}>
+        {data.unassignedCount > 0 && data.unassignedFirstMonth ? (
+          <>
+            <Link href={`/tax/classify?month=${data.unassignedFirstMonth}&status=${TAX_CLS_LEFT}`} className={t.btn}>
+              항목지정
+            </Link>
+            <span className={t.leftBand}>확인 안 된 건 {won(data.unassignedCount)}건</span>
+          </>
+        ) : null}
         {/* ★ 2026-11-26 정한 것 7 — [메일 보내기] = 보통 단추(팝업을 여는 단추 · 팝업 안 [보내기]가 주) */}
         <Button
           variant="ghost"
@@ -225,14 +233,6 @@ export function TaxHandoffView({ month }: { month: string }) {
                 )}
               </tbody>
             </table>
-          </div>
-        ) : null}
-        {data.unassignedCount > 0 && data.unassignedFirstMonth ? (
-          <div className={t.tbar} style={{ color: 'var(--color-danger)', fontSize: 'var(--fs-xs)' }}>
-            확인 안 된 건 {won(data.unassignedCount)}건
-            <Link href={`/tax/classify?month=${data.unassignedFirstMonth}&status=${TAX_CLS_LEFT}`} className={t.btn}>
-              항목지정
-            </Link>
           </div>
         ) : null}
       </div>

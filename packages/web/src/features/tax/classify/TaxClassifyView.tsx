@@ -4,8 +4,8 @@
  * 매출 · 매입 항목 지정(s050300010, 옛 이름 거래 분류) 본문 — 2026-11-08 대표 수정 ⑤ 로 짜임을 바꿨다.
  *
  *   ① 검색조건(카드) — 년월(세무 공통 연도 · 월) · 구분 · 출처 · 계정과목. 바꾸면 바로 걸러진다. 파일로 들어왔으면 오른쪽에 파일 안내 + [모두 보기]
- *   ② 버튼 줄(카드 밖) — 왼쪽 [수정] [확정] (+ 고른 미지정 줄이 있으면 항목 선택 + [선택한 줄에 붙이기]) · 오른쪽 [엑셀 내려받기]
- *   ③ 목록(카드) — 날짜 · 출처 · 사용처 · 내용 · 금액 · 계정과목. 목록만 스크롤 · 머리 줄 고정(거래처 꼴 —
+ *   ② 버튼 줄(카드 밖) — 왼쪽 [AI 추천] [수정] [확정] (+ 고른 미지정 줄이 있으면 항목 선택 + [선택한 줄에 붙이기]) · 오른쪽 [엑셀 내려받기]
+ *   ③ 목록(카드) — 날짜 · 출처 · 사용처 · 품명 / 사용내역 · 금액 · 계정과목. 목록만 스크롤 · 머리 줄 고정(거래처 꼴 —
  *      `pageFill` · `listCard` · `listScroll` · `tblSticky`)
  *
  * ★ 탭(미지정 건 · 지정 건 · 이번 달 자료 전체) · 자료 종류 칩 · 기간 직접 지정 · 설명 글 · 「오늘 … · 사업자 유형」을 없앴다.
@@ -18,7 +18,9 @@
  *   [수정]은 옛 [고치기] — 그 줄을 화면 안에서만 선택 칸으로 다시 열고, 다시 [확정]하면 덮는다. 매출 줄은 고를 수 없다(「—」).
  *   확정 · 수정 · 지난번 항목 골라 두기 · 붙이기 규칙은 그대로 — 탭으로 나뉘어 있던 것을 한 목록에서 할 뿐이다(shared `classifyPlan`).
  * ★ 카드 「내용」(222) · 현금 「사용내역」(226) — 열린 줄에서 입력 칸, [확정] 때 항목과 함께 저장. 자주 쓰는 문구(코드 TAX_USE_NOTE)를 골라 넣거나 직접 쓴다.
- *   현금 품명 · 계산서 품목명은 파일 글이라 고치지 않는다(현금 품명은 입력 칸이 비었을 때 흐린 글자 · 마우스를 올리면 보인다).
+ *   현금 품명 · 계산서 품목명은 파일 글이라 고치지 않는다.
+ * ★ 2026-12-26 화면 모양 — 칸 제목 「품명 / 사용내역」 · 현금 줄은 한 칸 두 줄(위 품명 작은 글자 · 아래 사용내역) ·
+ *   문구 고르기 = 칸 아래로 펼치는 목록(UseNoteInput) · [AI 추천] = 왼쪽 묶음 맨 앞, 보조 단추에 아쿠아 테두리(이 화면에서만).
  * ★ [AI 추천](1차-A, 2026-12-26) — 고른 미지정 줄에 이전 지정 값을 골라 두기만 한다(저장 안 함). 못 찾은 줄은 그대로.
  * ★★ 항목 이름 · 풀이 · 계산서 구분 · 자료 종류 · 구분 · 출처 이름은 **API 가 준 코드 값으로만** 그린다.
  * ★ 사업자 유형이 없으면(세무 설정 전) 항목 선택 · 확정 · 붙이기를 막고 안내한다(결정 2026-10-27). 목록 · 엑셀은 된다.
@@ -55,6 +57,7 @@ import { TaxFormErrorBanner } from '../common/TaxFormErrorBanner';
 import { TaxMonthBar } from '../common/TaxMonthBar';
 import { TaxToast, useTaxToast } from '../common/TaxToast';
 import { won } from '../uploads/tax-uploads-model';
+import { UseNoteInput } from './UseNoteInput';
 import {
   TaxClassifyError,
   confirmRows,
@@ -66,10 +69,8 @@ import {
   type TaxClassifyResponse,
 } from './tax-classify-model';
 
-/** 표 칸 폭 — 선택 · 날짜 · 출처 · 사용처 · 내용 · 금액 · 계정과목(종전 colgroup 값 그대로 · 선택 칸은 거래처와 같은 20px) */
+/** 표 칸 폭 — 선택 · 날짜 · 출처 · 사용처 · 품명 / 사용내역 · 금액 · 계정과목(종전 colgroup 값 그대로 · 선택 칸은 거래처와 같은 20px) */
 const CLASSIFY_COLS = '20px 64px 120px minmax(0,1fr) 180px 120px 260px';
-/** 자주 쓰는 문구 목록(datalist) id — 내용 칸들이 함께 쓴다. */
-const USE_NOTES_ID = 'tax-use-notes';
 /** 목록에 없는 값. */
 const DASH = '—';
 /* ★ 2026-11-26 검색 줄 고르기 상자 = 40px(세무 css .select 그대로 · 종전 인라인 32px 를 뺐다) */
@@ -145,6 +146,7 @@ export function TaxClassifyView({ month, fileId, initialStatus = 'all' }: Props)
 
   const itemName = (code: string) => data.codes.itemNames.find((i) => i.code === code)?.name ?? code;
   const canClassify = data.bizType !== null && data.codes.items.length > 0;
+  const useNotes = data.codes.useNotes.map((n) => n.name);
   const names = { invDirs: data.codes.invDirs, kinds: data.codes.kinds };
   const isSales = (r: TaxClassifyRow) => r.direction !== TAX_INV_DIR_PURCHASE;
 
@@ -284,6 +286,15 @@ export function TaxClassifyView({ month, fileId, initialStatus = 'all' }: Props)
         <Button
           variant="ghost"
           size="sm"
+          style={{ border: '1px solid var(--color-secondary)' }}
+          disabled={!canClassify || suggesting || targets.length === 0}
+          onClick={runSuggest}
+        >
+          AI 추천{targets.length ? ` (${targets.length})` : ''}
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
           iconLeft={<Icon name="pencil-line" size={16} />}
           disabled={!canClassify || plan.reopen.length === 0}
           onClick={reopen}
@@ -298,9 +309,6 @@ export function TaxClassifyView({ month, fileId, initialStatus = 'all' }: Props)
           onClick={runConfirm}
         >
           확정{plan.confirm.length ? ` (${plan.confirm.length})` : ''}
-        </Button>
-        <Button variant="ghost" size="sm" disabled={!canClassify || suggesting || targets.length === 0} onClick={runSuggest}>
-          AI 추천{targets.length ? ` (${targets.length})` : ''}
         </Button>
         {bulkRows.length ? (
           <>
@@ -326,12 +334,6 @@ export function TaxClassifyView({ month, fileId, initialStatus = 'all' }: Props)
       </div>
       {failed ? <TaxFormErrorBanner kind="failed" message={failed} /> : null}
 
-      <datalist id={USE_NOTES_ID}>
-        {data.codes.useNotes.map((n) => (
-          <option key={n.code} value={n.name} />
-        ))}
-      </datalist>
-
       {/* ③ 목록 — 목록만 스크롤 · 머리 줄 고정 */}
       <div className={`${t.card} ${t.listCard}`}>
         <div className={t.listScroll}>
@@ -342,7 +344,7 @@ export function TaxClassifyView({ month, fileId, initialStatus = 'all' }: Props)
               <span>날짜</span>
               <span>출처</span>
               <span>사용처</span>
-              <span>내용</span>
+              <span>품명 / 사용내역</span>
               <span className={tableCell.right}>금액</span>
               <span>계정과목</span>
             </TableHead>
@@ -365,6 +367,21 @@ export function TaxClassifyView({ month, fileId, initialStatus = 'all' }: Props)
                 const source = classifySourceLabel(r, names);
                 const place = classifyPlaceOf(r);
                 const content = classifyContentOf(r);
+                const cash = r.kind === 'CASH';
+                const noteOpen = hasNote(r.kind) && open;
+                const noteCell = noteOpen ? (
+                  <UseNoteInput
+                    value={notes[rk] ?? r.note ?? ''}
+                    onChange={(v) => setNotes((n) => ({ ...n, [rk]: v }))}
+                    options={useNotes}
+                    ariaLabel={cash ? '사용내역' : '내용'}
+                    placeholder="사용 내용"
+                    maxLength={CARD_NOTE_MAX}
+                    disabled={!canClassify}
+                  />
+                ) : (
+                  ((cash ? r.note : content) ?? <span className={t.mut}>{DASH}</span>)
+                );
                 return (
                   <TableRow key={rk} selected={on} onClick={sales ? undefined : () => toggle(rk)}>
                     <span className={t.cellChk}>
@@ -385,24 +402,16 @@ export function TaxClassifyView({ month, fileId, initialStatus = 'all' }: Props)
                     <span className={tableCell.ellipsis} title={place ?? undefined}>
                       {place ?? <span className={t.mut}>{DASH}</span>}
                     </span>
-                    <span className={hasNote(r.kind) && open ? undefined : tableCell.ellipsis} title={content ?? undefined}>
-                      {hasNote(r.kind) && open ? (
-                        <input
-                          className={t.input}
-                          style={{ width: '100%', height: 36 }}
-                          maxLength={CARD_NOTE_MAX}
-                          list={USE_NOTES_ID}
-                          placeholder={r.description ?? '사용 내용'}
-                          aria-label="내용"
-                          value={notes[rk] ?? r.note ?? ''}
-                          disabled={!canClassify}
-                          onClick={(e) => e.stopPropagation()}
-                          onChange={(e) => setNotes((n) => ({ ...n, [rk]: e.target.value }))}
-                        />
-                      ) : (
-                        (content ?? <span className={t.mut}>{DASH}</span>)
-                      )}
-                    </span>
+                    {cash ? (
+                      <div style={{ minWidth: 0 }} title={content ?? undefined}>
+                        <div className={`${t.sm} ${tableCell.ellipsis}`}>{r.description ?? DASH}</div>
+                        <div className={noteOpen ? undefined : tableCell.ellipsis}>{noteCell}</div>
+                      </div>
+                    ) : (
+                      <span className={noteOpen ? undefined : tableCell.ellipsis} title={content ?? undefined}>
+                        {noteCell}
+                      </span>
+                    )}
                     <span className={t.numC}>
                       {r.direction === TAX_INV_DIR_SALES ? '+' : ''}
                       {won(r.totalAmount)}
