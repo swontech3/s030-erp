@@ -21,14 +21,15 @@
  *   현금 품명 · 계산서 품목명은 파일 글이라 고치지 않는다.
  * ★ 2026-12-26 화면 모양 — 칸 제목 「품명 / 사용내역」 · 현금 줄은 한 칸 두 줄(위 품명 작은 글자 · 아래 사용내역) ·
  *   문구 고르기 = 칸 아래로 펼치는 목록(UseNoteInput) · [AI 추천] = 왼쪽 묶음 맨 앞, 보조 단추에 아쿠아 테두리(이 화면에서만).
- * ★ [AI 추천](1차-A, 2026-12-26) — 고른 미지정 줄에 이전 지정 값을 골라 두기만 한다(저장 안 함). 못 찾은 줄은 그대로.
+ * ★ [AI 추천](2026-12-26) — 고른 미지정 줄에 이전 지정 값, 없으면 AI 가 고른 값을 골라 두기만 한다(저장 안 함). 묶음을 차례로 불러 오는 대로 채운다.
+ *   AI 가 판단하지 못한 카드 · 현금 줄은 「사용내역 필요」 — 내용을 쓰고 다시 누르면 쓴 내용까지 보고 고른다. 목록을 새로 불러오면 남은 묶음은 그만둔다.
  * ★★ 항목 이름 · 풀이 · 계산서 구분 · 자료 종류 · 구분 · 출처 이름은 **API 가 준 코드 값으로만** 그린다.
  * ★ 사업자 유형이 없으면(세무 설정 전) 항목 선택 · 확정 · 붙이기를 막고 안내한다(결정 2026-10-27). 목록 · 엑셀은 된다.
  * ★ 파일로 들어오면 기간 거르기를 걸지 않는다(결정) — 구분 · 출처는 그대로 걸린다.
  * ★ 2026-11-26 세무 일관성(삐용 기준) — 목록 = 공통 Table(머리글 아쿠아 · 머리 고정) · 버튼 줄 단추 = 공통 Button(보통 sm 40px,
  *   [확정]은 주 그대로) · 엑셀 · 링크 = 같은 꼴(.btn) · 검색조건은 바꾸면 바로 걸러짐 그대로, 오른쪽 끝에 「n건」(TaxMonthBar count)
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
@@ -39,9 +40,11 @@ import {
   classifyPlan,
   classifyRowKey,
   classifySourceLabel,
+  classifySuggestAsk,
   classifySuggestTargets,
   fillSuggested,
   hasNote,
+  runSuggestBatches,
   withEulReul,
   type ClassifyKind,
   type ClassifyStatus,
@@ -103,30 +106,40 @@ export function TaxClassifyView({ month, fileId, initialStatus = 'all' }: Props)
   const [bulk, setBulk] = useState('');
   const [failed, setFailed] = useState<string | null>(null);
   const [suggesting, setSuggesting] = useState(false);
+  /** AI 가 판단하지 못한 카드 · 현금 줄 — 화면 안에서만. */
+  const [needNote, setNeedNote] = useState<Set<string>>(new Set());
+  /** 목록을 부른 횟수 — 바뀌면 앞서 누른 [AI 추천]의 답은 버린다. */
+  const loads = useRef(0);
   const { message: toast, notify } = useTaxToast();
 
   const query: ClassifyQuery = { month, status, kind, from: null, to: null, fileId, item: item || null };
   const key = JSON.stringify(query);
 
   const reload = useCallback(
-    () =>
-      loadClassify(JSON.parse(key) as ClassifyQuery)
+    () => {
+      loads.current += 1;
+      return loadClassify(JSON.parse(key) as ClassifyQuery)
         .then((d) => {
           setData(d);
           setLoadError(null);
           setSel([]);
           setPicks({});
           setNotes({});
+          setNeedNote(new Set());
           setEditing(new Set());
           setBulk('');
         })
         .catch((err: unknown) =>
           setLoadError(err instanceof TaxClassifyError ? err.message : '매출 · 매입 항목 지정을 불러오지 못했습니다'),
-        ),
+        );
+    },
     [key],
   );
   useEffect(() => {
     void reload();
+    return () => {
+      loads.current += 1;
+    };
   }, [reload]);
 
   if (loadError) {
@@ -167,14 +180,29 @@ export function TaxClassifyView({ month, fileId, initialStatus = 'all' }: Props)
   };
   const runSuggest = async () => {
     setFailed(null);
+    const ask = classifySuggestAsk(targets, picks, notes);
+    if (ask.length === 0) {
+      notify('고른 줄에 이미 계정과목을 골라 두었습니다');
+      return;
+    }
+    const at = loads.current;
+    const asked = new Set(ask.map(classifyRowKey));
+    setNeedNote((n) => new Set([...n].filter((k) => !asked.has(k))));
     setSuggesting(true);
     try {
-      const { items } = await suggestRows(targets);
-      setPicks((p) => fillSuggested(p, items));
-      const missed = targets.length - items.length;
-      notify(`${items.length}줄에 계정과목을 골라 두었습니다${missed ? ` · ${missed}줄은 찾지 못함` : ''}`);
+      let found = 0;
+      await runSuggestBatches(ask, suggestRows, (r) => {
+        if (loads.current !== at) return false;
+        found += r.items.length;
+        setPicks((p) => fillSuggested(p, r.items));
+        setNeedNote((n) => new Set([...n, ...r.needNote.map(classifyRowKey)]));
+        return true;
+      });
+      if (loads.current !== at) return;
+      const missed = ask.length - found;
+      notify(`${found}줄에 계정과목을 골라 두었습니다${missed ? ` · ${missed}줄은 찾지 못함` : ''}`);
     } catch (err) {
-      setFailed(err instanceof TaxClassifyError ? err.message : '계정과목을 찾지 못했습니다');
+      if (loads.current === at) setFailed(err instanceof TaxClassifyError ? err.message : '계정과목을 찾지 못했습니다');
     } finally {
       setSuggesting(false);
     }
@@ -336,6 +364,7 @@ export function TaxClassifyView({ month, fileId, initialStatus = 'all' }: Props)
 
       {/* ③ 목록 — 목록만 스크롤 · 머리 줄 고정 */}
       <div className={`${t.card} ${t.listCard}`}>
+        {suggesting ? <LoadingBar /> : null}
         <div className={t.listScroll}>
           {/* ★ 2026-11-26 세무 일관성 ① — 표 = 공통 Table(머리글 아쿠아 · 머리 고정). 줄을 누르면 고름 · 칸 안 입력 · 선택 상자는 그대로 */}
           <Table cols={CLASSIFY_COLS}>
@@ -370,15 +399,18 @@ export function TaxClassifyView({ month, fileId, initialStatus = 'all' }: Props)
                 const cash = r.kind === 'CASH';
                 const noteOpen = hasNote(r.kind) && open;
                 const noteCell = noteOpen ? (
-                  <UseNoteInput
-                    value={notes[rk] ?? r.note ?? ''}
-                    onChange={(v) => setNotes((n) => ({ ...n, [rk]: v }))}
-                    options={useNotes}
-                    ariaLabel={cash ? '사용내역' : '내용'}
-                    placeholder="사용 내용"
-                    maxLength={CARD_NOTE_MAX}
-                    disabled={!canClassify}
-                  />
+                  <>
+                    <UseNoteInput
+                      value={notes[rk] ?? r.note ?? ''}
+                      onChange={(v) => setNotes((n) => ({ ...n, [rk]: v }))}
+                      options={useNotes}
+                      ariaLabel={cash ? '사용내역' : '내용'}
+                      placeholder="사용 내용"
+                      maxLength={CARD_NOTE_MAX}
+                      disabled={!canClassify}
+                    />
+                    {needNote.has(rk) && !value ? <div className={t.sm}>사용내역 필요</div> : null}
+                  </>
                 ) : (
                   ((cash ? r.note : content) ?? <span className={t.mut}>{DASH}</span>)
                 );

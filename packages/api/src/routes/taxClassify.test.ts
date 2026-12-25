@@ -43,7 +43,7 @@ function fakeDeps(over: Partial<TaxClassifyDeps> = {}) {
       calls.push(['export', s.s020OrgId, q]);
       return { ok: true, data: { fileName: '거래분류_2026-09.xlsx', bytes: buildXlsx([{ name: 's', columns: [], rows: [] }]) } };
     },
-    suggest: async (s, rows) => { calls.push(['suggest', s.s020OrgId, rows]); return { ok: true, data: { items: [{ ...rows[0]!, itemCode: 'RENT' }] } }; },
+    suggest: async (s, rows) => { calls.push(['suggest', s.s020OrgId, rows]); return { ok: true, data: { items: [{ ...rows[0]!, itemCode: 'RENT' }], needNote: [], rest: [] } }; },
     ...over,
   };
   return { deps, calls };
@@ -143,7 +143,7 @@ describe('POST /tax/classify/suggest — [AI 추천](1차-A 이전 지정 값)',
     const res = await a.inject({ method: 'POST', url: '/tax/classify/suggest', payload: { rows: [{ kind: 'CARD', id: 'c1' }] } });
     expect(res.statusCode).toBe(200);
     expect(res.headers['cache-control']).toBe('no-store');
-    expect(res.json()).toEqual({ items: [{ kind: 'CARD', id: 'c1', itemCode: 'RENT' }] });
+    expect(res.json()).toEqual({ items: [{ kind: 'CARD', id: 'c1', itemCode: 'RENT' }], needNote: [], rest: [] });
     expect(calls).toEqual([['suggest', 9001, [{ kind: 'CARD', id: 'c1' }]]]);
   });
   it('빈 줄은 400 · 남의 단체 줄은 404', async () => {

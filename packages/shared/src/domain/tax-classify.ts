@@ -17,6 +17,9 @@ import { TAX_INV_DIR_PURCHASE, TAX_INV_DIR_SALES, parseMonth, type TaxCodeName, 
 export const TAX_ITEM_OUT_CATEGORY = 'TAX_ITEM_OUT';
 /** 사용내역 문구(227) — 카드 「내용」 · 현금 「사용내역」 칸에서 골라 넣는 글(코드 이름). 직접 쓸 수도 있다. */
 export const TAX_USE_NOTE_CATEGORY = 'TAX_USE_NOTE';
+/** 세무 AI 설정(227) — BATCH_SIZE = AI 에 한 번에 묶는 줄 수, 값은 설명 칸. */
+export const TAX_AI_SETTING_CATEGORY = 'TAX_AI_SETTING';
+export const TAX_AI_BATCH_SIZE = 'BATCH_SIZE';
 
 /**
  * ★ 고정 — 사업자 유형(TAX_BIZ_TP 코드값) → 출금 항목 파티션(207). 코드 관리 규약대로 숫자 3자.
@@ -226,16 +229,24 @@ export function parseClassifyConfirm(raw: unknown, itemCodes: readonly string[])
 export interface ClassifySuggestRow {
   kind: ClassifyRowKind;
   id: string;
+  /** 카드 · 현금 줄에 지금 화면에서 쓴 내용(저장 전) — 없으면 저장된 내용을 본다. */
+  note?: string;
 }
-export interface ClassifySuggestion extends ClassifySuggestRow {
+export interface ClassifySuggestion {
+  kind: ClassifyRowKind;
+  id: string;
   itemCode: string;
 }
-/** 찾은 줄만 돌려준다. */
 export interface ClassifySuggestResponse {
+  /** 찾은 줄만 — 이전 지정 값 + AI 가 고른 값. */
   items: ClassifySuggestion[];
+  /** AI 가 판단하지 못한 카드 · 현금 줄 — 화면이 「사용내역 필요」로 보인다(저장 안 함). */
+  needNote: ClassifySuggestRow[];
+  /** 아직 AI 에 묻지 않은 줄 — 화면이 이 줄로 다시 부른다. */
+  rest: ClassifySuggestRow[];
 }
 
-/** 본문 `{ rows: [{ kind, id }] }`. */
+/** 본문 `{ rows: [{ kind, id, note? }] }`. */
 export function parseClassifySuggest(raw: unknown): { ok: true; value: ClassifySuggestRow[] } | { ok: false; errors: TaxFieldError[] } {
   const bad = { ok: false as const, errors: [{ field: 'rows', message: '계정과목을 찾을 줄을 고르세요' }] };
   const rows = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>).rows : undefined;
@@ -245,7 +256,12 @@ export function parseClassifySuggest(raw: unknown): { ok: true; value: ClassifyS
     const o = (typeof r === 'object' && r !== null ? r : {}) as Record<string, unknown>;
     const id = text(o.id);
     if (!(CLASSIFY_ROW_KINDS as readonly unknown[]).includes(o.kind) || !id) return bad;
-    value.push({ kind: o.kind as ClassifyRowKind, id });
+    const kind = o.kind as ClassifyRowKind;
+    const note = hasNote(kind) && typeof o.note === 'string' ? o.note.trim() : undefined;
+    if (note !== undefined && note.length > CARD_NOTE_MAX) {
+      return { ok: false, errors: [{ field: 'note', message: `내용은 ${CARD_NOTE_MAX}자까지 쓸 수 있습니다` }] };
+    }
+    value.push(note === undefined ? { kind, id } : { kind, id, note });
   }
   return new Set(value.map(classifyRowKey)).size === value.length ? { ok: true, value } : bad;
 }
@@ -260,6 +276,36 @@ export const classifySuggestTargets = (rows: readonly ClassifyPlanRow[], selecte
   rows
     .filter((r) => selected.includes(classifyRowKey(r)) && r.direction === TAX_INV_DIR_PURCHASE && r.itemCode === null)
     .map((r) => ({ kind: r.kind, id: r.id }));
+
+/** 실제로 물을 줄 — 이미 골라 둔 줄은 빼고, 카드 · 현금 줄은 지금 화면에 쓴 내용을 싣는다. */
+export const classifySuggestAsk = (
+  targets: readonly ClassifySuggestRow[],
+  picks: Readonly<Record<string, string>>,
+  notes: Readonly<Record<string, string>>,
+): ClassifySuggestRow[] =>
+  targets
+    .filter((r) => !picks[classifyRowKey(r)])
+    .map((r) => {
+      const note = hasNote(r.kind) ? notes[classifyRowKey(r)] : undefined;
+      return note === undefined ? r : { ...r, note };
+    });
+
+/**
+ * 묶음을 차례로 부른다 — 앞 묶음의 답이 온 뒤에 남은 줄(`rest`)을 부른다(1차-B, 동시에 보내지 않는다).
+ * @param onBatch 묶음마다 받은 결과 — false 면 멈춘다(화면을 떠났거나 목록을 새로 불러온 때).
+ */
+export async function runSuggestBatches(
+  rows: ClassifySuggestRow[],
+  send: (rows: ClassifySuggestRow[]) => Promise<ClassifySuggestResponse>,
+  onBatch: (r: ClassifySuggestResponse) => boolean,
+): Promise<void> {
+  let left = rows;
+  while (left.length > 0) {
+    const r = await send(left);
+    if (!onBatch(r) || r.rest.length >= left.length) return;
+    left = r.rest;
+  }
+}
 
 /** 찾은 값을 선택 칸에 골라 둔다 — 사업주가 이미 고른 줄은 바꾸지 않는다. */
 export function fillSuggested(picks: Readonly<Record<string, string>>, found: readonly ClassifySuggestion[]): Record<string, string> {

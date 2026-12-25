@@ -19,6 +19,7 @@ import {
   classifyPlan,
   classifyRowKey,
   classifySearch,
+  classifySuggestAsk,
   classifySuggestTargets,
   fillSuggested,
   itemPartitionOf,
@@ -26,6 +27,7 @@ import {
   parseClassifyQuery,
   parseClassifySuggest,
   pickPastItem,
+  runSuggestBatches,
   withEulReul,
 } from './tax-classify.ts';
 
@@ -306,6 +308,43 @@ describe('[AI 추천] — 이전 지정 값 골라 두기(1차-A)', () => {
       { rows: [{ kind: 'CARD', id: 'a' }, { kind: 'CARD', id: 'a' }] }]) {
       expect(parseClassifySuggest(bad)).toMatchObject({ ok: false, errors: [{ field: 'rows' }] });
     }
+  });
+});
+
+describe('[AI 추천] 1차-B — 묶음을 차례로 부르기', () => {
+  const card = (id: string) => ({ kind: 'CARD' as const, id });
+  it('물을 줄 — 이미 고른 줄은 빼고, 카드 · 현금 줄은 지금 화면에 쓴 내용을 싣는다', () => {
+    const targets = [card('a'), card('b'), { kind: 'CASH' as const, id: 'c' }, { kind: 'INVOICE' as const, id: 'd' }];
+    expect(classifySuggestAsk(targets, { 'CARD:a': 'TEL', 'CARD:b': '' }, { 'CARD:b': '회의', 'INVOICE:d': '무시' })).toEqual([
+      { kind: 'CARD', id: 'b', note: '회의' }, { kind: 'CASH', id: 'c' }, { kind: 'INVOICE', id: 'd' },
+    ]);
+  });
+  it('본문 — 내용은 카드 · 현금만 받고, 너무 길면 오류', () => {
+    expect(parseClassifySuggest({ rows: [{ kind: 'CARD', id: 'a', note: ' 회의 ' }, { kind: 'INVOICE', id: 'b', note: 'x' }] }))
+      .toEqual({ ok: true, value: [{ kind: 'CARD', id: 'a', note: '회의' }, { kind: 'INVOICE', id: 'b' }] });
+    expect(parseClassifySuggest({ rows: [{ kind: 'CARD', id: 'a', note: 'x'.repeat(CARD_NOTE_MAX + 1) }] })).toMatchObject({ ok: false });
+  });
+  it('앞 묶음의 답이 온 뒤에 남은 줄을 부른다 — 동시에 보내지 않는다', async () => {
+    let busy = 0;
+    const sent: string[][] = [];
+    const got: number[] = [];
+    await runSuggestBatches([card('a'), card('b'), card('c')], async (rows) => {
+      expect(++busy).toBe(1);
+      await Promise.resolve();
+      busy--;
+      sent.push(rows.map((r) => r.id));
+      return { items: [{ ...card(rows[0]!.id), itemCode: 'TEL' }], needNote: [], rest: rows.slice(1) };
+    }, (r) => { got.push(r.items.length); return true; });
+    expect(sent).toEqual([['a', 'b', 'c'], ['b', 'c'], ['c']]);
+    expect(got).toEqual([1, 1, 1]);
+  });
+  it('받는 쪽이 그만이라고 하거나 남은 줄이 줄지 않으면 멈춘다', async () => {
+    let n = 0;
+    const same = async (rows: { kind: 'CARD' | 'CASH' | 'INVOICE'; id: string }[]) => { n++; return { items: [], needNote: [], rest: rows }; };
+    await runSuggestBatches([card('a')], same, () => true);
+    expect(n).toBe(1);
+    await runSuggestBatches([card('a'), card('b')], async (rows) => { n++; return { items: [], needNote: [], rest: rows.slice(1) }; }, () => false);
+    expect(n).toBe(2);
   });
 });
 

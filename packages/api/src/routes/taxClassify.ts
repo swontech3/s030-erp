@@ -3,7 +3,7 @@
  *
  *   GET  /tax/classify?month&view&kind&from&to&file   목록 · 확인할 줄 수 · 자료 종류 칩 수 · 항목 코드 · 파일 띠
  *   POST /tax/classify/confirm { rows: [{ kind, id, itemCode }] }   [확정] · [선택한 줄에 붙이기] — 한 트랜잭션, 다시 확정하면 덮음
- *   POST /tax/classify/suggest { rows: [{ kind, id }] }   [AI 추천] 1차-A — 이전 지정 값만 찾아 돌려준다(저장 안 함 · AI 는 1차-B)
+ *   POST /tax/classify/suggest { rows: [{ kind, id, note? }] }   [AI 추천] — 이전 지정 값 → 못 찾은 줄 한 묶음만 AI(1차-B). 저장 안 함, 남은 줄은 `rest`
  *   GET  /tax/classify/export?…(목록과 같은 주소)        검색조건 결과를 엑셀로 — 목록과 같은 칸(ERP 공통 부품 `lib/xlsxExport.ts`)
  *
  * ★ 2026-11-08 대표 수정 ⑤: 탭 · 칩 · 기간 직접 지정을 없애고 검색조건(년월 · 구분 status · 출처 kind)으로 합쳤다.
@@ -17,15 +17,17 @@
  * ★ 거래처 기억은 저장하지 않는다 — 가장 최근 확정 항목을 골라 두기만(그 회사 목록에 있는 항목만).
  *   계산서 · 카드는 같은 거래처(두 표를 함께), 현금은 같은 거래처 글의 현금 줄(결정 8).
  */
-import type { FastifyInstance } from 'fastify';
+import type { FastifyBaseLogger, FastifyInstance } from 'fastify';
 import type { ErpSession } from '@swonbiz/shared';
 import { formatBizNumber } from '@swonbiz/shared/domain/tax-number';
-import { TAX_BIZ_TP_CATEGORY, TAX_KIND_CATEGORY } from '@swonbiz/shared/domain/tax-settings';
+import { TAX_BIZ_TP_CATEGORY, TAX_CODE_USE_TP, TAX_KIND_CATEGORY } from '@swonbiz/shared/domain/tax-settings';
 import {
   CLASSIFY_KINDS,
   CLASSIFY_ROW_KINDS,
   TAX_CLS_LEFT,
   TAX_CLS_SOURCE_CATEGORY,
+  TAX_AI_BATCH_SIZE,
+  TAX_AI_SETTING_CATEGORY,
   TAX_CLS_STATUS_CATEGORY,
   TAX_ITEM_OUT_CATEGORY,
   TAX_ITEM_PARTITIONS,
@@ -48,6 +50,7 @@ import {
   type ClassifyRowKind,
   type ClassifySuggestResponse,
   type ClassifySuggestRow,
+  type ClassifySuggestion,
   type TaxClassifyResponse,
   type TaxClassifyRow,
   type TaxItemOption,
@@ -58,6 +61,7 @@ import {
   TAX_INV_DIR_SALES,
   type TaxCodeName,
 } from '@swonbiz/shared/domain/tax-uploads';
+import { env } from '../env.ts';
 import { requireSession } from '../session/hook.ts';
 import { scopeOfSession, withCompanyScope, type ScopedClient } from '../db/withCompanyScope.ts';
 import { listCodes } from '../db/lookups.ts';
@@ -76,8 +80,10 @@ import {
   lockClassifyRows,
   readSuggestRows,
   setClassifyItems,
+  type SuggestSourceRow,
 } from '../db/taxClassify.ts';
 import { buildXlsx, sendXlsx, type XlsxSheet } from '../lib/xlsxExport.ts';
+import { suggestWithAi, type SuggestAiRow, type SuggestPrep } from '../tax/suggestAi.ts';
 import { loadCodeNames, runOp, type TaxOp, type TaxOpFail } from './taxUploads.ts';
 
 const FILE_NOT_FOUND = { ok: false as const, status: 404 as const, error: 'not_found', message: '없는 파일입니다' };
@@ -205,27 +211,48 @@ export async function confirmClassifyOp(
   return { ok: true, data: { confirmed } };
 }
 
+/** AI 에 한 번에 묶는 수(코드 TAX_AI_SETTING/BATCH_SIZE 의 설명 칸) — 없거나 1 이상의 정수가 아니면 null(AI 단계를 건너뛴다). */
+async function aiBatchSize(client: ScopedClient): Promise<number | null> {
+  const rows = await listCodeDescriptions(client, [TAX_AI_SETTING_CATEGORY], TAX_CODE_USE_TP);
+  const text = rows.find((r) => r.code === TAX_AI_BATCH_SIZE)?.description?.trim() ?? '';
+  return /^[1-9]\d*$/.test(text) ? Number(text) : null;
+}
+
 /**
- * [AI 추천] 1차-A — 이전 지정 값만 찾는다. ★ 아무것도 쓰지 않는다(화면이 골라 두고 사업주가 [확정]).
- *   순서: 거래처(계산서 · 카드) → 이름이 같은 줄(카드 가맹점은 카드끼리 · 현금 거래처는 현금끼리, 1-4 결정 8). 못 찾은 줄은 빼고 돌려준다.
- *   매출 줄 · 이미 지정한 줄은 찾지 않는다. 남의 단체 · 없는 줄이 섞이면 404.
+ * [AI 추천] DB 단계 — 이전 지정 값을 찾고, 못 찾은 줄 중 AI 에 물을 한 묶음을 꾸린다. ★ 아무것도 쓰지 않는다(화면이 골라 두고 사업주가 [확정]).
+ *   순서: 거래처(계산서 · 카드) → 이름이 같은 줄(카드 가맹점은 카드끼리 · 현금 거래처는 현금끼리, 1-4 결정 8).
+ *   매출 줄 · 이미 지정한 줄은 찾지 않는다. 남의 단체 · 없는 줄이 섞이면 404. AI 는 `tax/suggestAi.ts` 가 트랜잭션 밖에서 부른다.
  */
-export async function suggestClassifyOp(client: ScopedClient, orgId: number, rows: readonly ClassifySuggestRow[]): Promise<TaxOp<ClassifySuggestResponse>> {
+export async function suggestClassifyOp(client: ScopedClient, orgId: number, rows: readonly ClassifySuggestRow[]): Promise<TaxOp<SuggestPrep>> {
   const src = await readSuggestRows(client, orgId, rows);
   if (src.length !== rows.length) return ROW_NOT_FOUND;
-  const owned = new Set((await loadItems(client, orgId)).items.map((i) => i.code));
+  const { items: accounts } = await loadItems(client, orgId);
+  const owned = new Set(accounts.map((i) => i.code));
   const need = src.filter((r) => r.direction === TAX_INV_DIR_PURCHASE && r.itemCode === null);
   const namesOf = (kind: ClassifyRowKind) => [...new Set(need.filter((r) => r.kind === kind && r.name !== '').map((r) => r.name))];
   const byVendor = await lastItemsOfVendors(client, orgId, [...new Set(need.flatMap((r) => (r.vendorId ? [r.vendorId] : [])))]);
   const byMerchant = await lastItemsOfCardMerchants(client, orgId, namesOf('CARD'));
   const byCashName = await lastItemsOfCashVendors(client, orgId, namesOf('CASH'));
-  const found = new Map<string, string>();
-  for (const r of need) {
+  const needBy = new Map(need.map((r) => [classifyRowKey(r), r]));
+  const items: ClassifySuggestion[] = [];
+  const missed: { req: ClassifySuggestRow; src: SuggestSourceRow }[] = [];
+  for (const req of rows) {
+    const r = needBy.get(classifyRowKey(req));
+    if (!r) continue;
     const byName = r.kind === 'CARD' ? byMerchant.get(r.name) : r.kind === 'CASH' ? byCashName.get(r.name) : undefined;
     const code = pickPastItem(r.vendorId ? byVendor.get(r.vendorId) : undefined, byName, owned);
-    if (code) found.set(classifyRowKey(r), code);
+    if (code) items.push({ kind: r.kind, id: r.id, itemCode: code });
+    else missed.push({ req, src: r });
   }
-  return { ok: true, data: { items: rows.flatMap((r) => (found.has(classifyRowKey(r)) ? [{ ...r, itemCode: found.get(classifyRowKey(r))! }] : [])) } };
+
+  const size = missed.length > 0 && accounts.length > 0 ? await aiBatchSize(client) : null;
+  if (size === null) return { ok: true, data: { items, ask: [], rest: [], accounts } };
+  const kindNames = (await loadCodeNames(client, [TAX_KIND_CATEGORY])).get(TAX_KIND_CATEGORY) ?? [];
+  const ask = missed.slice(0, size).map(({ req, src: r }): SuggestAiRow => ({
+    kind: r.kind, id: r.id, date: r.date, kindName: nameOf(kindNames, r.kind), place: r.place, amount: r.amount,
+    content: [r.description, req.note ?? r.savedNote].filter(Boolean).join(' / '), // 현금은 품명 / 사용내역
+  }));
+  return { ok: true, data: { items, ask, rest: missed.slice(size).map((m) => m.req), accounts } };
 }
 
 interface ExportNames {
@@ -378,7 +405,7 @@ export interface TaxClassifyDeps {
   itemCodes(session: ErpSession): Promise<string[]>;
   list(session: ErpSession, query: ClassifyQuery): Promise<TaxOp<TaxClassifyResponse>>;
   confirm(session: ErpSession, rows: ClassifyConfirmRow[]): Promise<TaxOp<{ confirmed: number }>>;
-  suggest(session: ErpSession, rows: ClassifySuggestRow[]): Promise<TaxOp<ClassifySuggestResponse>>;
+  suggest(session: ErpSession, rows: ClassifySuggestRow[], log: FastifyBaseLogger): Promise<TaxOp<ClassifySuggestResponse>>;
   exportFile(session: ErpSession, query: ClassifyQuery): Promise<TaxOp<{ fileName: string; bytes: Uint8Array }>>;
 }
 
@@ -389,7 +416,12 @@ const defaultDeps: TaxClassifyDeps = {
   itemCodes: async (session) => (await run(session, (c) => loadItems(c, session.s020OrgId))).items.map((i) => i.code),
   list: (session, query) => runOp(session, (c) => listClassifyOp(c, session.s020OrgId, query)),
   confirm: (session, rows) => runOp(session, (c) => confirmClassifyOp(c, session.s020OrgId, rows, String(session.s020MemberId))),
-  suggest: (session, rows) => runOp(session, (c) => suggestClassifyOp(c, session.s020OrgId, rows)),
+  suggest: async (session, rows, log) => {
+    const prep = await runOp(session, (c) => suggestClassifyOp(c, session.s020OrgId, rows));
+    if (!prep.ok) return prep;
+    const ai = env.aiServerUrl && env.aiKeyTax ? { key: env.aiKeyTax, companyId: session.s020OrgId } : null;
+    return { ok: true, data: await suggestWithAi(prep.data, ai, log) };
+  },
   exportFile: (session, query) => runOp(session, (c) => exportClassifyOp(c, session.s020OrgId, query)),
 };
 
@@ -421,7 +453,7 @@ export function registerTaxClassifyRoutes(app: FastifyInstance, deps: TaxClassif
     reply.header('Cache-Control', 'no-store');
     const parsed = parseClassifySuggest(req.body);
     if (!parsed.ok) return reply.code(400).send(invalid(parsed.errors));
-    const r = await deps.suggest(session, parsed.value);
+    const r = await deps.suggest(session, parsed.value, req.log);
     if (!r.ok) return reply.code(r.status).send({ error: r.error, message: r.message });
     return reply.send(r.data);
   });

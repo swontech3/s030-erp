@@ -20,6 +20,7 @@
 import * as XLSX from 'xlsx';
 import { pool, closePool } from '../packages/api/src/db/pool.ts';
 import { applyCompanyScope } from '../packages/api/src/db/withCompanyScope.ts';
+import { suggestWithAi } from '../packages/api/src/tax/suggestAi.ts';
 import { confirmClassifyOp, exportClassifyOp, listClassifyOp, suggestClassifyOp } from '../packages/api/src/routes/taxClassify.ts';
 
 const ORG_A = 990001;
@@ -338,6 +339,28 @@ async function main() {
       const still = (await c.query(`SELECT count(*)::int n FROM public.tb_s050_card_txns WHERE id LIKE 'vsg-%' AND item_code IS NOT NULL`)).rows[0].n;
       const alien = await suggestClassifyOp(c, ORG_A, [{ kind: 'CARD', id: 'vsg-name' }, { kind: 'INVOICE', id: 'vcls-b1' }]);
       check('K31', '★ 추천은 저장하지 않는다(미지정 그대로) · 남의 단체 줄이 섞이면 404', still === 1 && !alien.ok && alien.status === 404, { still, alien });
+
+      // ── 1차-B — AI 에 물을 한 묶음(BATCH_SIZE 10) · AI 서버는 부르지 않는다(가짜 답) ──
+      await applyCompanyScope(c, OPERATOR);
+      const many = Array.from({ length: 12 }, (_, i) => `vsg-m${String(i).padStart(2, '0')}`);
+      for (const id of many) await card2(id, null, `처음 보는 가게 ${id}`, null);
+      await cashRow('vsg-cash3', 'P', '처음 보는 분식', null, '2026-06-13');
+      await c.query(`UPDATE public.tb_s050_cash_txns SET note = '회의' WHERE id = 'vsg-cash3'`);
+      await applyCompanyScope(c, tenant(ORG_A));
+      const pb = await suggestClassifyOp(c, ORG_A, [{ kind: 'CARD', id: 'vsg-name' }, { kind: 'CASH', id: 'vsg-cash3' },
+        ...many.map((id) => ({ kind: 'CARD', id, ...(id === 'vsg-m00' ? { note: '화면에 쓴 글' } : {}) }))]);
+      const cash3 = pb.ok ? pb.data.ask[0] : null;
+      const m0 = pb.ok ? pb.data.ask[1] : null;
+      check('K32', '★ AI 에 물을 줄 — 못 찾은 줄만 10줄, 나머지 3줄은 다음 묶음 · 현금은 품명 / 사용내역 · 화면에 쓴 내용이 먼저 · 날짜 모양 · 금액',
+        pb.ok && pb.data.items.map((x) => x.id).join() === 'vsg-name' && pb.data.ask.length === 10 && pb.data.rest.map((x) => x.id).join() === many.slice(9).join() &&
+        cash3.id === 'vsg-cash3' && cash3.date === '2026-06-13' && / \/ 회의$/.test(cash3.content) && cash3.kindName !== 'CASH' &&
+        m0.content === '화면에 쓴 글' && m0.date === '2026-06-10' && m0.amount === 1000 && m0.place === '처음 보는 가게 vsg-m00', { cash3, m0, rest: pb.ok ? pb.data.rest : pb });
+      const ai = await suggestWithAi(pb.data, { key: 'k', companyId: ORG_A }, { warn: () => {} },
+        async () => ({ stop_reason: 'tool_use', content: [{ type: 'tool_use', name: 'pick_accounts', input: { 1: 'MEAL', 2: null, 3: 'NOPE' } }] }));
+      const left3 = (await c.query(`SELECT count(*)::int n FROM public.tb_s050_card_txns WHERE id LIKE 'vsg-m%' AND item_code IS NOT NULL`)).rows[0].n;
+      check('K33', '★ AI 답 — 목록 코드만 골라 두고 null 은 「사용내역 필요」, 저장하지 않는다',
+        ai.items.map((x) => `${x.id}:${x.itemCode}`).join() === 'vsg-name:SUPPLY,vsg-cash3:MEAL' && ai.needNote.map((x) => x.id).join() === 'vsg-m00' &&
+        ai.rest.length === 3 && left3 === 0, { ai, left3 });
 
       await applyCompanyScope(c, tenant(ORG_B));
       const bList2 = await listClassifyOp(c, ORG_B, query());

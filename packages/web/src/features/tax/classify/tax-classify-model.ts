@@ -56,7 +56,7 @@ export const confirmRows = (rows: ClassifyConfirmRow[]) =>
     body: JSON.stringify({ rows }),
   });
 
-/** [AI 추천] — 이전 지정 값 찾기(저장 안 함). 찾은 줄만 온다. */
+/** [AI 추천] 한 번 — 이전 지정 값 + AI 한 묶음(저장 안 함). 남은 줄은 `rest`, 차례로 부르기는 shared `runSuggestBatches`. */
 export const suggestRows = (rows: ClassifySuggestRow[]) =>
   call<ClassifySuggestResponse>('/api/tax/classify/suggest', {
     method: 'POST',

@@ -45,7 +45,7 @@ async function checks(pc) {
     JSON.stringify(m?.columns));
   const ai = await q(`SELECT name, description, is_active FROM public.tb_s080_codes_line WHERE build_id = '1' AND category = 'AI_SETTING' AND use_tp = '001' AND code = 'tax-account-suggest'`);
   check('C1', 'AI 서버 작업 등록 — 세무 계정과목 추천', ai.length === 1 && ai[0].name === '세무 계정과목 추천' && ai[0].is_active &&
-    ai[0].description === 'PROVIDER=LOCAL, MODEL=qwen3:8b, MAX_TOKENS=1000, TIMEOUT_SEC=60, RETRIES=0', JSON.stringify(ai));
+    /^PROVIDER=LOCAL, MODEL=qwen3:8b, MAX_TOKENS=1000, TIMEOUT_SEC=(60|25), RETRIES=0$/.test(ai[0].description), /* 25 는 228 */ JSON.stringify(ai));
   const lines = await q(`SELECT category, name, description FROM public.tb_s080_codes_line WHERE build_id = '1' AND category = ANY($1) AND use_tp = '000' AND is_active ORDER BY category, sort_order`, [CATS]);
   const of = (c) => lines.filter((l) => l.category === c);
   check('C2', '묶는 수 — 이름은 「한 번에 묶는 수」, 값 10 은 설명 칸', of('TAX_AI_SETTING').length === 1 && of('TAX_AI_SETTING')[0].name === '한 번에 묶는 수' && of('TAX_AI_SETTING')[0].description === '10');

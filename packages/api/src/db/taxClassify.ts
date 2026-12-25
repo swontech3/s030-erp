@@ -309,24 +309,43 @@ export interface SuggestSourceRow extends ClassifySuggestRow {
   vendorId: string | null;
   /** 카드 가맹점 이름 · 현금 거래처 글(앞뒤 공백을 걷은 것) — 계산서는 늘 거래처가 있어 빈 글. */
   name: string;
+  /** 아래 넷은 AI 에 보내는 칸(1차-B) — 날짜 YYYY-MM-DD · 거래처/가맹점 이름 · 품목명/품명(계산서 · 현금) · 저장된 내용/사용내역(카드 · 현금) · 합계. */
+  date: string;
+  place: string;
+  description: string | null;
+  savedNote: string | null;
+  amount: number;
 }
 
 /** [AI 추천]이 볼 줄 — 이 단체의 것만. 읽기만 한다. */
 export async function readSuggestRows(client: ScopedClient, orgId: number, rows: readonly ClassifySuggestRow[]): Promise<SuggestSourceRow[]> {
   const idsOf = (kind: ClassifyRowKind) => rows.filter((r) => r.kind === kind).map((r) => r.id);
-  const { rows: got } = await q<{ kind: ClassifyRowKind; id: string; direction: string; item_code: string | null; vendor_id: string | null; name: string }>(
+  const { rows: got } = await q<{
+    kind: ClassifyRowKind; id: string; direction: string; item_code: string | null; vendor_id: string | null; name: string;
+    date: string; place: string; description: string | null; note: string | null; amount: string;
+  }>(
     client,
-    `SELECT 'INVOICE' AS kind, id, direction::text, item_code, vendor_id, '' AS name
-       FROM public.tb_s050_invoices WHERE org_id = $1 AND id = ANY($2::text[])
+    `SELECT 'INVOICE' AS kind, i.id, i.direction::text, i.item_code, i.vendor_id, '' AS name,
+            to_char(i.write_date, 'YYYY-MM-DD') AS date, v.name::text AS place, i.description_src::text AS description, NULL::text AS note, i.total_amount AS amount
+       FROM public.tb_s050_invoices i
+       JOIN public.tb_s050_vendors v ON v.org_id = i.org_id AND v.id = i.vendor_id
+      WHERE i.org_id = $1 AND i.id = ANY($2::text[])
      UNION ALL
-     SELECT 'CARD', id, $5::text, item_code, vendor_id, btrim(merchant_name_src)
-       FROM public.tb_s050_card_txns WHERE org_id = $1 AND id = ANY($3::text[])
+     SELECT 'CARD', c.id, $5::text, c.item_code, c.vendor_id, btrim(c.merchant_name_src),
+            to_char(c.use_date, 'YYYY-MM-DD'), COALESCE(v.name, c.merchant_name_src), NULL, c.note, c.total_amount
+       FROM public.tb_s050_card_txns c
+       LEFT JOIN public.tb_s050_vendors v ON v.org_id = c.org_id AND v.id = c.vendor_id
+      WHERE c.org_id = $1 AND c.id = ANY($3::text[])
      UNION ALL
-     SELECT 'CASH', id, direction::text, item_code, NULL, COALESCE(btrim(vendor_name_src), '')
-       FROM public.tb_s050_cash_txns WHERE org_id = $1 AND id = ANY($4::text[])`,
+     SELECT 'CASH', x.id, x.direction::text, x.item_code, NULL, COALESCE(btrim(x.vendor_name_src), ''),
+            to_char(x.use_date, 'YYYY-MM-DD'), COALESCE(x.vendor_name_src, ''), x.description, x.note, x.amount
+       FROM public.tb_s050_cash_txns x WHERE x.org_id = $1 AND x.id = ANY($4::text[])`,
     [orgId, idsOf('INVOICE'), idsOf('CARD'), idsOf('CASH'), TAX_INV_DIR_PURCHASE],
   );
-  return got.map((r) => ({ kind: r.kind, id: r.id, direction: r.direction, itemCode: r.item_code, vendorId: r.vendor_id, name: r.name }));
+  return got.map((r) => ({
+    kind: r.kind, id: r.id, direction: r.direction, itemCode: r.item_code, vendorId: r.vendor_id, name: r.name,
+    date: r.date, place: r.place, description: r.description, savedNote: r.note, amount: Number(r.amount),
+  }));
 }
 
 /** 이 단체의 올린 파일 하나(파일 띠) — 없으면 null. */
