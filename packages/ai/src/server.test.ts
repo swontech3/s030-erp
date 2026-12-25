@@ -279,7 +279,7 @@ describe('재시도 · 제한 시간', () => {
 describe('로컬 LLM', () => {
   const REST = 'MODEL=qwen3:8b, MAX_TOKENS=1000, TIMEOUT_SEC=1, RETRIES=1';
   const LOCAL = `PROVIDER=LOCAL, ${REST}`;
-  type Local = { url: string; got: { headers: IncomingHttpHeaders; raw: string; body: any }[]; reply: Reply; close: () => Promise<unknown> };
+  type Local = { url: string; got: { path?: string; headers: IncomingHttpHeaders; raw: string; body: any }[]; reply: Reply; close: () => Promise<unknown> };
   let first: Local;
   let second: Local;
 
@@ -289,12 +289,12 @@ describe('로컬 LLM', () => {
       let raw = '';
       req.on('data', (c) => { raw += c; });
       req.on('end', () => {
-        local.got.push({ headers: req.headers, raw, body: JSON.parse(raw) });
+        local.got.push({ path: req.url, headers: req.headers, raw, body: JSON.parse(raw) });
         const r = local.reply;
         if (r.drop) { req.socket.destroy(); return; }
         setTimeout(() => {
           res.writeHead(r.status ?? 200, { 'content-type': 'application/json' });
-          res.end(JSON.stringify(r.body));
+          res.end(r.raw ?? JSON.stringify(r.body));
         }, r.delayMs ?? 0);
       });
     });
@@ -399,6 +399,157 @@ describe('로컬 LLM', () => {
       expect(calls).toMatchObject([{ model: 'qwen3:8b', success: false, errorType }]);
       await on.close();
     });
+
+  describe('도구 하나를 지정한 요청 — /api/chat 으로 답 양식을 강제한다', () => {
+    const schema = {
+      type: 'object',
+      properties: { noise_tp: { type: 'string', enum: ['WORK', 'SPAM'] }, reason: { type: 'string' } },
+      required: ['noise_tp', 'reason'],
+    };
+    const tools = [
+      { name: 'other', description: '다른 도구', input_schema: { type: 'object' } },
+      { name: 'verdict', description: '메일 분류 결과', input_schema: schema },
+    ];
+    const forced = (over: object = {}) => body({ tools, tool_choice: { type: 'tool', name: 'verdict' }, ...over });
+    const chat = (content: string, over: object = {}): Reply => ({
+      body: { model: 'qwen3:8b', message: { role: 'assistant', content }, done: true, done_reason: 'stop', prompt_eval_count: 222, eval_count: 62, ...over },
+    });
+    const VERDICT = { noise_tp: 'WORK', reason: '견적 요청' };
+    let on: FastifyInstance;
+
+    beforeEach(() => {
+      first.reply = chat(JSON.stringify(VERDICT));
+      on = withProvider(LOCAL);
+    });
+    afterEach(() => on.close());
+
+    it('답을 Claude 형식의 tool_use 로 돌려주고 토큰을 기록한다', async () => {
+      const res = await send(forced(), {}, on);
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toEqual({
+        id: expect.stringMatching(/^msg_/), type: 'message', role: 'assistant', model: 'qwen3:8b',
+        content: [{ type: 'tool_use', id: expect.stringMatching(/^toolu_/), name: 'verdict', input: VERDICT }],
+        stop_reason: 'tool_use', stop_sequence: null, usage: { input_tokens: 222, output_tokens: 62 },
+      });
+      expect(got).toHaveLength(0);
+      expect(calls).toMatchObject([{ model: 'qwen3:8b', inputTokens: 222, outputTokens: 62, success: true, errorType: null }]);
+    });
+
+    it('주소는 경로만 바꾸고, 스키마를 format 과 지시 글에 넣는다', async () => {
+      await send(forced({
+        max_tokens: 9999, temperature: 0, top_p: 0.5, top_k: 3, stop_sequences: ['끝'],
+        system: [{ type: 'text', text: '지시1' }, { type: 'text', text: '지시2' }],
+        messages: [
+          { role: 'user', content: [{ type: 'text', text: '질문1' }, { type: 'text', text: '질문2' }] },
+          { role: 'assistant', content: '답' },
+          { role: 'user', content: '또' },
+        ],
+      }), {}, on);
+      const sent = first.got[0]!;
+      expect(sent.path).toBe('/api/chat');
+      expect(sent.body).toEqual({
+        model: 'qwen3:8b', stream: false, think: false, format: schema,
+        options: { num_predict: 1000, temperature: 0, top_p: 0.5, top_k: 3, stop: ['끝'] },
+        messages: [
+          { role: 'system', content: expect.any(String) },
+          { role: 'user', content: '질문1\n질문2' },
+          { role: 'assistant', content: '답' },
+          { role: 'user', content: '또' },
+        ],
+      });
+      const system = sent.body.messages[0].content;
+      for (const part of ['지시1\n지시2', 'verdict', '메일 분류 결과', JSON.stringify(schema)]) expect(system).toContain(part);
+      expect(system).not.toContain('다른 도구');
+    });
+
+    it('주민번호는 가려서 보내고, 표와 로그에 내용 · 답이 없다', async () => {
+      first.reply = chat(JSON.stringify({ noise_tp: 'WORK', reason: '비밀답변' }));
+      await send(forced({ system: '비밀지시 900101-1234567', messages: [{ role: 'user', content: '비밀질문 9001011234567' }] }), {}, on);
+      first.reply = chat('비밀답변 {');
+      await send(forced({ system: '비밀지시' }), {}, on);
+      expect(first.got[0]!.raw).toContain('900101-*******');
+      expect(first.got[0]!.raw).toContain('900101*******');
+      expect(first.got[0]!.raw).not.toContain('1234567');
+      expect(calls).toHaveLength(2);
+      expect(JSON.stringify(calls) + logs.join('')).not.toContain('비밀');
+    });
+
+    it.each([
+      ['길이에서 잘림', chat('{"noise_tp":"WO', { done_reason: 'length' }), 'truncated'],
+      ['길이에서 끝났는데 JSON 은 온전함', chat(JSON.stringify(VERDICT), { done_reason: 'length' }), 'truncated'],
+      ['깨진 JSON', chat('{"noise_tp":'), 'bad_response'],
+      ['JSON 이지만 객체가 아님', chat('"WORK"'), 'bad_response'],
+      ['빈 답', chat(''), 'bad_response'],
+      ['message 가 없음', { body: { done: true, done_reason: 'stop' } }, 'bad_response'],
+      ['본문이 JSON 이 아님', { raw: '<html>' }, 'bad_response'],
+    ] as [string, Reply, string][])('%s — 502 오류, 다시 부르지 않는다', async (_n, reply, errorType) => {
+      first.reply = reply;
+      const res = await send(forced(), {}, on);
+      expect(res.statusCode).toBe(502);
+      expect(res.json()).toMatchObject({ type: 'error', error: { type: 'api_error' } });
+      expect([first.got.length, got.length]).toEqual([1, 0]);
+      expect(calls).toMatchObject([{ model: 'qwen3:8b', success: false, errorType }]);
+    });
+
+    const ask = (...content: unknown[]) => ({ messages: [{ role: 'user', content }] });
+    it.each([
+      ['이미지', ask({ type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAA' } })],
+      ['이전 도구 결과', ask({ type: 'tool_result', tool_use_id: 'toolu_1', content: '결과' })],
+      ['이전 도구 부름', { messages: [{ role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_1', name: 'verdict', input: {} }] }] }],
+      ['글이 아닌 system', { system: [{ type: 'image' }] }],
+      ['messages 없음', { messages: undefined }],
+      ['모르는 role', { messages: [{ role: 'tool', content: '글' }] }],
+      ['max_tokens 없음', { max_tokens: undefined }],
+      ['max_tokens 가 -1(Ollama 에서는 무제한)', { max_tokens: -1 }],
+      ['생각 켬', { thinking: { type: 'enabled', budget_tokens: 100 } }],
+      ['없는 도구를 지정', { tool_choice: { type: 'tool', name: 'nope' } }],
+      ['스키마 없는 도구', { tools: [{ name: 'verdict', type: 'web_search_20250305' }] }],
+    ])('바꿀 수 없는 요청(%s) — 400, 아무 데도 부르지 않는다', async (_n, over) => {
+      const res = await send(forced(over), {}, on);
+      expect(res.statusCode).toBe(400);
+      expect(res.json()).toMatchObject({ type: 'error', error: { type: 'invalid_request_error' } });
+      expect([first.got.length, got.length]).toEqual([0, 0]);
+      expect(calls).toMatchObject([{ success: false, errorType: 'unsupported_request' }]);
+    });
+
+    it.each([
+      ['서버 오류', { status: 500, body: { error: '모델 오류' } }, 500, 'api_error', 2],
+      ['모델 없음', { status: 404, body: { error: '모델 오류' } }, 404, 'not_found_error', 1],
+      ['틀린 요청', { status: 400, body: { error: '모델 오류' } }, 400, 'invalid_request_error', 1],
+      ['혼잡', { status: 503, body: { error: '모델 오류' } }, 503, 'overloaded_error', 2],
+    ] as [string, Reply, number, string, number][])('Ollama 오류(%s) — 재시도는 같고 Claude 오류 모양으로', async (_n, reply, status, type, tries) => {
+      first.reply = reply;
+      const res = await send(forced(), {}, on);
+      expect(res.statusCode).toBe(status);
+      expect(res.json()).toEqual({ type: 'error', error: { type, message: '모델 오류' } });
+      expect([first.got.length, got.length]).toEqual([tries, 0]);
+      expect(calls).toMatchObject([{ success: false, errorType: type }]);
+    });
+
+    it('느리면 제한 시간에 504', async () => {
+      first.reply = { ...chat('{}'), delayMs: 3000 };
+      expect((await send(forced(), {}, on)).statusCode).toBe(504);
+      expect(calls).toMatchObject([{ success: false, errorType: 'timeout_error' }]);
+    });
+
+    it.each([
+      ['tool_choice 없음', undefined], ['auto', { type: 'auto' }], ['any', { type: 'any' }],
+    ])('도구를 지정하지 않으면(%s) 지금 길 그대로', async (_n, tool_choice) => {
+      first.reply = OK;
+      const res = await send(forced({ tool_choice }), {}, on);
+      expect(res.json()).toEqual(OK.body);
+      expect(first.got[0]!.path).toBe('/v1/messages');
+      expect(first.got[0]!.body).toMatchObject({ tools, thinking: { type: 'disabled' } });
+    });
+
+    it('CLAUDE 작업은 도구를 지정해도 그대로 Claude 로 간다', async () => {
+      const claudeOn = withProvider(REST);
+      expect((await send(forced(), {}, claudeOn)).json()).toEqual(OK.body);
+      expect(got[0]!.body).toEqual({ ...forced(), model: 'qwen3:8b' });
+      expect(first.got).toHaveLength(0);
+      await claudeOn.close();
+    });
+  });
 });
 
 describe('기록', () => {
