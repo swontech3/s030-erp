@@ -27,18 +27,15 @@
  * 생길 수도 있다.**
  *
  * =============================================================================
- * ★★ URL 을 **돌려주기만 하고 저장하지 않는다** — 레거시 결함 ②
+ * ★★ 저장소 주소를 **밖으로 내보내지 않는다**(2026-12-26)
  * =============================================================================
- * `signedUrl()` 이 주는 주소는 만료된다. 호출한 쪽은 응답에 실어 보내고 버린다.
- * DB 에는 `storage_path` 만 있다(020 이 `storage_url` 컬럼을 지웠다).
+ * 서버 안쪽 주소라 바깥에서 열리지 않는다. [보기]는 `fileViewHref`(shared) 의 ERP 주소로 열고
+ * API 가 권한을 확인한 뒤 `getObject` 로 받아 내려준다. DB 에는 `storage_path` 만 있다(020).
  */
 import { env } from '../env.ts';
 
 /** ★ 이 상수가 유일한 버킷 이름이다. 밖에서 문자열을 쓰지 않는다. */
 export const FILE_BUCKET = 'erp-files';
-
-/** 서명 URL 유효 시간. 화면을 열어 두고 보는 동안만 살아 있으면 된다. */
-export const SIGNED_URL_TTL_SECONDS = 300;
 
 const base = () => `${env.storageUrl}/storage/v1`;
 
@@ -100,26 +97,16 @@ export async function removeObject(path: string): Promise<void> {
   }
 }
 
-/**
- * 볼 수 있는 주소를 만든다. **만료된다 — 저장하지 않는다.**
- *
- * 응답의 `signedURL` 은 `/object/sign/...` 로 시작하는 **상대 경로**다.
- * 그대로 화면에 주면 Next 오리진으로 요청이 가서 404 가 된다 — 절대 주소로 만든다.
- */
-export async function signedUrl(path: string): Promise<string> {
-  const res = await fetch(`${base()}/object/sign/${FILE_BUCKET}/${encodePath(path)}`, {
-    method: 'POST',
-    headers: { ...authHeaders(), 'content-type': 'application/json' },
-    body: JSON.stringify({ expiresIn: SIGNED_URL_TTL_SECONDS }),
+/** 실물을 받는다. 주소는 서버 밖으로 내보내지 않는다 — 화면에는 `lib/fileView.ts` 가 바이트를 내려준다. */
+export async function getObject(path: string): Promise<Buffer> {
+  const res = await fetch(`${base()}/object/${FILE_BUCKET}/${encodePath(path)}`, {
+    headers: authHeaders(),
     signal: AbortSignal.timeout(env.storageTimeoutMs),
   });
   if (!res.ok) {
-    throw new StorageError(`서명 URL 발급 실패: ${res.status} ${await safeText(res)}`, res.status);
+    throw new StorageError(`스토리지 내려받기 실패: ${res.status} ${await safeText(res)}`, res.status);
   }
-  const body = (await res.json()) as { signedURL?: string; signedUrl?: string };
-  const rel = body.signedURL ?? body.signedUrl;
-  if (!rel) throw new StorageError('서명 URL 응답에 주소가 없다', 502);
-  return `${base()}${rel.startsWith('/') ? rel : `/${rel}`}`.replace('/storage/v1/storage/v1', '/storage/v1');
+  return Buffer.from(await res.arrayBuffer());
 }
 
 /** 오류 본문 읽기가 또 실패해도 원래 오류를 덮지 않는다. */

@@ -71,7 +71,7 @@ const COLUMNS = `id, target_type, target_id, file_purpose, original_name,
 /**
  * 한 대상의 첨부 전부.
  *
- * ★ `storage_path` 를 함께 준다 — 라우트가 이것으로 서명 URL 을 만든다.
+ * ★ `storage_path` 를 함께 준다 — 라우트가 이것으로 저장소에서 실물을 받는다.
  *   **주소는 DB 에 없다**(020 이 `storage_url` 컬럼을 지웠다).
  */
 export async function listFiles(client: ScopedClient, target: FileTarget): Promise<FileRow[]> {

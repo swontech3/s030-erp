@@ -333,7 +333,7 @@ export interface FacilityFile {
   fileSize: number | null;
   mimeType: string | null;
   createdAt: string;
-  /** ★ 서명 URL. **만료된다** — state 에 오래 두지 않고 열 때 다시 받는다. */
+  /** 볼 ERP 주소(shared `fileViewHref`). 열 때 목록을 다시 받는다. */
   url: string | null;
 }
 

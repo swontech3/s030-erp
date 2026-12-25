@@ -133,7 +133,7 @@ export function AttachField({ kind, targetId, pending, onPending }: Props) {
     }
   }
 
-  /** ★ 열기 전에 **목록을 다시 받는다.** 창을 열어 둔 채 5분이 지나면 주소가 죽어 있다. */
+  /** ★ 열기 전에 **목록을 다시 받는다.** 창을 열어 둔 사이 바뀌었거나 지워졌을 수 있다. */
   async function open() {
     if (!targetId) return;
     setBusy(true);

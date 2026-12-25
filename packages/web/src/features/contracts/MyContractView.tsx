@@ -14,7 +14,7 @@
  *   화면의 금액(예치금 · 월납부액 · 첫달납부액)도 출력 창과 같은 함수(`totalsOf` · `firstPaymentOf`)로 만든다.
  * ★ 모양은 기존 것만 쓴다 — 「내 청구서」 css(`my-invoices.module.css`) · 공통 표 · 단추 · 대화상자 · 입력 칸.
  *   다듬기는 디자인 방이다.
- * ★ 첨부 여는 주소는 만료된다 — [보기]를 누를 때마다 다시 받는다(계약 폼 첨부 창과 같다).
+ * ★ 첨부는 그새 바뀔 수 있다 — [보기]를 누를 때마다 다시 받는다(계약 폼 첨부 창과 같다).
  */
 import { useCallback, useEffect, useState } from 'react';
 import {
@@ -217,7 +217,7 @@ export function MyContractView() {
     };
   }, []);
 
-  /** [보기] — 여는 주소는 만료되므로 누를 때마다 다시 받는다. */
+  /** [보기] — 첨부가 그새 바뀔 수 있어 누를 때마다 다시 받는다. */
   const viewFile = useCallback(async (fileId: string) => {
     setViewError(null);
     // ★ 팝업 차단을 피하려고 누른 순간 창을 먼저 연다(계약 폼 첨부 창과 같은 순서).

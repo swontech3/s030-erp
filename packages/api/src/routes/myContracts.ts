@@ -54,8 +54,10 @@ import {
   type UpdateMyMemberResult,
 } from '../db/myContracts.ts';
 import { listCodes, type CodeRow } from '../db/lookups.ts';
-import { companyTarget, listFiles, type FileRow } from '../db/files.ts';
-import { signedUrl } from '../lib/storage.ts';
+import { companyTarget, findFile, listFiles, type FileRow } from '../db/files.ts';
+import { getObject } from '../lib/storage.ts';
+import { sendStoredFile } from '../lib/fileView.ts';
+import { fileViewHref } from '@swonbiz/shared/domain/file-view';
 import { syncOneMemberUpdate, type OneMemberSync } from '../companies/syncMembers.ts';
 import { bbiyongAuth } from '../bbiyong/index.ts';
 import { BbiyongUnavailableError } from '../bbiyong/types.ts';
@@ -83,7 +85,10 @@ export interface MyContractsDeps {
   /** 세션의 회사(`companyId` 가 있을 때만 부른다) 자료. */
   readMyContract(session: ErpSession, companyId: string): Promise<MyContractData>;
   /** 세션의 회사 첨부 — 여는 주소까지. 회사는 이미 확인된 뒤에만 부른다. */
-  listMyFiles(companyId: string): Promise<{ row: FileRow; url: string | null }[]>;
+  listMyFiles(companyId: string): Promise<FileRow[]>;
+  /** [보기] 할 파일 하나 — 세션 회사가 있고 그 회사 것일 때만. 아니면 null */
+  findMyFile(session: ErpSession, companyId: string, fileId: string): Promise<FileRow | null>;
+  getObject(path: string): Promise<Buffer>;
   /** 입금 계좌(공통 코드 `DEPOSIT_ACCT`) — 회사 연결이 없을 때도 준다(내 청구서와 같다). */
   depositAccount(session: ErpSession): Promise<DepositAccount | null>;
   updateMember(
@@ -122,18 +127,14 @@ const defaultDeps: MyContractsDeps = {
       const codes = await listCodes(client, MY_CONTRACT_CODES);
       return { company, contracts, spaces, members, codes };
     }),
-  listMyFiles: async (companyId) => {
-    const rows = await withCompanyScope(FILE_READ_SCOPE, (client) => listFiles(client, companyTarget(companyId)));
-    return Promise.all(
-      rows.map(async (row) => {
-        try {
-          return { row, url: await signedUrl(row.storage_path) };
-        } catch {
-          return { row, url: null };
-        }
-      }),
-    );
+  listMyFiles: (companyId) =>
+    withCompanyScope(FILE_READ_SCOPE, (client) => listFiles(client, companyTarget(companyId))),
+  findMyFile: async (session, companyId, fileId) => {
+    const company = await withCompanyScope(scopeOfSession(session), (client) => findMyCompany(client, companyId));
+    if (!company) return null;
+    return withCompanyScope(FILE_READ_SCOPE, (client) => findFile(client, companyTarget(companyId), fileId));
   },
+  getObject,
   depositAccount: (session) =>
     withCompanyScope(scopeOfSession(session), (client) =>
       listCodes(client, [{ category: DEPOSIT_ACCOUNT_CATEGORY, useTp: DEPOSIT_ACCOUNT_USE_TP }]),
@@ -173,7 +174,7 @@ function dayOf(value: Date | string | null): string | null {
 /** 원자료 → 응답. ★ 여기 적힌 칸만 나간다 — 시험이 숨길 칸이 없는지 본다. */
 export function toMyContractsResponse(
   data: MyContractData,
-  files: { row: FileRow; url: string | null }[],
+  files: FileRow[],
   depositAccount: DepositAccount | null,
   canEditMembers: boolean,
 ) {
@@ -222,12 +223,12 @@ export function toMyContractsResponse(
     members: data.members.map(toMyMember),
     /** 입주 사용자 [수정] 단추를 보일지 — 「내 메뉴」 S030200100 의 F002. 서버도 같은 판정으로 `PATCH` 를 막는다. */
     canEditMembers,
-    files: files.map(({ row, url }) => ({
+    files: files.map((row) => ({
       fileId: row.id,
       purpose: row.file_purpose,
       docName: row.doc_name ?? null,
       originalName: row.original_name,
-      url,
+      url: fileViewHref({ kind: 'my', fileId: row.id }),
     })),
   };
 }
@@ -264,6 +265,16 @@ export function registerMyContractsRoutes(app: FastifyInstance, deps: MyContract
     return reply
       .header('cache-control', 'no-store')
       .send(toMyContractsResponse(data, files, depositAccount, canEditMembers));
+  });
+
+  /** 첨부 [보기] — 권한은 위 목록과 같다(입주사 · 세션 회사 것만). 남의 파일과 없는 파일을 가르지 않는다. */
+  app.get<{ Params: { fileId: string } }>('/my/contracts/files/:fileId', async (req, reply) => {
+    const session = requireSession(req);
+    if (session.role !== 'tenant') return reply.code(403).send(FORBIDDEN);
+    const row =
+      session.companyId === null ? null : await deps.findMyFile(session, session.companyId, req.params.fileId);
+    if (!row) return reply.code(404).send({ error: 'not_found', message: '첨부 서류를 찾을 수 없습니다' });
+    return sendStoredFile(req, reply, row, deps.getObject);
   });
 
   app.patch<{ Params: { memberId: string } }>('/my/members/:memberId', async (req, reply) => {

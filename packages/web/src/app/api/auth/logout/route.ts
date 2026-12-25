@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { SESSION_COOKIE } from '@swonbiz/shared';
+import { logoutLocation } from '@swonbiz/shared/domain/logout-location';
 import { callApi } from '@/lib/api';
 import { readSid } from '@/lib/session';
 import { rejectCrossSite } from '@/lib/csrf';
@@ -44,7 +45,11 @@ export async function POST(request: Request) {
     }
   }
 
-  const res = NextResponse.redirect(new URL('/login', request.url), { status: 303 });
+  // ★ `NextResponse.redirect` 는 앞부분 없는 주소(`/login`)를 받지 않아 헤더로 직접 적는다.
+  const res = new NextResponse(null, {
+    status: 303,
+    headers: { Location: logoutLocation(process.env.ERP_PUBLIC_ORIGIN) },
+  });
   res.cookies.delete(SESSION_COOKIE);
   return res;
 }
