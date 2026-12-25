@@ -54,6 +54,7 @@ const CASH_COLS = {
   description: ['character varying', 'NO'], vendor_name_src: ['character varying', 'YES'],
   direction: ['character varying', 'NO'], amount: ['bigint', 'NO'],
   pay_method: ['character varying', 'NO'], proof: ['character varying', 'YES'],
+  note: ['character varying', 'YES'], // ★ 226(2026-12-26) — 항목 지정 현금 줄 「사용내역」
   item_code: ['character varying', 'YES'], classified_at: ['timestamp without time zone', 'YES'], classified_by: ['text', 'YES'],
   created_at: ['timestamp without time zone', 'NO'],
 };

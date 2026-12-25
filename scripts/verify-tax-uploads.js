@@ -80,6 +80,7 @@ function makeXls(header, { sales = true, rows, tag }) {
       line[16] = 10000;
       line[17] = '세금계산서';
       line[18] = '일반';
+      line[26] = `지어낸 품목 ${r.no}`; // 품목명 → 계산서 「내용」(226)
       return line;
     }),
   ];
@@ -555,6 +556,10 @@ async function main() {
         v1.length === 1 && v1[0].vendorTp === 'M' && v1[0].closed === false && f1First?.k === 'INVOICE' && f1First.d === 'S' &&
         v1[0].firstMonth === MONTH,
         up1.ok ? { inserted: up1.data.insertedCount, created: up1.data.vendorsCreated, v1, f1First } : up1);
+
+      const items = (await c.query(`SELECT description_src d FROM public.tb_s050_invoices WHERE org_id = $1 AND approval_no = ANY($2) ORDER BY approval_no`,
+        [ORG_A, ['V-TAXUP-1', 'V-TAXUP-2', 'V-TAXUP-3']])).rows.map((r) => r.d);
+      check('U2a', '★ 계산서 「내용」(226) — 파일의 품목명이 줄마다 그대로 들어간다', items.join() === '지어낸 품목 1,지어낸 품목 2,지어낸 품목 3', items);
 
       // ── 같은 파일 409 ──
       const again = await upload(ORG_A, 'f1-다시.xls', f1);
