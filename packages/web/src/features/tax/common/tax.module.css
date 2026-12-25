@@ -222,6 +222,11 @@
 .tblSticky { border-collapse: separate; border-spacing: 0; }
 .tblSticky th { position: sticky; top: 0; z-index: 1; }
 .tbar .sm { margin-left: 4px; }
+/* 세무사 전달 「확인 안 된 건 n건」 — [메일 보내기] 왼쪽 크림색 띠(2026-12-26) */
+.leftBand {
+  display: inline-flex; align-items: center; height: 32px; padding: 0 12px; border-radius: var(--radius-sm);
+  background: var(--amber-100); color: var(--color-warning-text); font-size: var(--fs-xs); font-weight: 700; white-space: nowrap;
+}
 .tbarSep { width: 1px; height: 20px; background: var(--border); margin: 0 4px; }
 
 /* ── 자료 종류 카드 ── */

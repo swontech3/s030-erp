@@ -19,9 +19,15 @@ import {
   classifyPlan,
   classifyRowKey,
   classifySearch,
+  classifySuggestAsk,
+  classifySuggestTargets,
+  fillSuggested,
   itemPartitionOf,
   parseClassifyConfirm,
   parseClassifyQuery,
+  parseClassifySuggest,
+  pickPastItem,
+  runSuggestBatches,
   withEulReul,
 } from './tax-classify.ts';
 
@@ -133,12 +139,12 @@ describe('classifyExportFileName — 항목지정_YYYY-MM.xlsx', () => {
 describe('parseClassifyConfirm — [확정] · [선택한 줄에 붙이기]', () => {
   const items = ['RENT', 'TEL'];
 
-  it('줄마다 자료 종류 · 항목 — 그대로(1-4 결정 20 — kind 로 표를 고른다). 카드 줄은 내용이 없으면 null', () => {
+  it('줄마다 자료 종류 · 항목 — 그대로(1-4 결정 20 — kind 로 표를 고른다). 카드 · 현금 줄은 내용이 없으면 null', () => {
     expect(
       parseClassifyConfirm({ rows: [{ kind: 'INVOICE', id: 'a', itemCode: 'RENT' }, { kind: 'CARD', id: 'b', itemCode: 'TEL' }, { kind: 'CASH', id: 'c', itemCode: 'TEL' }] }, items),
     ).toEqual({
       ok: true,
-      value: [{ kind: 'INVOICE', id: 'a', itemCode: 'RENT' }, { kind: 'CARD', id: 'b', itemCode: 'TEL', note: null }, { kind: 'CASH', id: 'c', itemCode: 'TEL' }],
+      value: [{ kind: 'INVOICE', id: 'a', itemCode: 'RENT' }, { kind: 'CARD', id: 'b', itemCode: 'TEL', note: null }, { kind: 'CASH', id: 'c', itemCode: 'TEL', note: null }],
     });
   });
 
@@ -159,8 +165,15 @@ describe('parseClassifyConfirm — [확정] · [선택한 줄에 붙이기]', ()
     expect(parseClassifyConfirm({ rows: [{ kind: 'CARD', id: 'b', itemCode: 'TEL', note: 3 }] }, items)).toMatchObject({ ok: false, errors: [{ field: 'rows' }] });
   });
 
-  it('내용은 카드 줄에만 — 계산서 · 현금 줄에 내용이 오면 note 오류(현금은 품명이 따로 있다)', () => {
-    expect(parseClassifyConfirm({ rows: [{ kind: 'CASH', id: 'c', itemCode: 'TEL', note: '메모' }] }, items)).toMatchObject({
+  it('현금 줄 사용내역(226) — 카드 내용과 같이 받는다', () => {
+    expect(parseClassifyConfirm({ rows: [{ kind: 'CASH', id: 'c', itemCode: 'TEL', note: ' 회의 ' }] }, items)).toEqual({
+      ok: true,
+      value: [{ kind: 'CASH', id: 'c', itemCode: 'TEL', note: '회의' }],
+    });
+  });
+
+  it('내용은 카드 · 현금 줄에만 — 계산서 줄에 내용이 오면 note 오류(계산서 내용은 파일의 품목명)', () => {
+    expect(parseClassifyConfirm({ rows: [{ kind: 'INVOICE', id: 'c', itemCode: 'TEL', note: '메모' }] }, items)).toMatchObject({
       ok: false,
       errors: [{ field: 'note' }],
     });
@@ -262,7 +275,76 @@ describe('classifyBulk — [선택한 줄에 붙이기] (지금 규칙 그대로
       { kind: 'INVOICE', id: 'a', itemCode: 'AD' },
       { kind: 'CARD', id: 'b', itemCode: 'AD', note: '새 내용' },
     ]);
-    expect(classifyBulk(rows, ['CASH:c'], 'AD', new Set(['CASH:c']), {})).toEqual([{ kind: 'CASH', id: 'c', itemCode: 'AD' }]);
+    expect(classifyBulk(rows, ['CASH:c'], 'AD', new Set(['CASH:c']), { 'CASH:c': '회의' })).toEqual([
+      { kind: 'CASH', id: 'c', itemCode: 'AD', note: '회의' },
+    ]);
+  });
+});
+
+describe('[AI 추천] — 이전 지정 값 골라 두기(1차-A)', () => {
+  const rows = [
+    { kind: 'INVOICE' as const, id: 'a', direction: 'P', itemCode: null, suggestedItemCode: null, note: null },
+    { kind: 'CARD' as const, id: 'b', direction: 'P', itemCode: 'TEL', suggestedItemCode: null, note: null },
+    { kind: 'CASH' as const, id: 's', direction: 'S', itemCode: null, suggestedItemCode: null, note: null },
+  ];
+  it('보낼 줄 — 고른 줄 중 미지정 매입 줄만(확정한 줄 · 매출 줄은 뺀다)', () => {
+    expect(classifySuggestTargets(rows, ['INVOICE:a', 'CARD:b', 'CASH:s'])).toEqual([{ kind: 'INVOICE', id: 'a' }]);
+    expect(classifySuggestTargets(rows, [])).toEqual([]);
+  });
+  it('찾는 순서 — 거래처 값이 먼저, 없거나 그 회사 목록에 없으면 이름 값, 둘 다 없으면 null', () => {
+    const owned = new Set(['TEL', 'MEAL']);
+    expect(pickPastItem('TEL', 'MEAL', owned)).toBe('TEL');
+    expect(pickPastItem(undefined, 'MEAL', owned)).toBe('MEAL');
+    expect(pickPastItem('OLD', 'MEAL', owned)).toBe('MEAL');
+    expect(pickPastItem(undefined, 'OLD', owned)).toBeNull();
+  });
+  it('골라 두기 — 사업주가 이미 고른 줄은 바꾸지 않는다', () => {
+    const found = [{ kind: 'CARD' as const, id: 'x', itemCode: 'TEL' }, { kind: 'CARD' as const, id: 'y', itemCode: 'TEL' }];
+    expect(fillSuggested({ 'CARD:x': 'MEAL' }, found)).toEqual({ 'CARD:x': 'MEAL', 'CARD:y': 'TEL' });
+  });
+  it('본문 — 줄이 없거나 모양이 틀리거나 겹치면 rows 오류', () => {
+    expect(parseClassifySuggest({ rows: [{ kind: 'CARD', id: ' a ' }] })).toEqual({ ok: true, value: [{ kind: 'CARD', id: 'a' }] });
+    for (const bad of [null, {}, { rows: [] }, { rows: [{ kind: 'BANK', id: 'a' }] }, { rows: [{ kind: 'CARD', id: '' }] },
+      { rows: [{ kind: 'CARD', id: 'a' }, { kind: 'CARD', id: 'a' }] }]) {
+      expect(parseClassifySuggest(bad)).toMatchObject({ ok: false, errors: [{ field: 'rows' }] });
+    }
+  });
+});
+
+describe('[AI 추천] 1차-B — 묶음을 차례로 부르기', () => {
+  const card = (id: string) => ({ kind: 'CARD' as const, id });
+  it('물을 줄 — 이미 고른 줄은 빼고, 카드 · 현금 줄은 지금 화면에 쓴 내용을 싣는다', () => {
+    const targets = [card('a'), card('b'), { kind: 'CASH' as const, id: 'c' }, { kind: 'INVOICE' as const, id: 'd' }];
+    expect(classifySuggestAsk(targets, { 'CARD:a': 'TEL', 'CARD:b': '' }, { 'CARD:b': '회의', 'INVOICE:d': '무시' })).toEqual([
+      { kind: 'CARD', id: 'b', note: '회의' }, { kind: 'CASH', id: 'c' }, { kind: 'INVOICE', id: 'd' },
+    ]);
+  });
+  it('본문 — 내용은 카드 · 현금만 받고, 너무 길면 오류', () => {
+    expect(parseClassifySuggest({ rows: [{ kind: 'CARD', id: 'a', note: ' 회의 ' }, { kind: 'INVOICE', id: 'b', note: 'x' }] }))
+      .toEqual({ ok: true, value: [{ kind: 'CARD', id: 'a', note: '회의' }, { kind: 'INVOICE', id: 'b' }] });
+    expect(parseClassifySuggest({ rows: [{ kind: 'CARD', id: 'a', note: 'x'.repeat(CARD_NOTE_MAX + 1) }] })).toMatchObject({ ok: false });
+  });
+  it('앞 묶음의 답이 온 뒤에 남은 줄을 부른다 — 동시에 보내지 않는다', async () => {
+    let busy = 0;
+    const sent: string[][] = [];
+    const got: number[] = [];
+    await runSuggestBatches([card('a'), card('b'), card('c')], async (rows) => {
+      expect(++busy).toBe(1);
+      await Promise.resolve();
+      busy--;
+      sent.push(rows.map((r) => r.id));
+      return { items: [{ ...card(rows[0]!.id), itemCode: 'TEL' }], needNote: [], rest: rows.slice(1) };
+    }, (r) => { got.push(r.items.length); return true; });
+    expect(sent).toEqual([['a', 'b', 'c'], ['b', 'c'], ['c']]);
+    expect(got).toEqual([1, 1, 1]);
+  });
+  it('받는 쪽이 그만이라고 하거나 남은 줄이 줄지 않으면 멈춘다', async () => {
+    let n = 0;
+    const same = async (rows: { kind: 'CARD' | 'CASH' | 'INVOICE'; id: string }[]) => { n++; return { items: [], needNote: [], rest: rows }; };
+    await runSuggestBatches([card('a')], same, () => true);
+    expect(n).toBe(1);
+    await runSuggestBatches([card('a'), card('b')], async (rows) => { n++; return { items: [], needNote: [], rest: rows.slice(1) }; }, () => false);
+    expect(n).toBe(2);
   });
 });
 
@@ -305,7 +387,9 @@ describe('목록 · 엑셀 칸 글자 — 출처 · 사용처 · 내용(화면�
     expect(classifyPlaceOf(base)).toBe('지어낸 임대인');
     expect(classifyPlaceOf({ ...base, kind: 'CASH', vendorName: '  ' })).toBeNull();
   });
-  it('내용 — 카드는 적은 내용 · 현금은 품명 · 계산서는 null(화면 「—」)', () => {
+  it('내용 — 카드는 적은 내용 · 현금은 품명(사용내역이 있으면 「품명 · 사용내역」) · 계산서는 품목명, 없으면 null(화면 「—」)', () => {
+    expect(classifyContentOf({ ...base, description: '9월 임대료' })).toBe('9월 임대료');
+    expect(classifyContentOf({ ...base, kind: 'CASH', description: '복사 용지', note: '사무용품' })).toBe('복사 용지 · 사무용품');
     expect(classifyContentOf({ ...base, kind: 'CARD', note: '회의 다과' })).toBe('회의 다과');
     expect(classifyContentOf({ ...base, kind: 'CARD' })).toBeNull();
     expect(classifyContentOf({ ...base, kind: 'CASH', description: '복사 용지' })).toBe('복사 용지');

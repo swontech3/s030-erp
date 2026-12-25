@@ -238,18 +238,18 @@ export async function insertInvoices(
     client,
     `INSERT INTO public.tb_s050_invoices
        (id, org_id, file_id, vendor_id, direction, approval_no, write_date, partner_name_src, partner_biz_no_src,
-        supply_amount, tax_amount, total_amount, inv_class, inv_type)
+        supply_amount, tax_amount, total_amount, inv_class, inv_type, description_src)
      SELECT gen_random_uuid()::text, $1, $2, u.vendor_id, $3, u.approval_no, u.write_date, u.partner_name, u.partner_biz_no,
-            u.supply_amount, u.tax_amount, u.total_amount, u.inv_class, u.inv_type
+            u.supply_amount, u.tax_amount, u.total_amount, u.inv_class, u.inv_type, u.item_name
        FROM unnest($4::text[], $5::text[], $6::date[], $7::text[], $8::text[], $9::bigint[], $10::bigint[], $11::bigint[],
-                   $12::text[], $13::text[])
+                   $12::text[], $13::text[], $14::text[])
             AS u(vendor_id, approval_no, write_date, partner_name, partner_biz_no, supply_amount, tax_amount, total_amount,
-                 inv_class, inv_type)
+                 inv_class, inv_type, item_name)
      ON CONFLICT (org_id, approval_no) DO NOTHING`,
     [
       orgId, fileId, direction,
       col('vendorId'), col('approvalNo'), col('writeDate'), col('partnerName'), col('partnerBizNo'),
-      col('supplyAmount'), col('taxAmount'), col('totalAmount'), col('invClass'), col('invType'),
+      col('supplyAmount'), col('taxAmount'), col('totalAmount'), col('invClass'), col('invType'), col('itemName'),
     ],
   );
   return r.rowCount ?? 0;

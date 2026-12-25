@@ -255,6 +255,7 @@ export const env = {
   /** 공통 AI 서버 주소(끝 `/` 없음) · 법무 열쇠. 하나라도 `null` 이면 [AI 추천]만 꺼진다. */
   aiServerUrl,
   aiKeyLegal,
+  aiKeyTax: process.env.AI_KEY_TAX?.trim() || null,
   /** 삐용 서버끼리 비밀 키. `null` 이면 새 문의 알림만 꺼진다. */
   bbiyongServerKey,
   port: Number(process.env.PORT ?? 3001),
