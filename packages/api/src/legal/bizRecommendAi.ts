@@ -1,14 +1,14 @@
 /**
  * 사업목적 [AI 추천] — AI 를 부르고 서버 검사를 거친다(2026-10-27).
  *
- *   · AI 는 `AiPick` 한 자리다. 지금은 Claude(Messages API, 새 라이브러리 없이 fetch), 나중에 로컬 LLM 을
- *     같은 자리에 바꿔 끼운다 — 받는 것(지시 · 내용 · 설정)과 돌려주는 것(답 글)만 맞추면 된다
+ *   · AI 는 `AiPick` 한 자리다. 공통 AI 서버(`lib/aiServer.ts`)로 부른다(2026-12-26) — Claude · 로컬 LLM 과 모델은
+ *     AI 서버가 공통 코드 `AI_SETTING`/001 로 정한다. 여기서는 모델을 읽지도 보내지도 않는다
  *   · 검사 · 지시 글은 shared `biz-purpose-recommend-ai` 다(순수 함수)
  *
  * =============================================================================
  * ★★★ **절대 던지지 않는다** (`ntsStatus` 와 같은 이유)
  * =============================================================================
- * Claude 는 우리가 통제하지 못하는 바깥이다. 키가 없거나, 느리거나, 깨진 답을 주면
+ * AI 는 우리가 통제하지 못하는 바깥이다. 키가 없거나, 느리거나, 깨진 답을 주면
  * 일반 추천을 그대로 두고 안내만 단다 — `ai: { ok: false, message }`.
  *
  * ★ 공통 코드 `AI_SETTING` 의 `ENABLED` 가 `Y` 가 아니면 부르지 않는다 — 일반 추천만(2026-10-27, 이번 이행은 꺼 둔다).
@@ -25,6 +25,7 @@ import {
   type BizRecommendAiResult,
 } from '@swonbiz/shared/domain/biz-purpose-recommend-ai';
 import type { BizRecommendCandidate } from '@swonbiz/shared/domain/biz-purpose-recommend';
+import { callAiServer, type AiServerAnswer, type AiServerCall } from '../lib/aiServer.ts';
 
 /** 바꿔 끼우는 자리 — 지시(system) · 내용(user) · 설정 → AI 의 답 글. 실패는 던진다(부른 쪽이 접는다). */
 export type AiPick = (req: { system: string; user: string; settings: AiSettings }) => Promise<string>;
@@ -43,38 +44,30 @@ interface AiLog {
   warn: (obj: object, msg: string) => void;
 }
 
-const MESSAGES_URL = 'https://api.anthropic.com/v1/messages';
-const ANTHROPIC_VERSION = '2023-06-01';
+/** 공통 AI 서버의 작업 이름(`x-ai-task`) — 공통 코드 `AI_SETTING`/001. */
+const AI_TASK = 'legal-biz-purpose';
 
 /**
- * ★ 상한을 둔다. Claude 가 느릴 때 Fastify 워커가 거기 잡혀 있으면, 다른 요청까지 같이 느려진다.
- *   화면 홉(`/api/legal/biz-purposes/recommend/ai`)의 상한은 이보다 길다.
+ * ★ 상한을 둔다. AI 가 느릴 때 Fastify 워커가 거기 잡혀 있으면, 다른 요청까지 같이 느려진다.
+ *   AI 서버의 작업 제한 시간(`TIMEOUT_SEC`)보다 길고, 화면 홉(`/api/legal/biz-purposes/recommend/ai`)의 상한보다 짧다.
  */
-export const AI_TIMEOUT_MS = 20_000;
+export const AI_TIMEOUT_MS = 28_000;
 
-/** Claude Messages API. 답의 글 조각을 이어 돌려준다. */
-export function claudePick(apiKey: string, fetchFn: typeof fetch = fetch): AiPick {
+/** 공통 AI 서버로 부른다. 답의 글 조각을 이어 돌려준다. */
+export function aiServerPick(key: string, companyId: number, call: (req: AiServerCall) => Promise<AiServerAnswer> = callAiServer): AiPick {
   return async ({ system, user, settings }) => {
-    const res = await fetchFn(MESSAGES_URL, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'x-api-key': apiKey,
-        'anthropic-version': ANTHROPIC_VERSION,
-      },
-      body: JSON.stringify({
-        model: settings.model,
-        max_tokens: settings.maxTokens,
-        system,
-        messages: [{ role: 'user', content: user }],
-      }),
-      signal: AbortSignal.timeout(AI_TIMEOUT_MS),
+    const answer = await call({
+      task: AI_TASK,
+      key,
+      companyId,
+      body: { max_tokens: settings.maxTokens, system, messages: [{ role: 'user', content: user }] },
+      timeoutMs: AI_TIMEOUT_MS,
     });
-    if (!res.ok) throw new Error(`Claude 응답 ${res.status}`);
-    const body = (await res.json()) as { content?: unknown };
-    // ★ 모양을 믿지 않는다. 바깥 응답이다.
-    if (!Array.isArray(body?.content)) throw new Error('content 가 배열이 아니다');
-    return body.content
+    // 200 이어도 잘린 답 · 거절일 수 있다
+    if (answer.stop_reason === 'max_tokens' || answer.stop_reason === 'refusal') {
+      throw new Error(`AI 답을 쓸 수 없다 — stop_reason ${answer.stop_reason}`);
+    }
+    return answer.content
       .filter((c): c is { type: 'text'; text: string } => c?.type === 'text' && typeof c.text === 'string')
       .map((c) => c.text)
       .join('');
@@ -83,7 +76,7 @@ export function claudePick(apiKey: string, fetchFn: typeof fetch = fetch): AiPic
 
 /**
  * AI 추천 — 일반 추천은 늘 그대로 돌려주고, AI 결과는 `ai` 에 담는다.
- * @param aiPick null 이면 키가 없는 것이다(부르지 않는다)
+ * @param aiPick null 이면 주소나 열쇠가 없는 것이다(부르지 않는다)
  */
 export async function runAiPick(prep: AiPrep, q: string, aiPick: AiPick | null, log: AiLog): Promise<BizRecommendAiResult> {
   const general = { items: prep.items, truncated: prep.truncated };
@@ -97,7 +90,7 @@ export async function runAiPick(prep: AiPrep, q: string, aiPick: AiPick | null, 
     return fail(AI_FAIL_MESSAGE.noSettings);
   }
   if (!aiPick) {
-    log.warn({}, 'AI 추천을 건너뛴다 — ANTHROPIC_API_KEY 가 없다');
+    log.warn({}, 'AI 추천을 건너뛴다 — AI_SERVER_URL 또는 AI_KEY_LEGAL 이 없다');
     return fail(AI_FAIL_MESSAGE.noKey);
   }
 

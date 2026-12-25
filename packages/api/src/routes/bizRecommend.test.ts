@@ -226,7 +226,7 @@ describe('prepareAiOp', () => {
       { text: '커피 전문점 운영업', source: 'catalog' },
       { text: '커피 음료점', source: 'item' },
     ]);
-    expect(p.settings).toEqual({ model: 'claude-sonnet-5-5', maxPicks: 5, reasonMax: 100, maxTokens: 1000 });
+    expect(p.settings).toEqual({ maxPicks: 5, reasonMax: 100, maxTokens: 1000 });
     expect(client.sql.some((s) => s.includes('tb_s080_license_rule'))).toBe(false);
   });
 });

@@ -62,11 +62,12 @@ describe('parseAiSettings', () => {
     { code: 'REASON_MAX', name: '100' },
     { code: 'MAX_TOKENS', name: '1000' },
   ];
-  it('넷이 다 있으면 설정', () => {
-    expect(parseAiSettings(rows)).toEqual({ model: 'claude-sonnet-5-5', maxPicks: 5, reasonMax: 100, maxTokens: 1000 });
+  it('셋이 다 있으면 설정 — MODEL 은 있어도 읽지 않는다(공통 AI 서버가 정한다)', () => {
+    expect(parseAiSettings(rows)).toEqual({ maxPicks: 5, reasonMax: 100, maxTokens: 1000 });
   });
   it('하나라도 없거나 숫자가 아니면 null', () => {
-    expect(parseAiSettings(rows.slice(1))).toBeNull();
+    expect(parseAiSettings(rows.slice(1))).toEqual({ maxPicks: 5, reasonMax: 100, maxTokens: 1000 });
+    expect(parseAiSettings(rows.slice(0, 3))).toBeNull();
     expect(parseAiSettings(rows.map((r) => (r.code === 'MAX_PICKS' ? { ...r, name: '다섯' } : r)))).toBeNull();
     expect(parseAiSettings(rows.map((r) => (r.code === 'MAX_TOKENS' ? { ...r, name: '0' } : r)))).toBeNull();
   });
