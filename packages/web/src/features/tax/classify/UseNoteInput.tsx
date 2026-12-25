@@ -6,6 +6,7 @@
  * ★ 공통 부품(ds · patterns)에 글자를 치며 고르는 칸이 없어 세무 항목 지정 화면 안에만 둔다.
  * 칸을 누르거나 ↓ ↑ 를 누르면 바로 아래에 목록이 펼쳐진다 · 글자를 치면 그 글자가 든 문구만 · ↑ ↓ 로 옮기고 Enter 로 고름 ·
  *   Esc · 칸 밖으로 나가면 닫힘. 목록에 없는 말도 그대로 적힌다(Enter 는 옮겨 둔 문구가 있을 때만 고른다).
+ * ★ 한글을 짜는 중(「ㅅ」 · 「시」)에는 바로 앞 목록을 그대로 두고, 다 짜면 그 글자로 좁힌다(2026-12-26 대표 결정).
  * ★ 표 상자(.listScroll)가 넘친 것을 자르므로 목록은 화면 기준(fixed)으로 띄우고 스크롤 때 자리를 다시 잡는다.
  *   아래 자리가 모자란 맨 아래 줄에서만 위로 펼친다.
  */
@@ -31,20 +32,19 @@ interface Props {
 
 export function UseNoteInput({ value, onChange, options, ariaLabel, placeholder, maxLength, disabled }: Props) {
   const [open, setOpen] = useState(false);
-  /** 펼친 뒤 글자를 쳤는가 — 치기 전에는 적힌 글이 있어도 전부 보인다. */
-  const [typed, setTyped] = useState(false);
+  /** 목록을 좁히는 글자 — 펼친 뒤 친 글(짜는 중인 글자는 빼고). 치기 전에는 적힌 글이 있어도 비어 전부 보인다. */
+  const [word, setWord] = useState('');
   const [active, setActive] = useState(-1);
   const [pos, setPos] = useState<CSSProperties | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const listId = useId();
 
-  const word = value.trim();
-  const shown = typed && word ? options.filter((o) => o.includes(word)) : options;
+  const shown = word ? options.filter((o) => o.includes(word)) : options;
   const visible = open && !disabled && shown.length > 0;
 
   const show = () => {
-    setTyped(false);
+    setWord('');
     setActive(-1);
     setOpen(true);
   };
@@ -139,9 +139,14 @@ export function UseNoteInput({ value, onChange, options, ariaLabel, placeholder,
         }}
         onBlur={() => setOpen(false)}
         onKeyDown={onKeyDown}
+        onCompositionEnd={(e) => {
+          setWord(e.currentTarget.value.trim());
+          setActive(-1);
+        }}
         onChange={(e) => {
           onChange(e.target.value);
-          setTyped(true);
+          if (!(e.nativeEvent as InputEvent).isComposing) setWord(e.target.value.trim());
+          else if (!open) setWord('');
           setActive(-1);
           setOpen(true);
         }}

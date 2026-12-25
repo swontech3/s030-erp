@@ -290,7 +290,7 @@ export function TaxClassifyView({ month, fileId, initialStatus = 'all' }: Props)
           disabled={!canClassify || suggesting || targets.length === 0}
           onClick={runSuggest}
         >
-          AI 추천
+          AI 추천{targets.length ? ` (${targets.length})` : ''}
         </Button>
         <Button
           variant="ghost"
