@@ -20,7 +20,7 @@
 import * as XLSX from 'xlsx';
 import { pool, closePool } from '../packages/api/src/db/pool.ts';
 import { applyCompanyScope } from '../packages/api/src/db/withCompanyScope.ts';
-import { confirmClassifyOp, exportClassifyOp, listClassifyOp } from '../packages/api/src/routes/taxClassify.ts';
+import { confirmClassifyOp, exportClassifyOp, listClassifyOp, suggestClassifyOp } from '../packages/api/src/routes/taxClassify.ts';
 
 const ORG_A = 990001;
 const ORG_B = 990002;
@@ -85,7 +85,7 @@ async function main() {
         l1.ok ? { rows: l1.data.rows.map((r) => r.id), counts: l1.data.counts, items: l1.data.codes.items.length } : l1);
       check('K3', '항목 선택지 — 「이름 — 풀이」의 풀이는 설명 칸에서(소모품비 → 사무용품·작은 비품)',
         l1.ok && l1.data.codes.items.find((i) => i.code === 'SUPPLY')?.description === '사무용품·작은 비품' &&
-        l1.data.codes.items.find((i) => i.code === 'RENT')?.description === null);
+        l1.data.codes.items.find((i) => i.code === 'UNKNOWN')?.description === null);
 
       // ── 확정 · 덮기 ──
       const ok1 = await confirmClassifyOp(c, ORG_A, [{ kind: 'INVOICE', id: 'vcls-p1', itemCode: 'RENT' }], ACTOR);
@@ -303,6 +303,41 @@ async function main() {
         byItemL.ok && byItemL.data.rows.length === 0 &&
         aoaItem.length === 1 + byItem.data.rows.length && aoaItem.slice(1).every((r) => r.at(-1) === '통신비'),
         { want, got: byItem.ok ? byItem.data.rows.map((x) => x.id) : byItem, excel: aoaItem.length - 1 });
+
+      // ── 1차-A(226 · 227) — 계산서 내용 · 현금 사용내역 · [AI 추천] 이전 지정 값 ──
+      const x1 = await confirmClassifyOp(c, ORG_A, [{ kind: 'CASH', id: 'vcc-x3', itemCode: 'MEAL', note: '직원 식대' }], ACTOR);
+      const cashList = await listClassifyOp(c, ORG_A, query({ kind: 'CASH' }));
+      const x3n = cashList.ok ? cashList.data.rows.find((x) => x.id === 'vcc-x3') : null;
+      check('K29', '★ 현금 사용내역 — 확정 때 저장 · 품명(중복 열쇠)은 그대로 · 고를 문구 일곱',
+        x1.ok && x3n?.note === '직원 식대' && x3n.description === '지어낸 품명' && cashList.data.codes.useNotes.length === 7 &&
+        cashList.data.codes.useNotes[0].name === '직원 식대', { x3n, notes: cashList.ok ? cashList.data.codes.useNotes : cashList });
+
+      await applyCompanyScope(c, OPERATOR);
+      const card2 = (id, vendorId, name, item) =>
+        c.query(`INSERT INTO public.tb_s050_card_txns (id, org_id, file_id, vendor_id, card_last4, use_date, merchant_name_src,
+            supply_amount, tax_amount, nontax_amount, total_amount, item_code, classified_at)
+          VALUES ($1, $2, 'vcc-fc', $3, '4821', '2026-06-10', $4, 1000, 0, 0, 1000, $5::text,
+            CASE WHEN $5::text IS NULL THEN NULL ELSE CURRENT_TIMESTAMP + interval '2 seconds' END)`, [id, ORG_A, vendorId, name, item]);
+      await vendor('vsg-new', ORG_A, '기록 없는 거래처');
+      await card2('vsg-past', null, ' 지어낸 문구점 ', 'SUPPLY');
+      await card2('vsg-name', null, '지어낸 문구점', null);        // 거래처 없음 → 이름
+      await card2('vsg-both', 'vcls-v1', '지어낸 문구점', null);   // 거래처 값(계산서)이 이름보다 먼저
+      await card2('vsg-newv', 'vsg-new', '지어낸 문구점', null);   // 거래처는 있으나 기록 없음 → 이름
+      await card2('vsg-none', null, '처음 보는 가게', null);
+      await cashRow('vsg-cash', 'P', '지어낸 문구점', null, '2026-06-11'); // 현금은 현금끼리 — 카드 이름과 같아도 못 찾음
+      await cashRow('vsg-cash2', 'P', ' 지어낸 식당 ', null, '2026-06-12');
+      await applyCompanyScope(c, tenant(ORG_A));
+      const vendorItem = (await c.query(`SELECT item_code FROM public.tb_s050_invoices WHERE org_id = $1 AND vendor_id = 'vcls-v1' AND item_code IS NOT NULL
+        ORDER BY classified_at DESC, id DESC LIMIT 1`, [ORG_A])).rows[0].item_code;
+      const ids = ['vsg-name', 'vsg-both', 'vsg-newv', 'vsg-none', 'vsg-past'].map((id) => ({ kind: 'CARD', id }));
+      const sg = await suggestClassifyOp(c, ORG_A, [...ids, { kind: 'CASH', id: 'vsg-cash' }, { kind: 'CASH', id: 'vsg-cash2' }]);
+      const got = sg.ok ? Object.fromEntries(sg.data.items.map((x) => [x.id, x.itemCode])) : {};
+      check('K30', '★ [AI 추천] 찾는 순서 — 거래처 먼저 · 없거나 기록이 없으면 같은 가맹점 이름(공백 걷음) · 못 찾은 줄 · 이미 지정한 줄은 빠짐',
+        sg.ok && got['vsg-name'] === 'SUPPLY' && got['vsg-both'] === vendorItem && vendorItem !== 'SUPPLY' && got['vsg-newv'] === 'SUPPLY' &&
+        !('vsg-none' in got) && !('vsg-past' in got) && !('vsg-cash' in got) && !!got['vsg-cash2'], { got, vendorItem });
+      const still = (await c.query(`SELECT count(*)::int n FROM public.tb_s050_card_txns WHERE id LIKE 'vsg-%' AND item_code IS NOT NULL`)).rows[0].n;
+      const alien = await suggestClassifyOp(c, ORG_A, [{ kind: 'CARD', id: 'vsg-name' }, { kind: 'INVOICE', id: 'vcls-b1' }]);
+      check('K31', '★ 추천은 저장하지 않는다(미지정 그대로) · 남의 단체 줄이 섞이면 404', still === 1 && !alien.ok && alien.status === 404, { still, alien });
 
       await applyCompanyScope(c, tenant(ORG_B));
       const bList2 = await listClassifyOp(c, ORG_B, query());

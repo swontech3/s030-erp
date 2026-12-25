@@ -15,6 +15,8 @@
 import { TAX_INV_DIR_PURCHASE, TAX_INV_DIR_SALES, parseMonth, type TaxCodeName, type TaxFieldError } from './tax-uploads.ts';
 
 export const TAX_ITEM_OUT_CATEGORY = 'TAX_ITEM_OUT';
+/** 사용내역 문구(227) — 카드 「내용」 · 현금 「사용내역」 칸에서 골라 넣는 글(코드 이름). 직접 쓸 수도 있다. */
+export const TAX_USE_NOTE_CATEGORY = 'TAX_USE_NOTE';
 
 /**
  * ★ 고정 — 사업자 유형(TAX_BIZ_TP 코드값) → 출금 항목 파티션(207). 코드 관리 규약대로 숫자 3자.
@@ -160,15 +162,17 @@ export type ClassifyRowKind = (typeof CLASSIFY_ROW_KINDS)[number];
 /** 화면이 줄을 가리키는 열쇠 — 세 표의 id 가 겹쳐도 갈린다. */
 export const classifyRowKey = (r: { kind: string; id: string }): string => `${r.kind}:${r.id}`;
 
-/** 카드 줄 「내용」(사용 내용) 최대 글자 수 — 222 `tb_s050_card_txns.note varchar(100)`. */
+/** 카드 「내용」 · 현금 「사용내역」 최대 글자 수 — 222 `tb_s050_card_txns.note` · 226 `tb_s050_cash_txns.note varchar(100)`. */
 export const CARD_NOTE_MAX = 100;
+/** 사업주가 내용을 적는 줄 — 카드 · 현금. 계산서의 내용은 파일의 품목명이라 고치지 않는다(226). */
+export const hasNote = (kind: string): boolean => kind === 'CARD' || kind === 'CASH';
 
 export interface ClassifyConfirmRow {
   kind: ClassifyRowKind;
   id: string;
   itemCode: string;
   /**
-   * 카드 줄 「내용」(222) — 카드 줄에만 있고 [확정] 때 항목과 함께 저장한다(빈 글은 null). 계산서 · 현금 줄에는 없다.
+   * 카드 줄 「내용」(222) · 현금 줄 「사용내역」(226) — [확정] 때 항목과 함께 저장한다(빈 글은 null). 계산서 줄에는 없다.
    * 화면이 보내는 값은 걷기 전 글자일 수 있다 — 서버가 `parseClassifyConfirm` 으로 걷는다.
    */
   note?: string | null;
@@ -178,7 +182,7 @@ export type ClassifyConfirmParsed = { ok: true; value: ClassifyConfirmRow[] } | 
 /**
  * [확정] · [선택한 줄에 붙이기] `{ rows: [{ kind, id, itemCode, note? }] }` — 붙이기는 모든 줄이 같은 itemCode.
  * `itemCodes` = 그 회사 사업자 유형 파티션의 켜진 항목. 비었으면 세무 설정이 없는 것.
- * ★ note(내용)는 카드 줄만 — 카드 줄은 늘 note 를 싣는다(없으면 null 로 덮는다), 다른 줄에 글이 오면 note 오류.
+ * ★ note(내용)는 카드 · 현금 줄만 — 그 줄은 늘 note 를 싣는다(없으면 null 로 덮는다), 다른 줄에 글이 오면 note 오류.
  */
 export function parseClassifyConfirm(raw: unknown, itemCodes: readonly string[]): ClassifyConfirmParsed {
   const rows = typeof raw === 'object' && raw !== null && !Array.isArray(raw) ? (raw as Record<string, unknown>).rows : undefined;
@@ -193,15 +197,15 @@ export function parseClassifyConfirm(raw: unknown, itemCodes: readonly string[])
     });
   if (!shapeOk) return { ok: false, errors: [{ field: 'rows', message: '항목을 붙일 줄을 고르세요' }] };
   const src = rows as Record<string, unknown>[];
-  if (src.some((r) => r.kind !== 'CARD' && text(r.note) !== null)) {
-    return { ok: false, errors: [{ field: 'note', message: '내용은 카드 줄에만 적습니다' }] };
+  if (src.some((r) => !hasNote(r.kind as string) && text(r.note) !== null)) {
+    return { ok: false, errors: [{ field: 'note', message: '내용은 카드 · 현금 줄에만 적습니다' }] };
   }
   if (src.some((r) => (text(r.note) ?? '').length > CARD_NOTE_MAX)) {
     return { ok: false, errors: [{ field: 'note', message: `내용은 ${CARD_NOTE_MAX}자까지 적습니다` }] };
   }
   const value: ClassifyConfirmRow[] = src.map((r) => {
     const row: ClassifyConfirmRow = { kind: r.kind as ClassifyRowKind, id: text(r.id)!, itemCode: text(r.itemCode)! };
-    if (row.kind === 'CARD') row.note = text(r.note);
+    if (hasNote(row.kind)) row.note = text(r.note);
     return row;
   });
   if (new Set(value.map(classifyRowKey)).size !== value.length) {
@@ -216,6 +220,54 @@ export function parseClassifyConfirm(raw: unknown, itemCodes: readonly string[])
   return { ok: true, value };
 }
 
+/* ── [AI 추천](1차-A, 2026-12-26) — 이전 지정 값 골라 두기 ─────────────────────
+ * 저장하지 않는다 — 화면이 선택 칸에 골라 두기만 하고, 사업주가 [확정]해야 붙는다. 못 찾은 줄은 그대로(1차-B 에서 AI 가 채운다). */
+
+export interface ClassifySuggestRow {
+  kind: ClassifyRowKind;
+  id: string;
+}
+export interface ClassifySuggestion extends ClassifySuggestRow {
+  itemCode: string;
+}
+/** 찾은 줄만 돌려준다. */
+export interface ClassifySuggestResponse {
+  items: ClassifySuggestion[];
+}
+
+/** 본문 `{ rows: [{ kind, id }] }`. */
+export function parseClassifySuggest(raw: unknown): { ok: true; value: ClassifySuggestRow[] } | { ok: false; errors: TaxFieldError[] } {
+  const bad = { ok: false as const, errors: [{ field: 'rows', message: '계정과목을 찾을 줄을 고르세요' }] };
+  const rows = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>).rows : undefined;
+  if (!Array.isArray(rows) || rows.length === 0) return bad;
+  const value: ClassifySuggestRow[] = [];
+  for (const r of rows as unknown[]) {
+    const o = (typeof r === 'object' && r !== null ? r : {}) as Record<string, unknown>;
+    const id = text(o.id);
+    if (!(CLASSIFY_ROW_KINDS as readonly unknown[]).includes(o.kind) || !id) return bad;
+    value.push({ kind: o.kind as ClassifyRowKind, id });
+  }
+  return new Set(value.map(classifyRowKey)).size === value.length ? { ok: true, value } : bad;
+}
+
+/** 찾는 순서 — 거래처(사업자번호)의 값 → 이름이 같은 줄의 값. 그 회사 목록(`owned`)에 있는 항목만, 없으면 null. */
+export function pickPastItem(byVendor: string | undefined, byName: string | undefined, owned: ReadonlySet<string>): string | null {
+  return [byVendor, byName].find((c) => c !== undefined && owned.has(c)) ?? null;
+}
+
+/** 고른 줄 중 추천을 물을 줄 — 미지정 매입 줄만. */
+export const classifySuggestTargets = (rows: readonly ClassifyPlanRow[], selected: readonly string[]): ClassifySuggestRow[] =>
+  rows
+    .filter((r) => selected.includes(classifyRowKey(r)) && r.direction === TAX_INV_DIR_PURCHASE && r.itemCode === null)
+    .map((r) => ({ kind: r.kind, id: r.id }));
+
+/** 찾은 값을 선택 칸에 골라 둔다 — 사업주가 이미 고른 줄은 바꾸지 않는다. */
+export function fillSuggested(picks: Readonly<Record<string, string>>, found: readonly ClassifySuggestion[]): Record<string, string> {
+  const next = { ...picks };
+  for (const f of found) next[classifyRowKey(f)] ||= f.itemCode;
+  return next;
+}
+
 /* ── 화면 — 버튼 줄(결과서 S05-05, 2026-11-08 대표 수정 ⑤) ─────────────────── */
 
 export interface ClassifyPlanRow {
@@ -225,14 +277,14 @@ export interface ClassifyPlanRow {
   direction: string;
   itemCode: string | null;
   suggestedItemCode: string | null;
-  /** 카드 줄의 저장된 내용 — 다른 줄은 null. */
+  /** 카드 · 현금 줄의 저장된 내용 — 계산서 줄은 null. */
   note: string | null;
 }
 
-/** 확정 본문 한 줄 — 카드 줄이면 내용(고쳐 쓴 글 > 저장된 내용)을 함께 싣는다. */
+/** 확정 본문 한 줄 — 카드 · 현금 줄이면 내용(고쳐 쓴 글 > 저장된 내용)을 함께 싣는다. */
 const confirmRowOf = (r: ClassifyPlanRow, itemCode: string, notes: Readonly<Record<string, string>>): ClassifyConfirmRow => {
   const key = classifyRowKey(r);
-  return r.kind === 'CARD'
+  return hasNote(r.kind)
     ? { kind: r.kind, id: r.id, itemCode, note: Object.hasOwn(notes, key) ? notes[key]! : r.note }
     : { kind: r.kind, id: r.id, itemCode };
 };
@@ -272,7 +324,7 @@ export function classifyPlan(
   return { confirm, skipped, reopen };
 }
 
-/** [선택한 줄에 붙이기] — 고른 줄 중 항목을 고를 수 있는 매입 줄(미지정 · 수정 중)에 같은 항목. 카드 줄은 내용을 함께. */
+/** [선택한 줄에 붙이기] — 고른 줄 중 항목을 고를 수 있는 매입 줄(미지정 · 수정 중)에 같은 항목. 카드 · 현금 줄은 내용을 함께. */
 export function classifyBulk(
   rows: readonly ClassifyPlanRow[],
   selected: readonly string[],
@@ -314,9 +366,9 @@ export function classifySourceLabel(r: LabelRow, names: { invDirs: readonly TaxC
 /** 사용처(옛 「내용」 칸) — 거래처 · 가맹점 이름(현금은 거래처 글). 비었으면 null(화면 「—」). */
 export const classifyPlaceOf = (r: LabelRow): string | null => (r.vendorName.trim() === '' ? null : r.vendorName);
 
-/** 내용 — 카드는 적은 내용(222) · 현금은 품명 · 계산서는 null(화면 「—」). */
+/** 내용 — 카드는 적은 내용(222) · 현금은 품명(사용내역 226 이 있으면 「품명 · 사용내역」) · 계산서는 품목명(226). 없으면 null(화면 「—」). */
 export const classifyContentOf = (r: LabelRow): string | null =>
-  r.kind === 'CARD' ? r.note : r.kind === 'CASH' ? r.description : null;
+  r.kind === 'CARD' ? r.note : r.kind === 'CASH' ? [r.description, r.note].filter(Boolean).join(' · ') || null : r.description;
 
 /** 이름 뒤 「을 / 를」 — 붙이기 토스트(결과서 C-1 받침). 한글이 아닌 글자로 끝나면 「(을)를」. */
 export function withEulReul(name: string): string {
@@ -346,9 +398,9 @@ export interface TaxClassifyRow {
   vendorId: string | null;
   /** 거래처 표의 이름(고친 이름이 모든 달에 보인다) · 거래처 없는 카드 줄은 파일의 가맹점명 · 현금은 거래처 글(없으면 빈 글자). */
   vendorName: string;
-  /** 현금 품명 — 계산서 · 카드는 null. */
+  /** 현금 품명 · 계산서 품목명(226, 그 전에 올린 줄은 null) — 파일 글 그대로. 카드는 null. */
   description: string | null;
-  /** 카드 사용 내용(222, 사업주가 적는 짧은 글) — 카드만, 비었으면 null. */
+  /** 카드 내용(222) · 현금 사용내역(226) — 사업주가 적는 짧은 글. 비었으면 null, 계산서는 늘 null. */
   note: string | null;
   /** 사업자번호(숫자 10자리) — 계산서 · 카드(있을 때). */
   bizNo: string | null;
@@ -406,5 +458,7 @@ export interface TaxClassifyResponse {
     statuses: TaxCodeName[];
     /** 검색조건 「출처」 선택지(TAX_CLS_SOURCE, 켜진 것만 — 개인카드 · 은행은 사용 안 함이라 빠진다). */
     sources: TaxCodeName[];
+    /** 사용내역 문구(TAX_USE_NOTE, 켜진 것만 · 코드 순서) — 카드 · 현금 내용 칸에서 골라 넣는다. */
+    useNotes: TaxCodeName[];
   };
 }

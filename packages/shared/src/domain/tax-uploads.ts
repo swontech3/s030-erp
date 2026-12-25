@@ -100,6 +100,8 @@ export interface InvoiceMapColumns {
   taxAmount: number;
   invClass: ValueMapColumn;
   invType: ValueMapColumn;
+  /** 품목명(226) — 줄의 「내용」. 226 적용 전 대응표에는 없다. */
+  itemName?: number;
 }
 
 /** `tb_s050_import_maps` 한 줄(세금계산서). */
@@ -124,7 +126,12 @@ export interface InvoiceStdRow {
   totalAmount: number;
   invClass: string;
   invType: string;
+  /** 품목명(대표 품목 하나) — 파일 글 그대로, 없으면 null. 계산서 줄의 「내용」(226). */
+  itemName: string | null;
 }
+
+/** 품목명 최대 글자 수 — 226 `tb_s050_invoices.description_src varchar(200)`. 넘으면 자른다. */
+const ITEM_NAME_MAX = 200;
 
 /** 넣지 않은 줄 — 종류별 수. */
 export interface InvoiceExcluded {
@@ -353,6 +360,7 @@ export function convertInvoiceSheet(
       totalAmount,
       invClass,
       invType,
+      itemName: (c.itemName ? textOf(cell(row, c.itemName)).slice(0, ITEM_NAME_MAX) : '') || null,
     });
   }
   if (badChecksum > 0) {

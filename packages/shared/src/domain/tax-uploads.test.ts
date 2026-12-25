@@ -59,8 +59,30 @@ const MAP: InvoiceImportMap = {
     taxAmount: 17,
     invClass: { col: 18, values: { 세금계산서: 'TAX' } },
     invType: { col: 19, values: { 일반: 'GEN' } },
+    itemName: 27,
   },
 };
+
+describe('convertInvoiceSheet — 품목명 → 내용(226)', () => {
+  const withItem = (v: unknown) => {
+    const r = line();
+    r[26] = v;
+    return r;
+  };
+  const itemNameOf = (v: unknown, map = MAP) => {
+    const r = convertInvoiceSheet(sheet([withItem(v)]), map, null);
+    return r.ok ? r.rows[0]!.itemName : r.error;
+  };
+  it('앞뒤 공백을 걷어 담고, 빈 칸은 null, 200자까지', () => {
+    expect(itemNameOf(' 9월 임대료 ')).toBe('9월 임대료');
+    expect(itemNameOf(null)).toBeNull();
+    expect(itemNameOf('가'.repeat(250))).toBe('가'.repeat(200));
+  });
+  it('대응표에 품목명 칸이 없으면(226 적용 전) null — 올리기는 그대로 된다', () => {
+    const { itemName: _drop, ...columns } = MAP.columns;
+    expect(itemNameOf('9월 임대료', { ...MAP, columns })).toBeNull();
+  });
+});
 
 /** 지어낸 번호 — OWN 은 끝자리 검증이 맞고, 상대 둘도 맞다. BAD_CHECK 은 끝자리가 틀린다. */
 const OWN = '1234567891';

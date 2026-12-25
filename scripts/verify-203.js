@@ -54,7 +54,7 @@ async function structure(q) {
       'created_at', 'updated_at', 'created_by', 'updated_by', 'is_closed'], // ★ 220 is_closed(2026-11-07)
     [I]: ['id', 'org_id', 'file_id', 'vendor_id', 'direction', 'approval_no', 'write_date', 'partner_name_src',
       'partner_biz_no_src', 'supply_amount', 'tax_amount', 'total_amount', 'inv_class', 'inv_type', 'created_at',
-      'item_code', 'classified_at', 'classified_by'],
+      'item_code', 'classified_at', 'classified_by', 'description_src'], // ★ 226 내용 = 품목명(2026-12-26)
   };
   let n = 1;
   for (const [t, cols] of Object.entries(want)) {

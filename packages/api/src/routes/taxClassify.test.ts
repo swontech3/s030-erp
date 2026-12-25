@@ -29,7 +29,7 @@ const LIST: TaxClassifyResponse = {
   counts: { left: 0, total: 0, kinds: { all: 0, P: 0, S: 0, CARD: 0, CASH: 0, PCARD: 0, BANK: 0 } },
   rows: [],
   file: null,
-  codes: { items: [], itemNames: [], invDirs: [], kinds: [], statuses: [], sources: [] },
+  codes: { items: [], itemNames: [], invDirs: [], kinds: [], statuses: [], sources: [], useNotes: [] },
 };
 const NOT_FOUND = { ok: false as const, status: 404 as const, error: 'not_found', message: '없는 계산서입니다' };
 
@@ -43,6 +43,7 @@ function fakeDeps(over: Partial<TaxClassifyDeps> = {}) {
       calls.push(['export', s.s020OrgId, q]);
       return { ok: true, data: { fileName: '거래분류_2026-09.xlsx', bytes: buildXlsx([{ name: 's', columns: [], rows: [] }]) } };
     },
+    suggest: async (s, rows) => { calls.push(['suggest', s.s020OrgId, rows]); return { ok: true, data: { items: [{ ...rows[0]!, itemCode: 'RENT' }] } }; },
     ...over,
   };
   return { deps, calls };
@@ -135,6 +136,25 @@ describe('POST /tax/classify/confirm', () => {
   });
 });
 
+describe('POST /tax/classify/suggest — [AI 추천](1차-A 이전 지정 값)', () => {
+  it('고른 줄을 세션 단체로 찾는다 — 저장하는 처리는 부르지 않는다', async () => {
+    const { deps, calls } = fakeDeps();
+    const a = await build('tenant', deps);
+    const res = await a.inject({ method: 'POST', url: '/tax/classify/suggest', payload: { rows: [{ kind: 'CARD', id: 'c1' }] } });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['cache-control']).toBe('no-store');
+    expect(res.json()).toEqual({ items: [{ kind: 'CARD', id: 'c1', itemCode: 'RENT' }] });
+    expect(calls).toEqual([['suggest', 9001, [{ kind: 'CARD', id: 'c1' }]]]);
+  });
+  it('빈 줄은 400 · 남의 단체 줄은 404', async () => {
+    const { deps, calls } = fakeDeps({ suggest: async () => NOT_FOUND });
+    const a = await build('tenant', deps);
+    expect((await a.inject({ method: 'POST', url: '/tax/classify/suggest', payload: { rows: [] } })).statusCode).toBe(400);
+    expect((await a.inject({ method: 'POST', url: '/tax/classify/suggest', payload: { rows: [{ kind: 'CARD', id: 'x' }] } })).statusCode).toBe(404);
+    expect(calls).toEqual([]);
+  });
+});
+
 describe('GET /tax/classify/export', () => {
   it('엑셀 파일로 보낸다 — 거르기는 화면과 같은 주소', async () => {
     const { deps, calls } = fakeDeps();
@@ -170,17 +190,17 @@ describe('invoiceExportSheet — 계산서 시트(표준 양식 칸 + 항목)', 
     kindName: '매입·매출 계산서',
   };
 
-  it('칸 — 구분 · 작성일 · 승인번호 · 거래처명 · 사업자번호 · 공급가액 · 세액 · 종류 · 항목', () => {
+  it('칸 — 구분 · 작성일 · 승인번호 · 거래처명 · 내용(226 품목명) · 사업자번호 · 공급가액 · 세액 · 종류 · 항목', () => {
     const bytes = buildXlsx([
-      invoiceExportSheet([row({}), row({ id: 'j', itemCode: null }), row({ id: 's', direction: 'S', itemCode: null })], names),
+      invoiceExportSheet([row({ description: '9월 임대료' }), row({ id: 'j', itemCode: null }), row({ id: 's', direction: 'S', itemCode: null })], names),
     ]);
     const wb = XLSX.read(bytes, { type: 'array' });
     expect(wb.SheetNames).toEqual(['매입·매출 계산서']);
-    expect(XLSX.utils.sheet_to_json(wb.Sheets['매입·매출 계산서']!, { header: 1 })).toEqual([
-      ['구분', '작성일', '승인번호', '거래처명', '사업자번호', '공급가액', '세액', '종류', '계정과목'],
-      ['매입', '2026-09-05', 'A-1', '(주)강남빌딩', '120-81-33459', 1500000, 150000, '세금계산서', '사무실 월세'],
-      ['매입', '2026-09-05', 'A-1', '(주)강남빌딩', '120-81-33459', 1500000, 150000, '세금계산서', '분류 필요'],
-      ['매출', '2026-09-05', 'A-1', '(주)강남빌딩', '120-81-33459', 1500000, 150000, '세금계산서', '매출'],
+    expect(XLSX.utils.sheet_to_json(wb.Sheets['매입·매출 계산서']!, { header: 1, defval: '' })).toEqual([
+      ['구분', '작성일', '승인번호', '거래처명', '내용', '사업자번호', '공급가액', '세액', '종류', '계정과목'],
+      ['매입', '2026-09-05', 'A-1', '(주)강남빌딩', '9월 임대료', '120-81-33459', 1500000, 150000, '세금계산서', '사무실 월세'],
+      ['매입', '2026-09-05', 'A-1', '(주)강남빌딩', '', '120-81-33459', 1500000, 150000, '세금계산서', '분류 필요'],
+      ['매출', '2026-09-05', 'A-1', '(주)강남빌딩', '', '120-81-33459', 1500000, 150000, '세금계산서', '매출'],
     ]);
   });
 });

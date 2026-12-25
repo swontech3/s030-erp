@@ -8,7 +8,7 @@
  *   ② 버튼 — 왼쪽 [메일 보내기] + 「최종 발송 YYYY-MM-DD HH:mm」 / 「미발송」(고른 종류 · 신고 기간), 오른쪽 [엑셀 내려받기].
  *      메일 발송 설정(SMTP)이 없으면 [메일 보내기]를 막고 막힘 안내 한 줄
  *   ③ 목록 — 시트 아홉 탭(한 줄 — 간격 · 글자만 줄임) · 맨 앞 「No」 칸(화면 순번, 엑셀에는 없다) ·
- *      목록 아래 미지정이 있을 때만 「미지정 항목이 있으니 확인하시기 바랍니다.」 + [항목지정](가장 이른 달 · 「미지정」)
+ *      목록 아래 계정과목이 빈 건이 있을 때만 「확인 안 된 건 n건」(2026-12-26, 보내기는 막지 않는다) + [항목지정](가장 이른 달 · 「미지정」)
  *   팝업 「메일 보내기」(480px 팝업 틀) — 발송인(보기만) · 참조(서버가 정함) · 수신인(체크) · 제목 · 내용(고칠 수 있게) · 첨부파일(보기만)
  * ★ 지운 것(⑧): 「보내기 전 확인」 · 「받는 사람」 · 「메일」 영역 · 보낸 이력 표 · 보내기 확인 창 · 설명 문구.
  *
@@ -229,7 +229,7 @@ export function TaxHandoffView({ month }: { month: string }) {
         ) : null}
         {data.unassignedCount > 0 && data.unassignedFirstMonth ? (
           <div className={t.tbar} style={{ color: 'var(--color-danger)', fontSize: 'var(--fs-xs)' }}>
-            미지정 항목이 있으니 확인하시기 바랍니다.
+            확인 안 된 건 {won(data.unassignedCount)}건
             <Link href={`/tax/classify?month=${data.unassignedFirstMonth}&status=${TAX_CLS_LEFT}`} className={t.btn}>
               항목지정
             </Link>

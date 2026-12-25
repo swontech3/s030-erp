@@ -3,6 +3,7 @@
  *
  *   GET  /tax/classify?month&view&kind&from&to&file   목록 · 확인할 줄 수 · 자료 종류 칩 수 · 항목 코드 · 파일 띠
  *   POST /tax/classify/confirm { rows: [{ kind, id, itemCode }] }   [확정] · [선택한 줄에 붙이기] — 한 트랜잭션, 다시 확정하면 덮음
+ *   POST /tax/classify/suggest { rows: [{ kind, id }] }   [AI 추천] 1차-A — 이전 지정 값만 찾아 돌려준다(저장 안 함 · AI 는 1차-B)
  *   GET  /tax/classify/export?…(목록과 같은 주소)        검색조건 결과를 엑셀로 — 목록과 같은 칸(ERP 공통 부품 `lib/xlsxExport.ts`)
  *
  * ★ 2026-11-08 대표 수정 ⑤: 탭 · 칩 · 기간 직접 지정을 없애고 검색조건(년월 · 구분 status · 출처 kind)으로 합쳤다.
@@ -28,19 +29,25 @@ import {
   TAX_CLS_STATUS_CATEGORY,
   TAX_ITEM_OUT_CATEGORY,
   TAX_ITEM_PARTITIONS,
+  TAX_USE_NOTE_CATEGORY,
   classifyDateRange,
   classifyContentOf,
   classifyExportFileName,
   classifyPlaceOf,
+  classifyRowKey,
   classifySourceLabel,
   filterClassifyRows,
   itemPartitionOf,
   parseClassifyConfirm,
   parseClassifyQuery,
+  parseClassifySuggest,
+  pickPastItem,
   type ClassifyConfirmRow,
   type ClassifyKind,
   type ClassifyQuery,
   type ClassifyRowKind,
+  type ClassifySuggestResponse,
+  type ClassifySuggestRow,
   type TaxClassifyResponse,
   type TaxClassifyRow,
   type TaxItemOption,
@@ -60,12 +67,14 @@ import {
   countClassify,
   countInvoicesByDirection,
   findUploadFileById,
+  lastItemsOfCardMerchants,
   lastItemsOfCashVendors,
   lastItemsOfVendors,
   listClassifyCards,
   listClassifyCash,
   listClassifyInvoices,
   lockClassifyRows,
+  readSuggestRows,
   setClassifyItems,
 } from '../db/taxClassify.ts';
 import { buildXlsx, sendXlsx, type XlsxSheet } from '../lib/xlsxExport.ts';
@@ -112,7 +121,7 @@ export async function listClassifyOp(client: ScopedClient, orgId: number, query:
 
   const { bizType, items } = await loadItems(client, orgId);
   const itemNames = await loadItemNames(client, items);
-  const names = await loadCodeNames(client, [TAX_INV_DIR_CATEGORY, TAX_BIZ_TP_CATEGORY, TAX_KIND_CATEGORY, TAX_CLS_STATUS_CATEGORY, TAX_CLS_SOURCE_CATEGORY]);
+  const names = await loadCodeNames(client, [TAX_INV_DIR_CATEGORY, TAX_BIZ_TP_CATEGORY, TAX_KIND_CATEGORY, TAX_CLS_STATUS_CATEGORY, TAX_CLS_SOURCE_CATEGORY, TAX_USE_NOTE_CATEGORY]);
   const invDirs = names.get(TAX_INV_DIR_CATEGORY) ?? [];
   const kindNames = names.get(TAX_KIND_CATEGORY) ?? [];
   const bizTypeName = (names.get(TAX_BIZ_TP_CATEGORY) ?? []).find((b) => b.code === bizType)?.name ?? null;
@@ -166,6 +175,7 @@ export async function listClassifyOp(client: ScopedClient, orgId: number, query:
         items, itemNames, invDirs, kinds: kindNames,
         statuses: names.get(TAX_CLS_STATUS_CATEGORY) ?? [],
         sources: names.get(TAX_CLS_SOURCE_CATEGORY) ?? [],
+        useNotes: names.get(TAX_USE_NOTE_CATEGORY) ?? [],
       },
     },
   };
@@ -195,6 +205,29 @@ export async function confirmClassifyOp(
   return { ok: true, data: { confirmed } };
 }
 
+/**
+ * [AI 추천] 1차-A — 이전 지정 값만 찾는다. ★ 아무것도 쓰지 않는다(화면이 골라 두고 사업주가 [확정]).
+ *   순서: 거래처(계산서 · 카드) → 이름이 같은 줄(카드 가맹점은 카드끼리 · 현금 거래처는 현금끼리, 1-4 결정 8). 못 찾은 줄은 빼고 돌려준다.
+ *   매출 줄 · 이미 지정한 줄은 찾지 않는다. 남의 단체 · 없는 줄이 섞이면 404.
+ */
+export async function suggestClassifyOp(client: ScopedClient, orgId: number, rows: readonly ClassifySuggestRow[]): Promise<TaxOp<ClassifySuggestResponse>> {
+  const src = await readSuggestRows(client, orgId, rows);
+  if (src.length !== rows.length) return ROW_NOT_FOUND;
+  const owned = new Set((await loadItems(client, orgId)).items.map((i) => i.code));
+  const need = src.filter((r) => r.direction === TAX_INV_DIR_PURCHASE && r.itemCode === null);
+  const namesOf = (kind: ClassifyRowKind) => [...new Set(need.filter((r) => r.kind === kind && r.name !== '').map((r) => r.name))];
+  const byVendor = await lastItemsOfVendors(client, orgId, [...new Set(need.flatMap((r) => (r.vendorId ? [r.vendorId] : [])))]);
+  const byMerchant = await lastItemsOfCardMerchants(client, orgId, namesOf('CARD'));
+  const byCashName = await lastItemsOfCashVendors(client, orgId, namesOf('CASH'));
+  const found = new Map<string, string>();
+  for (const r of need) {
+    const byName = r.kind === 'CARD' ? byMerchant.get(r.name) : r.kind === 'CASH' ? byCashName.get(r.name) : undefined;
+    const code = pickPastItem(r.vendorId ? byVendor.get(r.vendorId) : undefined, byName, owned);
+    if (code) found.set(classifyRowKey(r), code);
+  }
+  return { ok: true, data: { items: rows.flatMap((r) => (found.has(classifyRowKey(r)) ? [{ ...r, itemCode: found.get(classifyRowKey(r))! }] : [])) } };
+}
+
 interface ExportNames {
   invDirs: readonly TaxCodeName[];
   invClasses: readonly TaxCodeName[];
@@ -215,6 +248,7 @@ export function invoiceExportSheet(rows: readonly TaxClassifyRow[], names: Expor
       { header: '작성일', value: (r) => r.writeDate },
       { header: '승인번호', value: (r) => r.approvalNo },
       { header: '거래처명', value: (r) => r.vendorName },
+      { header: '내용', value: (r) => r.description },
       { header: '사업자번호', value: (r) => (r.bizNo ? formatBizNumber(r.bizNo) : null) },
       { header: '공급가액', value: (r) => r.supplyAmount },
       { header: '세액', value: (r) => r.taxAmount },
@@ -344,6 +378,7 @@ export interface TaxClassifyDeps {
   itemCodes(session: ErpSession): Promise<string[]>;
   list(session: ErpSession, query: ClassifyQuery): Promise<TaxOp<TaxClassifyResponse>>;
   confirm(session: ErpSession, rows: ClassifyConfirmRow[]): Promise<TaxOp<{ confirmed: number }>>;
+  suggest(session: ErpSession, rows: ClassifySuggestRow[]): Promise<TaxOp<ClassifySuggestResponse>>;
   exportFile(session: ErpSession, query: ClassifyQuery): Promise<TaxOp<{ fileName: string; bytes: Uint8Array }>>;
 }
 
@@ -354,6 +389,7 @@ const defaultDeps: TaxClassifyDeps = {
   itemCodes: async (session) => (await run(session, (c) => loadItems(c, session.s020OrgId))).items.map((i) => i.code),
   list: (session, query) => runOp(session, (c) => listClassifyOp(c, session.s020OrgId, query)),
   confirm: (session, rows) => runOp(session, (c) => confirmClassifyOp(c, session.s020OrgId, rows, String(session.s020MemberId))),
+  suggest: (session, rows) => runOp(session, (c) => suggestClassifyOp(c, session.s020OrgId, rows)),
   exportFile: (session, query) => runOp(session, (c) => exportClassifyOp(c, session.s020OrgId, query)),
 };
 
@@ -376,6 +412,16 @@ export function registerTaxClassifyRoutes(app: FastifyInstance, deps: TaxClassif
     const parsed = parseClassifyConfirm(req.body, await deps.itemCodes(session));
     if (!parsed.ok) return reply.code(400).send(invalid(parsed.errors));
     const r = await deps.confirm(session, parsed.value);
+    if (!r.ok) return reply.code(r.status).send({ error: r.error, message: r.message });
+    return reply.send(r.data);
+  });
+
+  app.post<{ Body: unknown }>('/tax/classify/suggest', async (req, reply) => {
+    const session = requireSession(req);
+    reply.header('Cache-Control', 'no-store');
+    const parsed = parseClassifySuggest(req.body);
+    if (!parsed.ok) return reply.code(400).send(invalid(parsed.errors));
+    const r = await deps.suggest(session, parsed.value);
     if (!r.ok) return reply.code(r.status).send({ error: r.error, message: r.message });
     return reply.send(r.data);
   });

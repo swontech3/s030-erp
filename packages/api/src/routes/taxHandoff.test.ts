@@ -109,7 +109,7 @@ describe('buildHandoffSheets — 시트 아홉', () => {
 
   it('매입 · 매출 · 카드 · 현금 · 국세 · 지방세 · 대출은 지금 시트 함수의 칸 그대로', () => {
     const s = Object.fromEntries(buildHandoffSheets(SRC).map((x) => [x.key, x.sheet.columns.map((c) => c.header).join()]));
-    expect(s.P).toBe('구분,작성일,승인번호,거래처명,사업자번호,공급가액,세액,종류,계정과목');
+    expect(s.P).toBe('구분,작성일,승인번호,거래처명,내용,사업자번호,공급가액,세액,종류,계정과목');
     expect(s.S).toBe(s.P);
     expect(s.CARD).toBe('사용일,카드,가맹점명,내용,사업자번호,공급가액,세액,합계,공제 여부,계정과목');
     expect(s.CASH).toBe('날짜,품명,거래처,구분,금액,결제방법,증빙,계정과목');
@@ -148,8 +148,8 @@ describe('buildHandoffSheets — 시트 아홉', () => {
   it('미리보기 — 엑셀과 같은 값(매입 항목 비면 「분류 필요」, 사업자번호 하이픈)', () => {
     const v = sheetView('P', buildHandoffSheets(SRC)[0]!.sheet);
     expect(v).toMatchObject({ key: 'P', name: '매입' });
-    expect(v.rows[0]).toEqual(['매입', '2026-07-01', 'A1', '지어낸 거래처', '990-00-00011', 1000, 100, '세금계산서', '분류 필요']);
-    expect(v.rows[1]![8]).toBe('식대');
+    expect(v.rows[0]).toEqual(['매입', '2026-07-01', 'A1', '지어낸 거래처', null, '990-00-00011', 1000, 100, '세금계산서', '분류 필요']);
+    expect(v.rows[1]![9]).toBe('식대');
   });
 });
 

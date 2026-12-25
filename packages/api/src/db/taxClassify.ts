@@ -7,7 +7,7 @@
  * ★ 금액은 bigint 라 pg 가 글자로 준다 — 원 단위 정수라 Number 로 바꿔도 잃지 않는다.
  * ★ 카드는 끝 4자리만 있다 — 카드 별칭은 세무 설정의 카드(201)를 끝 4자리로 찾는다(FK 없음, 208 머리말).
  */
-import type { ClassifyRowKind, TaxClassifyRow } from '@swonbiz/shared/domain/tax-classify';
+import { hasNote, type ClassifyRowKind, type ClassifySuggestRow, type TaxClassifyRow } from '@swonbiz/shared/domain/tax-classify';
 import { TAX_INV_DIR_PURCHASE } from '@swonbiz/shared/domain/tax-uploads';
 import { monthRange } from './taxUploads.ts';
 import type { ScopedClient } from './withCompanyScope.ts';
@@ -75,6 +75,7 @@ interface InvoiceRow {
   inv_class: string;
   file_id: string;
   item_code: string | null;
+  description: string | null;
 }
 
 /** 거른 계산서 — 날짜 최신순(같은 날은 승인번호 역순). 거래처 기억(suggestedItemCode)은 비워 둔다. */
@@ -83,7 +84,7 @@ export async function listClassifyInvoices(client: ScopedClient, orgId: number, 
     client,
     `SELECT i.id, i.direction, to_char(i.write_date, 'YYYY-MM-DD') AS write_date, i.approval_no,
             i.vendor_id, v.name AS vendor_name, i.partner_biz_no_src AS biz_no,
-            i.supply_amount, i.tax_amount, i.total_amount, i.inv_class, i.file_id, i.item_code
+            i.supply_amount, i.tax_amount, i.total_amount, i.inv_class, i.file_id, i.item_code, i.description_src AS description
        FROM public.tb_s050_invoices i
        JOIN public.tb_s050_vendors v ON v.org_id = i.org_id AND v.id = i.vendor_id
       WHERE ${filterSql('i', 'write_date')}
@@ -100,6 +101,7 @@ export async function listClassifyInvoices(client: ScopedClient, orgId: number, 
     approvalNo: r.approval_no,
     vendorId: r.vendor_id,
     vendorName: r.vendor_name,
+    description: r.description,
     bizNo: r.biz_no,
     supplyAmount: Number(r.supply_amount),
     taxAmount: Number(r.tax_amount),
@@ -185,6 +187,7 @@ interface CashRow {
   amount: string;
   pay_method: string;
   proof: string | null;
+  note: string | null;
   file_id: string;
   item_code: string | null;
 }
@@ -194,7 +197,7 @@ export async function listClassifyCash(client: ScopedClient, orgId: number, f: C
   const { rows } = await q<CashRow>(
     client,
     `SELECT x.id, x.direction, to_char(x.use_date, 'YYYY-MM-DD') AS use_date, x.description, x.vendor_name_src AS vendor_name,
-            x.amount, x.pay_method, x.proof, x.file_id, x.item_code
+            x.amount, x.pay_method, x.proof, x.note, x.file_id, x.item_code
        FROM public.tb_s050_cash_txns x
       WHERE ${filterSql('x', 'use_date')}
         AND ($5::text IS NULL OR x.direction = $5)
@@ -212,6 +215,7 @@ export async function listClassifyCash(client: ScopedClient, orgId: number, f: C
     totalAmount: Number(r.amount),
     payMethod: r.pay_method,
     proof: r.proof,
+    note: r.note,
     fileId: r.file_id,
     itemCode: r.item_code,
   }));
@@ -285,6 +289,46 @@ export async function lastItemsOfCashVendors(client: ScopedClient, orgId: number
   return new Map(rows.map((r) => [r.name, r.item_code]));
 }
 
+/** 카드 가맹점 이름마다 가장 최근에 확정한 항목 — 같은 이름(앞뒤 공백을 걷은 것)의 카드 줄끼리(1차-A). */
+export async function lastItemsOfCardMerchants(client: ScopedClient, orgId: number, names: readonly string[]): Promise<Map<string, string>> {
+  if (names.length === 0) return new Map();
+  const { rows } = await q<{ name: string; item_code: string }>(
+    client,
+    `SELECT DISTINCT ON (btrim(merchant_name_src)) btrim(merchant_name_src) AS name, item_code
+       FROM public.tb_s050_card_txns
+      WHERE org_id = $1 AND btrim(merchant_name_src) = ANY($2::text[]) AND item_code IS NOT NULL
+      ORDER BY btrim(merchant_name_src), classified_at DESC NULLS LAST, id DESC`,
+    [orgId, names],
+  );
+  return new Map(rows.map((r) => [r.name, r.item_code]));
+}
+
+export interface SuggestSourceRow extends ClassifySuggestRow {
+  direction: string;
+  itemCode: string | null;
+  vendorId: string | null;
+  /** 카드 가맹점 이름 · 현금 거래처 글(앞뒤 공백을 걷은 것) — 계산서는 늘 거래처가 있어 빈 글. */
+  name: string;
+}
+
+/** [AI 추천]이 볼 줄 — 이 단체의 것만. 읽기만 한다. */
+export async function readSuggestRows(client: ScopedClient, orgId: number, rows: readonly ClassifySuggestRow[]): Promise<SuggestSourceRow[]> {
+  const idsOf = (kind: ClassifyRowKind) => rows.filter((r) => r.kind === kind).map((r) => r.id);
+  const { rows: got } = await q<{ kind: ClassifyRowKind; id: string; direction: string; item_code: string | null; vendor_id: string | null; name: string }>(
+    client,
+    `SELECT 'INVOICE' AS kind, id, direction::text, item_code, vendor_id, '' AS name
+       FROM public.tb_s050_invoices WHERE org_id = $1 AND id = ANY($2::text[])
+     UNION ALL
+     SELECT 'CARD', id, $5::text, item_code, vendor_id, btrim(merchant_name_src)
+       FROM public.tb_s050_card_txns WHERE org_id = $1 AND id = ANY($3::text[])
+     UNION ALL
+     SELECT 'CASH', id, direction::text, item_code, NULL, COALESCE(btrim(vendor_name_src), '')
+       FROM public.tb_s050_cash_txns WHERE org_id = $1 AND id = ANY($4::text[])`,
+    [orgId, idsOf('INVOICE'), idsOf('CARD'), idsOf('CASH'), TAX_INV_DIR_PURCHASE],
+  );
+  return got.map((r) => ({ kind: r.kind, id: r.id, direction: r.direction, itemCode: r.item_code, vendorId: r.vendor_id, name: r.name }));
+}
+
 /** 이 단체의 올린 파일 하나(파일 띠) — 없으면 null. */
 export async function findUploadFileById(client: ScopedClient, orgId: number, id: string): Promise<{ id: string; fileName: string } | null> {
   const { rows } = await q<{ id: string; file_name: string }>(
@@ -315,7 +359,7 @@ export async function lockClassifyRows(
 
 /**
  * 항목 확정 — 다시 확정하면 덮는다. 고친 줄 수.
- * ★ 카드 줄은 「내용」(222 `note`)도 함께 덮는다(빈 글은 null — `parseClassifyConfirm` 이 걷었다).
+ * ★ 카드 줄은 「내용」(222 `note`), 현금 줄은 「사용내역」(226 `note`)도 함께 덮는다(빈 글은 null — `parseClassifyConfirm` 이 걷었다).
  */
 export async function setClassifyItems(
   client: ScopedClient,
@@ -324,10 +368,10 @@ export async function setClassifyItems(
   rows: readonly { id: string; itemCode: string; note?: string | null }[],
   actor: string,
 ): Promise<number> {
-  if (kind === 'CARD') {
+  if (hasNote(kind)) {
     const c = await q(
       client,
-      `UPDATE public.tb_s050_card_txns t
+      `UPDATE public.${TABLE_OF[kind]} t
           SET item_code = w.item_code, note = w.note, classified_at = CURRENT_TIMESTAMP, classified_by = $5
          FROM unnest($2::text[], $3::text[], $4::text[]) AS w(id, item_code, note)
         WHERE t.org_id = $1 AND t.id = w.id`,
