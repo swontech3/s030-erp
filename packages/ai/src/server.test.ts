@@ -35,6 +35,7 @@ const make = (over: Partial<ServerDeps> = {}) =>
     messagesUrl: url,
     retryDelayMs: 5,
     findTask: async (task) => (task === TASK ? { description: SETTING } : null),
+    findLocalUrl: async () => null,
     saveCall: async (call) => { calls.push(call); },
     logStream: { write: (line: string) => { logs.push(line); } },
     ...over,
@@ -273,6 +274,131 @@ describe('재시도 · 제한 시간', () => {
     expect(res.headers['retry-after']).toBe('60');
     expect(got).toHaveLength(1);
   });
+});
+
+describe('로컬 LLM', () => {
+  const REST = 'MODEL=qwen3:8b, MAX_TOKENS=1000, TIMEOUT_SEC=1, RETRIES=1';
+  const LOCAL = `PROVIDER=LOCAL, ${REST}`;
+  type Local = { url: string; got: { headers: IncomingHttpHeaders; raw: string; body: any }[]; reply: Reply; close: () => Promise<unknown> };
+  let first: Local;
+  let second: Local;
+
+  const startLocal = async (name: string): Promise<Local> => {
+    const local: Local = { url: '', got: [], reply: { body: okBody([{ type: 'text', text: name }]) }, close: async () => {} };
+    const server = createServer((req, res) => {
+      let raw = '';
+      req.on('data', (c) => { raw += c; });
+      req.on('end', () => {
+        local.got.push({ headers: req.headers, raw, body: JSON.parse(raw) });
+        const r = local.reply;
+        if (r.drop) { req.socket.destroy(); return; }
+        setTimeout(() => {
+          res.writeHead(r.status ?? 200, { 'content-type': 'application/json' });
+          res.end(JSON.stringify(r.body));
+        }, r.delayMs ?? 0);
+      });
+    });
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+    local.url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1/messages`;
+    local.close = () => { server.closeAllConnections(); return new Promise((done) => server.close(done)); };
+    return local;
+  };
+  const withProvider = (description: string, over: Partial<ServerDeps> = {}) =>
+    make({ findTask: async () => ({ description }), findLocalUrl: async () => ({ description: first.url }), ...over });
+
+  beforeEach(async () => { [first, second] = await Promise.all([startLocal('첫째'), startLocal('둘째')]); });
+  afterEach(async () => { await Promise.all([first.close(), second.close()]); });
+
+  it.each([['PROVIDER 없음', REST], ['PROVIDER=CLAUDE', `PROVIDER=CLAUDE, ${REST}`]])(
+    '%s — Claude 로 간다. 로컬 주소는 읽지 않고 thinking 도 넣지 않는다', async (_n, description) => {
+      let reads = 0;
+      const on = withProvider(description, { findLocalUrl: async () => { reads++; return { description: first.url }; } });
+      expect((await send(body(), {}, on)).json()).toEqual(OK.body);
+      expect([got.length, first.got.length, reads]).toEqual([1, 0, 0]);
+      expect(got[0]!.headers['x-api-key']).toBe(CLAUDE_KEY);
+      expect(got[0]!.body).not.toHaveProperty('thinking');
+      await on.close();
+    });
+
+  it('PROVIDER=LOCAL — 로컬로 가고 Claude 는 부르지 않는다. 설정의 모델 · 상한 · 기록은 똑같다', async () => {
+    const on = withProvider(LOCAL);
+    const res = await send(body({ max_tokens: 9999 }), {}, on);
+    expect(res.statusCode).toBe(200);
+    expect(res.json().content[0].text).toBe('첫째');
+    expect([got.length, first.got.length]).toEqual([0, 1]);
+    expect(first.got[0]!.body).toMatchObject({ model: 'qwen3:8b', max_tokens: 1000 });
+    expect(calls).toMatchObject([{ service: 'legal', task: TASK, model: 'qwen3:8b', inputTokens: 11, outputTokens: 7, success: true }]);
+    await on.close();
+  });
+
+  it('로컬에 보낸 머리글 · 본문 어디에도 Claude 키와 서비스 열쇠가 없다', async () => {
+    const on = withProvider(LOCAL);
+    await send(body(), {}, on);
+    const sent = JSON.stringify(first.got[0]!.headers) + first.got[0]!.raw;
+    expect(first.got[0]!.headers).not.toHaveProperty('x-api-key');
+    expect(first.got[0]!.headers).not.toHaveProperty('authorization');
+    for (const key of [CLAUDE_KEY, LEGAL_KEY]) expect(sent).not.toContain(key);
+    await on.close();
+  });
+
+  it('thinking 이 없으면 disabled 를 넣고, 있으면 그대로 둔다', async () => {
+    const on = withProvider(LOCAL);
+    const thinking = { type: 'enabled', budget_tokens: 100 };
+    await send(body(), {}, on);
+    await send(body({ thinking }), {}, on);
+    expect(first.got.map((g) => g.body.thinking)).toEqual([{ type: 'disabled' }, thinking]);
+    await on.close();
+  });
+
+  it('주민번호는 로컬에도 가려서 보낸다', async () => {
+    const on = withProvider(LOCAL);
+    await send(body({ system: '900101-1234567' }), {}, on);
+    expect(first.got[0]!.body.system).toBe('900101-*******');
+    await on.close();
+  });
+
+  it('주소를 바꾸면 다음 요청부터 바뀐 곳으로 간다', async () => {
+    let description = first.url;
+    const on = withProvider(LOCAL, { findLocalUrl: async () => ({ description }) });
+    expect((await send(body(), {}, on)).json().content[0].text).toBe('첫째');
+    description = second.url;
+    expect((await send(body(), {}, on)).json().content[0].text).toBe('둘째');
+    expect([first.got.length, second.got.length]).toEqual([1, 1]);
+    await on.close();
+  });
+
+  it.each([
+    ['줄이 없음', async () => null, 'bad_local_url'],
+    ['주소가 빔', async () => ({ description: ' ' }), 'bad_local_url'],
+    ['주소가 아님', async () => ({ description: '로컬' }), 'bad_local_url'],
+    ['읽지 못함', async () => { throw new Error('db down'); }, 'setting_read_failed'],
+  ] as [string, ServerDeps['findLocalUrl'], string][])('로컬 주소 — %s 이면 500, 아무 데도 부르지 않는다', async (_n, findLocalUrl, errorType) => {
+    const on = withProvider(LOCAL, { findLocalUrl });
+    const res = await send(body(), {}, on);
+    expect(res.statusCode).toBe(500);
+    expect(res.json()).toMatchObject({ type: 'error', error: { type: 'api_error' } });
+    expect([got.length, first.got.length]).toEqual([0, 0]);
+    expect(calls).toMatchObject([{ success: false, errorType }]);
+    await on.close();
+  });
+
+  it.each([
+    ['서버 오류', { status: 500, body: errBody('api_error') }, 500, 'api_error', 2],
+    ['모델 없음', { status: 404, body: errBody('not_found_error') }, 404, 'not_found_error', 1],
+    ['연결 오류', { drop: true }, 502, 'connection_error', 2],
+    ['시간 초과', { ...OK, delayMs: 3000 }, 504, 'timeout_error', 1],
+  ] as [string, Reply, number, string, number][])(
+    '로컬 실패(%s) — 재시도 · 제한 시간은 같고 Claude 로 넘기지 않는다', async (_n, reply, status, errorType, tries) => {
+      first.reply = reply;
+      const on = withProvider(LOCAL);
+      const res = await send(body(), {}, on);
+      expect(res.statusCode).toBe(status);
+      expect(res.json().error.message).not.toContain('Claude');
+      expect(first.got).toHaveLength(tries);
+      expect(got).toHaveLength(0);
+      expect(calls).toMatchObject([{ model: 'qwen3:8b', success: false, errorType }]);
+      await on.close();
+    });
 });
 
 describe('기록', () => {

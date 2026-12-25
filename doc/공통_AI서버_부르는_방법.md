@@ -1,6 +1,6 @@
 # 공통 AI 서버 — 각 서비스가 부르는 방법
 
-**작성:** 2026-12-22 · **대상:** ERP · 법무 · 세무 방 · **소스:** `packages/ai`
+**작성:** 2026-12-22 · **고침:** 2026-12-25(로컬 LLM · 띄우는 방법) · **대상:** ERP · 법무 · 세무 방 · **소스:** `packages/ai`
 
 요청 · 답 · 오류는 **Claude Messages API 형식 그대로**입니다. 다른 것은 주소와 머리글뿐입니다.
 
@@ -56,6 +56,9 @@ const res = await fetch(`${aiServerUrl}/v1/messages`, {   // 주소도 환경 �
 ★ **이미지 · PDF 안에 찍힌 주민번호는 가리지 못합니다.** 앞 6자리와 뒤 7자리 사이에서 줄이 바뀐 번호도 가리지 않습니다.
 필요하면 보내는 쪽이 먼저 지워 주세요.
 
+★ **날짜는 `2026-12-23` 모양으로 보내 주세요.** `261223 1234567` 처럼 여섯 자리 날짜 뒤에 일곱 자리 숫자(금액 · 번호)가 오면
+주민번호로 보고 뒤 숫자를 가립니다(`261223 *******`).
+
 ## 4. 오류
 
 모양은 늘 `{ "type": "error", "error": { "type": "…", "message": "…" } }` 입니다.
@@ -68,10 +71,10 @@ const res = await fetch(`${aiServerUrl}/v1/messages`, {   // 주소도 환경 �
 | 400 | `invalid_request_error` | 스트리밍 요청 | `stream_not_supported` |
 | 400 · 415 | `invalid_request_error` | 본문이 JSON 이 아님 | `invalid_body` |
 | 413 | `request_too_large` | 요청이 32MB 를 넘음 | `request_too_large` |
-| 500 | `api_error` | 작업 설정이 틀림 · 설정을 읽지 못함 · 서버 오류 | `bad_setting` · `setting_read_failed` · `internal_error` |
-| 502 | `api_error` | Claude 에 연결 못 함 · 답을 읽을 수 없음 | `connection_error` · `bad_response` |
+| 500 | `api_error` | 작업 설정이 틀림 · 로컬 LLM 주소가 없거나 틀림 · 설정을 읽지 못함 · 서버 오류 | `bad_setting` · `bad_local_url` · `setting_read_failed` · `internal_error` |
+| 502 | `api_error` | Claude(로컬 LLM)에 연결 못 함 · 답을 읽을 수 없음 | `connection_error` · `bad_response` |
 | 504 | `timeout_error` | 작업의 제한 시간을 넘김 | `timeout_error` |
-| 그 밖 | Claude 가 준 그대로 | Claude 의 오류(`rate_limit_error` · `overloaded_error` 등) | 같은 이름(모르면 `http_<상태>`) |
+| 그 밖 | Claude(로컬 LLM)가 준 그대로 | Claude(로컬 LLM)의 오류(`rate_limit_error` · `overloaded_error` 등) | 같은 이름(모르면 `http_<상태>`) |
 
 - 혼잡(429 · 529) · 서버 오류(5xx) · 연결 오류만 서버가 다시 부릅니다. **부르는 쪽은 다시 부르지 않습니다.**
 - 401 인데 기록 표에 `authentication_error` 줄이 있으면 서비스 열쇠가 아니라 **AI 서버의 Claude 키** 문제입니다.
@@ -85,7 +88,7 @@ const res = await fetch(`${aiServerUrl}/v1/messages`, {   // 주소도 환경 �
 |---|---|---|
 | 코드값 | 작업 이름(`x-ai-task`) — 공백 없이 20자까지, 영문 · 숫자 · `-` | `legal-biz-purpose` |
 | 이름 | 사람이 읽는 이름 | 법무 사업목적 추천 |
-| 설명 | 설정 네 가지 — 모두 있어야 합니다 | `MODEL=claude-sonnet-5-5, MAX_TOKENS=1000, TIMEOUT_SEC=20, RETRIES=0` |
+| 설명 | 설정 네 가지 — 모두 있어야 합니다. `PROVIDER` 는 선택(7번) | `MODEL=claude-sonnet-5-5, MAX_TOKENS=1000, TIMEOUT_SEC=20, RETRIES=0` |
 
 - `MAX_TOKENS` 최대 길이 상한 · `TIMEOUT_SEC` 재시도까지 합친 전체 제한 시간(1~300초) · `RETRIES` 다시 부르는 횟수(0 이면 안 함)
 - 「사용여부」를 끄면 그 작업은 400(등록 안 된 작업)이 됩니다.
@@ -96,3 +99,54 @@ const res = await fetch(`${aiServerUrl}/v1/messages`, {   // 주소도 환경 �
 
 표 `tb_s080_ai_calls` 에 요청마다 한 줄 — 시각 · 서비스 · 작업 · 회사 · 모델 · 입력/출력 토큰 · 걸린 시간 · 성공 여부 · 오류 종류.
 **보낸 내용과 답은 표에도 로그에도 남지 않습니다.** 기록에 실패해도 답은 돌려줍니다.
+
+## 7. Claude / 로컬 LLM 바꾸기
+
+작업마다 정합니다. 코드 관리에서 `AI_SETTING` · `001` 의 그 작업 **설명**을 고치면 다음 요청부터 바뀝니다. 부르는 쪽은 고칠 것이 없습니다.
+
+| 보내는 곳 | 설명 칸 |
+|---|---|
+| Claude | `MODEL=claude-sonnet-5-5, MAX_TOKENS=1000, TIMEOUT_SEC=20, RETRIES=0` (`PROVIDER` 가 없으면 Claude · `PROVIDER=CLAUDE` 도 같음) |
+| 로컬 LLM | `PROVIDER=LOCAL, MODEL=qwen3:8b, MAX_TOKENS=1000, TIMEOUT_SEC=20, RETRIES=0` |
+
+- `PROVIDER` 를 바꿀 때 **`MODEL` 도 함께** 바꿉니다.
+- 로컬 LLM 의 주소는 `AI_SETTING` · 사용타입 `002` 의 코드값 `LOCAL` 한 줄에 있습니다 — 이름 `로컬 LLM`, 설명은 `/v1/messages` 까지 적은 전체 주소(DB 302). 요청 때마다 읽습니다.
+- 주민번호 가리기 · `max_tokens` 상한 · 제한 시간 · 재시도 · 기록은 Claude 와 똑같습니다.
+- Claude 키는 로컬 LLM 으로 보내지 않습니다. 요청에 `thinking` 이 없으면 `{ "type": "disabled" }` 를 넣습니다.
+- **로컬이 실패해도 Claude 로 넘기지 않습니다.** 오류를 그대로 돌려줍니다.
+
+### 로컬 LLM 의 제한 (2026-12-25 실제 확인 — Ollama 0.40.26 · qwen3:8b · 한 번씩)
+
+| 부른 것 | 결과 | 걸린 시간 |
+|---|---|---|
+| 글 답(`thinking` disabled) | Claude 형식 그대로 | 4.3초(첫 호출 — 모델을 올리는 시간 포함) |
+| `tool_choice` 로 도구를 지정 · 도구가 필요 없는 말 | ★ **도구를 안 쓰고 글로 답함** | 0.3초 |
+| `tool_choice` 로 도구를 지정 · 도구에 맞는 말 | `tool_use` 로 답함 | 0.4초 |
+
+- ★ **`tool_choice` 가 지켜진다고 믿으면 안 됩니다.** 답에 `tool_use` 블록이 없는 경우를 부르는 쪽이 꼭 처리해 주세요.
+- 첫 호출은 모델을 올리느라 느립니다. `TIMEOUT_SEC` 를 넉넉히 둡니다.
+- 답에 `stop_sequence` 칸이 없습니다.
+- `MODEL` 은 그 컴퓨터에 설치된 것이어야 합니다. 없으면 404 `not_found_error` 입니다.
+- 이미지 · 긴 글은 확인하지 않았습니다.
+
+## 8. 띄우는 방법
+
+저장소 맨 위 폴더에서:
+
+```
+npm start -w @swonbiz/ai        (고치면서 볼 때는 npm run dev -w @swonbiz/ai)
+```
+
+- 포트는 **3010**(`AI_PORT` 로 바꿈). 같은 컴퓨터(127.0.0.1)에서만 받습니다.
+- 환경 파일은 `%SWONBIZ_ENV_DIR%\ai.env` 하나만 읽습니다(칸이 없으면 `C:\workspace\env\ai.env`). 견본은 `env.example/ai.env`.
+
+| 칸 | 필수 | 값 |
+|---|---|---|
+| `ANTHROPIC_API_KEY` | 예 | Claude API 키. 모든 작업이 로컬이어도 없으면 뜨지 않습니다 |
+| `AI_SERVICE_KEY_<서비스>` | 하나 이상 | 서비스별 열쇠(`AI_SERVICE_KEY_ERP` · `_LEGAL` · `_TAX`). 서로 달라야 합니다 |
+| `AI_DATABASE_URL` | 예 | DB 접속 — `erp_app` 계정 |
+| `AI_PORT` | 아니오 | 비우면 3010 |
+
+- 칸이 빠지거나 틀리면 뜨지 않고 칸 이름을 알려 줍니다.
+- DB 에 300 · 301 이 먼저 있어야 합니다. 로컬 LLM 을 쓰려면 302 도 적용합니다.
+- ★ **이 판의 서버로 다시 띄운 뒤에** 작업 설정에 `PROVIDER` 를 적습니다. 옛 판은 모르는 항목으로 보고 500(`bad_setting`)을 줍니다.
