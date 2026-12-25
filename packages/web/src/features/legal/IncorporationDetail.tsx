@@ -19,13 +19,14 @@
  *    정하는 것은 **묶음(배치)** 뿐이다(회사 · 자본·주식 · 설립 정보 · 사람 · 사업목적, 결정 2026-10-11).
  * ★ 상호는 순수 상호 + 위치(앞/뒤, 코드표 `NAME_POSITION`) — 합친 상호를 미리 보여 준다(shared
  *   `composeIncorporationName`, 서류에 쓰이는 이름과 같은 함수).
- * ★ 회사 형태(주식회사 · 유한회사, 결정 2026-10-31) — 새 건(임시 모드)에서만 고른다. 저장된 건은 읽기만.
+ * ★ 화면 보완(2026-12-23, 화면설계서 · 시안 24cb738) — 회사 유형은 맨 위 카드에서 고르고, 고르기 전에는 아래 칸이 잠긴다.
+ *   서류작성중(P)이면 저장된 건도 바꿀 수 있다. 문구 · 선택지 · 기준값은 서버가 공통 코드에서 읽어 준다(`setup`).
+ *   입력 제한(외국인 · 미성년자 · 인원 · 자본금)은 서버와 같은 함수로 그 칸 아래에 보인다(`incorporation-setup.ts`).
  *   유한회사는 칸 이름표가 바뀌고(발기인 → 사원 · 인수 주식 수 → 출자좌수 · 1주 → 1좌, shared `incorpTermsOf` ·
  *   `incorpFieldDefsOf`) 수권 · 발행 주식 수 · 공고방법 칸이 없다. 상호는 주식회사와 같은 방식 — 같은 위치 칸의
  *   이름표만 「유한회사」 위치로 바뀐다(결정 2026-11-02). 새 건에서 형태를 바꾸면 합친 상호의 낱말도 따라 바뀐다.
  * ★ 사업목적은 [목록에서 고르기] 팝업(`BizPurposePickerDialog`)을 그대로 쓴다 — 카탈로그를 고치는 버튼은 없다.
- * ★ 저장할 때 내용 검증은 하지 않는다(작성 중 임시 저장) — 검증은 작성완료 때 서버가. 경고(1주 100원 미만 ·
- *   자본금 10억 이상인데 감사 없음)는 막지 않고 지금 입력으로 보여 준다(shared `incorporationWarnings`).
+ * ★ 저장할 때 필수 · 정합 검증은 하지 않는다(작성 중 임시 저장) — 작성완료 때 서버가. 입력 제한만 저장 때 막는다.
  * ★ [서류 출력](10-5) — 작성완료(E) · 완료(C) 건에만(`canPrintCorpChange`, 법인변경과 같다). 운영사 · 회사 모두.
  *   대화상자(`IncorporationPrintDialog`)가 서버에서 값을 받아 서류를 하나씩 인쇄한다. 「출력 이력」 카드는 P 가 아닌 건에.
  * ★★ 서버는 주민번호 평문을 돌려주지 않는다(마스킹만). 임시 모드의 평문은 첫 저장 때까지 화면이 들고 있는
@@ -45,13 +46,25 @@ import { STALE_STATUS_MESSAGE } from '@swonbiz/shared/domain/corp-change-transit
 import { corpChangeDateLine, normalizeRrn } from '@swonbiz/shared/domain/corp-change-detail';
 import { metroSurchargeOf } from '@swonbiz/shared/domain/incorporation-tax';
 import {
+  checkIncorpInfoLimits,
+  fillText,
+  incorpRrnBlock,
+  isHelpAnswers,
+  issuedUnits,
+  settleRepresentatives,
+  settleUnits,
+  setupText,
+  sharePercent,
+  type HelpAnswer,
+  type IncorpSetup,
+} from '@swonbiz/shared/domain/incorporation-setup';
+import {
   DEFAULT_MEETING_TIME,
+  INCORP_ENTITY_TYPE,
   INCORP_FIELD_DEFS,
   INCORP_LTD_ENTITY_TYPE,
   incorpFieldDefsOf,
   incorpTermsOf,
-  incorporationWarnings,
-  incorpPersonsCapital,
   type IncorpEntityType,
   type IncorpFieldDef,
   type IncorpTerms,
@@ -73,7 +86,7 @@ import { maskValue, type DigitMaskKind } from '@swonbiz/shared/domain/masked-car
 import type { OrgInfo } from '@swonbiz/shared/domain/org-lookup';
 import { incorpArticlesFormName } from '@swonbiz/shared/domain/legal-articles-file';
 import { formatMoneyInput, maskInput } from '@/features/contracts/form-model';
-import { Button, Icon, Table, TableEmpty, TableHead, TableRow } from '@/components/ds';
+import { Button, Dialog, Icon, Table, TableEmpty, TableHead, TableRow } from '@/components/ds';
 import { BTN_XS } from '@/features/billing/BillingTable';
 import { AddressInput, PaneAddressCompact, PEOPLE_COLS, StatusActions, type Address } from './CorpChangeDetail';
 import { CorpChangeConfirmDialog, type CorpChangeConfirmKind } from './CorpChangeConfirmDialog';
@@ -81,6 +94,9 @@ import { BizPurposePickerDialog } from './BizPurposePickerDialog';
 import { IncorporationPrintDialog } from './IncorporationPrintDialog';
 import { IncorporationPrintHistory } from './IncorporationPrintHistory';
 import styles from './corp-change-detail.module.css';
+import setupStyles from './incorp-setup.module.css';
+import { EntityTypeSection } from './IncorpEntityType';
+import { GuideButton, WarnLine } from './IncorpGuide';
 import type { LegalDetailPane } from './CorpChangeDetail';
 
 interface Props {
@@ -157,10 +173,7 @@ const toCount = (s: string): number | null => {
 const defsByName = (entity: IncorpEntityType): Partial<Record<InfoName, IncorpFieldDef>> =>
   Object.fromEntries(incorpFieldDefsOf(entity).map((d) => [d.name, d]));
 
-/** 묶음 — 배치만 정한다(칸 정의는 shared). 상호(국문) · 본점은 회사 묶음이 따로 그린다. */
-const CAPITAL_FIELDS: InfoName[] = ['capitalAmount', 'parValue', 'unitsAuthorized', 'unitsIssued'];
-/** 화면 이름표만 바꾼다(2026-11-16 대표 지시 — 오른쪽 칸에서 두 줄로 꺾이던 이름). 서류 문구 · 검증 문구는 그대로. */
-const SCREEN_LABELS: Partial<Record<InfoName, string>> = { unitsIssued: '설립시 발행주식 총수' };
+/** 묶음 — 배치만 정한다(칸 정의는 shared). 상호(국문) · 본점 · 자본·주식은 묶음이 따로 그린다. */
 const SETUP_FIELDS: InfoName[] =['publicNoticeMethod', 'fiscalStart', 'fiscalEnd', 'plannedDate', 'meetingTime', 'paymentBank', 'ceoPhone', 'metroSurcharge'];
 
 /** 화면이 들고 있는 설립 정보 — 글자 칸은 문자열(숫자 칸은 콤마 붙은 문자열), 본점은 세 칸. */
@@ -170,7 +183,11 @@ interface InfoForm {
   companyTypePosition: string;
 }
 
-function toInfoForm(info: Partial<Record<InfoName, unknown>> & { companyTypePosition?: string | null }, defaultPosition: string): InfoForm {
+function toInfoForm(
+  info: Partial<Record<InfoName, unknown>> & { companyTypePosition?: string | null },
+  defaultPosition: string,
+  authTimes: number,
+): InfoForm {
   const text = {} as InfoForm['text'];
   for (const d of INCORP_FIELD_DEFS) {
     if (d.name === 'hq') continue;
@@ -182,6 +199,8 @@ function toInfoForm(info: Partial<Record<InfoName, unknown>> & { companyTypePosi
           ? v === true ? 'Y' : v === false ? 'N' : ''
           : typeof v === 'string' ? v : '';
   }
+  // 발행할 총수가 기본값(발행 × 배수) 그대로면 비워 둔다 — 자본금을 고칠 때 따라간다
+  if (typeof info.unitsIssued === 'number' && info.unitsAuthorized === info.unitsIssued * authTimes) text.unitsAuthorized = '';
   const hq = info.hq as { zipCode?: string | null; address?: string | null; addressDetail?: string | null } | null | undefined;
   return {
     text,
@@ -332,9 +351,18 @@ export function IncorporationDetail({ draft, saved: initialSaved, picked = null,
   const [saved, setSaved] = useState<IncorporationDetailResponse | null>(initialSaved);
   const isNew = saved === null;
   const editable = isNew || saved.editable;
-  /** 회사 형태 — 임시 모드는 고르는 값, 저장된 건은 만들 때 고른 값(바꾸지 않는다). */
-  const [chosenEntity, setChosenEntity] = useState<IncorpEntityType>(draft.defaultEntityType);
-  const entityType: IncorpEntityType = saved ? saved.entityType : chosenEntity;
+  const setup = (saved ?? draft).setup;
+  /** 회사 유형 — 새 건은 고르기 전 null(아래 칸이 잠긴다). 저장된 건은 서류작성중이면 바꿀 수 있다. */
+  const [chosenEntity, setChosenEntity] = useState<IncorpEntityType | null>(initialSaved?.entityType ?? null);
+  const locked = chosenEntity === null;
+  const entityType: IncorpEntityType = chosenEntity ?? INCORP_ENTITY_TYPE;
+  const [answers, setAnswers] = useState<(HelpAnswer | null)[]>(() => initialSaved?.entityHelp?.answers ?? draft.setup.questions.map(() => null));
+  /** 이미 고른 유형을 바꾸려 할 때 — 창에서 [바꾸기] 를 눌러야 바뀐다. 'no' = 서류를 만들어 못 바꾼다. */
+  const [switchTo, setSwitchTo] = useState<IncorpEntityType | 'no' | null>(null);
+  /** 개인정보 동의 — 새 건은 화면이 들고 있다가 첫 저장 때, 저장된 건은 누르는 즉시 남긴다. */
+  const [agreedNew, setAgreedNew] = useState(false);
+  const agreed = saved ? saved.privacyConsentOn !== null : agreedNew;
+  const pageRef = useRef<HTMLDivElement>(null);
   const isLtd = entityType === INCORP_LTD_ENTITY_TYPE;
   const terms = incorpTermsOf(entityType);
   const DEF = defsByName(entityType);
@@ -357,7 +385,7 @@ export function IncorporationDetail({ draft, saved: initialSaved, picked = null,
   // ── 설립 정보 ────────────────────────────────────────────────────────────
   const initialForm = useMemo(() => {
     // 저장된 건은 저장된 값 그대로 — 고른 회사명으로 바꾸지 않는다
-    if (initialSaved) return toInfoForm(initialSaved.info, draft.defaultNamePosition);
+    if (initialSaved) return toInfoForm(initialSaved.info, draft.defaultNamePosition, draft.setup.authTimes);
     // 새 건은 개회시간을 기본값(10:00)으로 채워 둔다 — 지우면 빈칸으로 저장된다.
     // 회사를 골랐으면 그 이름(형태 표기를 뗀 것)을 상호 칸에 미리 넣는다 — 고칠 수 있다(결정 2026-11-02).
     // 고른 회사의 전화는 「대표이사 전화」 칸에(입력 때와 같은 형식, `maskValue`).
@@ -367,25 +395,40 @@ export function IncorporationDetail({ draft, saved: initialSaved, picked = null,
     return toInfoForm(
       {
         meetingTime: DEFAULT_MEETING_TIME,
+        hq: draft.hqDefault, // 입주사는 계약 주소 + 호실, 비입주사는 빈칸(2026-12-23)
         ...(bare ? { nameKo: bare } : {}),
         ...(tel ? { ceoPhone: tel } : {}),
       },
       draft.defaultNamePosition,
+      draft.setup.authTimes,
     );
-  }, [initialSaved, draft.defaultNamePosition, picked]);
+  }, [initialSaved, draft, picked]);
   const [form, setForm] = useState<InfoForm>(initialForm);
-  const [savedWire, setSavedWire] = useState<string>(() => JSON.stringify(toWire(initialForm)));
-  const wire = toWire(form);
+  /** 저장 본문 — 주식 수는 서버와 같은 함수로 맞춘다. 답 셋을 다 골랐을 때만 도움 질문을 싣는다. */
+  const bodyOf = (f: InfoForm, entity: IncorpEntityType, a: (HelpAnswer | null)[]) => ({
+    entityType: entity,
+    info: settleUnits(toWire(f) as IncorporationInfo, entity, setup.authTimes),
+    ...(isHelpAnswers(a) ? { helpAnswers: a } : {}),
+  });
+  const [savedWire, setSavedWire] = useState<string>(() => JSON.stringify(bodyOf(initialForm, entityType, answers)));
+  const body = bodyOf(form, entityType, answers);
+  const info = body.info;
   /** 저장 안 한 입력 — [저장] · 상태 버튼 막기가 이것을 본다. */
-  const dirty = JSON.stringify(wire) !== savedWire;
+  const dirty = JSON.stringify(body) !== savedWire;
   const [busy, setBusy] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   /** 완료 때 회사유형을 적지 않은 까닭 한 줄(결정 2026-11-05) — 다음 전이까지 보인다. */
   const [typeNotice, setTypeNotice] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
-  const setText = (name: Exclude<InfoName, 'hq'>, value: string) =>
+  /** 고치면 그 칸의 오류 글이 사라진다. */
+  const clearError = (name: string) => setFieldErrors(({ [name]: _own, [`info.${name}`]: _info, ...rest }) => rest);
+  const setText = (name: Exclude<InfoName, 'hq'>, value: string) => {
     setForm((f) => ({ ...f, text: { ...f.text, [name]: value } }));
+    clearError(name);
+  };
+  /** 발행할 주식 총수를 고치는 중 — 지우는 동안 기본값이 다시 차지 않게 한다. */
+  const [authFocus, setAuthFocus] = useState(false);
 
   // ── 사람 — 두 모드 모두 이 자리가 들고 있다 ─────────────────────────────
   // ★ 새 건에서 회사를 골랐으면 대표자 한 줄을 미리 넣는다(결정 2026-11-02) — 저장된 건은 저장된 사람 그대로.
@@ -399,7 +442,7 @@ export function IncorporationDetail({ draft, saved: initialSaved, picked = null,
   // ── 임시 모드 — 나갈 때 확인(법인변경과 같다) ─────────────────────────────
   // 미리 넣은 것(상호 · 대표자 줄)만 있으면 입력이 아니다 — 시작값과 다를 때만 묻는다
   const hasInput =
-    isNew && (JSON.stringify(form) !== JSON.stringify(initialForm) || JSON.stringify(persons) !== JSON.stringify(initialPersons));
+    isNew && (chosenEntity !== null || JSON.stringify(form) !== JSON.stringify(initialForm) || JSON.stringify(persons) !== JSON.stringify(initialPersons));
   const leaving = useRef(false);
   useEffect(() => {
     if (!hasInput) return;
@@ -435,10 +478,13 @@ export function IncorporationDetail({ draft, saved: initialSaved, picked = null,
   // ── 저장 ────────────────────────────────────────────────────────────────
   /** 새 상세로 다시 그린다 — 상태 · 버튼 · 설립 정보 · 사람 모두 서버 값으로. */
   function applyDetail(d: IncorporationDetailResponse) {
-    const f = toInfoForm(d.info, d.defaultNamePosition);
+    const f = toInfoForm(d.info, d.defaultNamePosition, d.setup.authTimes);
+    const a = d.entityHelp?.answers ?? answers;
     setSaved(d);
     setForm(f);
-    setSavedWire(JSON.stringify(toWire(f)));
+    setChosenEntity(d.entityType);
+    setAnswers(a);
+    setSavedWire(JSON.stringify(bodyOf(f, d.entityType, a)));
     setPersons(d.persons.map((p) => ({ ...p, rrn: '' })));
   }
 
@@ -454,8 +500,8 @@ export function IncorporationDetail({ draft, saved: initialSaved, picked = null,
       const res = await send<{ id: string }>('POST', '/api/legal/incorporations', {
         orgId: draft.orgId,
         orgCode: draft.orgCode,
-        entityType,
-        info: wire,
+        ...body,
+        privacyConsent: agreed,
         persons: persons.map((p) => personBody(p)),
       });
       if (!res.ok || !res.body.id) {
@@ -469,7 +515,7 @@ export function IncorporationDetail({ draft, saved: initialSaved, picked = null,
       }
       return { id: res.body.id };
     }
-    const res = await send<IncorporationDetailResponse>('PATCH', base!, { info: wire });
+    const res = await send<IncorporationDetailResponse>('PATCH', base!, body);
     if (!res.ok) {
       setFieldErrors(errorMap(res.body.errors));
       setSaveError(res.body.message ?? '저장하지 못했습니다');
@@ -486,8 +532,36 @@ export function IncorporationDetail({ draft, saved: initialSaved, picked = null,
     else router.replace(`/legal/incorporations/${encodeURIComponent(id)}`);
   };
 
-  /** [저장] — 검증 없이 임시 저장. */
+  /** 빨간 칸이 있으면 넘어가지 않고 그 칸으로 간다. 유형을 고르기 전이면 유형 고르기로. */
+  const stopped = (): boolean => {
+    const bad = pageRef.current?.querySelector<HTMLElement>(locked ? 'input[type="radio"]' : '[aria-invalid="true"]');
+    bad?.focus();
+    return bad != null;
+  };
+
+  const pickEntity = (next: IncorpEntityType) => {
+    if (next === chosenEntity) return;
+    if (!editable) setSwitchTo('no');
+    else if (chosenEntity === null) setChosenEntity(next);
+    else setSwitchTo(next);
+  };
+
+  const consent = async (on: boolean) => {
+    if (!saved) {
+      setAgreedNew(on);
+      return;
+    }
+    setBusy(true);
+    const res = await send<IncorporationDetailResponse>('POST', `${base}/consent`, {});
+    setBusy(false);
+    // ★ 저장 안 한 입력을 지우지 않게 동의 칸만 바꾼다
+    if (res.ok) setSaved((d) => (d ? { ...d, privacyConsentOn: res.body.privacyConsentOn } : d));
+    else setSaveError(res.body.message ?? '동의를 저장하지 못했습니다');
+  };
+
+  /** [저장] — 필수 검증 없이 임시 저장. */
   const save = async () => {
+    if (stopped()) return;
     setBusy(true);
     const done = await persist();
     if (done && isNew) {
@@ -506,6 +580,7 @@ export function IncorporationDetail({ draft, saved: initialSaved, picked = null,
    * 저장이 실패하면 전이를 보내지 않는다. 검증 실패면 입력은 저장된 채 P 로 남고 칸별 오류를 붙인다.
    */
   const complete = async () => {
+    if (stopped()) return;
     setBusy(true);
     const done = await persist();
     if (!done) {
@@ -553,17 +628,18 @@ export function IncorporationDetail({ draft, saved: initialSaved, picked = null,
         sortOrder: prev?.sortOrder ?? persons.length + 1,
         rrn,
       };
-      setPersons((list) => (prev ? list.map((p) => (p.id === id ? view : p)) : [...list, view]));
+      setPersons((list) => settleRepresentatives(prev ? list.map((p) => (p.id === id ? view : p)) : [...list, view], id));
       setFieldErrors({});
       return null;
     }
-    const body = personBody({ ...fields, rrn: d.rrn.trim() });
+    const person = personBody({ ...fields, rrn: d.rrn.trim() });
     const res = d.id
-      ? await send<IncorpPersonView>('PATCH', `${base}/persons/${encodeURIComponent(d.id)}`, body)
-      : await send<IncorpPersonView>('POST', `${base}/persons`, body);
+      ? await send<IncorpPersonView>('PATCH', `${base}/persons/${encodeURIComponent(d.id)}`, person)
+      : await send<IncorpPersonView>('POST', `${base}/persons`, person);
     if (!res.ok) return res.body.message ?? '사람을 저장하지 못했습니다';
     const view: LocalPerson = { ...res.body, rrn: '' };
-    setPersons((list) => (d.id ? list.map((p) => (p.id === view.id ? view : p)) : [...list, view]));
+    // 대표이사 맞추기 — 서버도 같은 함수로 맞췄다
+    setPersons((list) => settleRepresentatives(d.id ? list.map((p) => (p.id === view.id ? view : p)) : [...list, view], view.id));
     notify(d.id ? '사람을 고쳤습니다' : '사람을 추가했습니다');
     return null;
   };
@@ -574,7 +650,7 @@ export function IncorporationDetail({ draft, saved: initialSaved, picked = null,
       if (!res.ok) return res.body.message ?? '사람을 지우지 못했습니다';
       notify('사람을 지웠습니다');
     }
-    setPersons((list) => list.filter((p) => p.id !== id));
+    setPersons((list) => settleRepresentatives(list.filter((p) => p.id !== id)));
     setFieldErrors({});
     return null;
   };
@@ -689,19 +765,32 @@ export function IncorporationDetail({ draft, saved: initialSaved, picked = null,
     fieldErrors[`info.${name}`] ??
     Object.entries(fieldErrors).find(([k]) => k.startsWith(`${name}.`))?.[1];
 
-  // ★ 경고는 지금 입력으로 센다(막지 않는다) — 서버 상세의 `warnings` 와 같은 함수다.
-  const warnings = incorporationWarnings({ info: wire as IncorporationInfo, persons }, entityType);
+  // ── 자동 계산 · 입력 제한 — 입력이 바뀔 때마다. 서버와 같은 함수다 ────────────────
+  const krw = (n: number) => n.toLocaleString('ko-KR');
+  const limits = errorMap(checkIncorpInfoLimits(info, setup, entityType));
+  const issued = issuedUnits(info.capitalAmount, info.parValue);
+  const undivided = Boolean(info.capitalAmount && info.parValue) && issued === null;
+  const founders = persons.filter((p) => p.isFounder);
+  const founderUnits = founders.reduce((n, p) => n + p.unitsSubscribed, 0);
+  const sumDiffers = issued !== null && founderUnits !== issued;
+  const issuedLabel = isLtd ? '출자 좌수' : '발행 주식 수';
+  const parLabel = isLtd ? '출자 1좌 금액' : '1주 금액';
+  const unitsLabel = isLtd ? '출자 좌수' : terms.units;
+  const parOptions = [...new Set([...setup.parValues, ...(info.parValue ? [info.parValue] : [])])].sort((a, b) => a - b);
+  const cannotComplete = locked || issued === null || sumDiffers || Object.keys(limits).length > 0;
   const composed = composeIncorporationName(form.text.nameKo, form.companyTypePosition, entityType);
   const positions =
     draft.namePositions.length > 0 ? draft.namePositions : [{ code: draft.defaultNamePosition, name: draft.defaultNamePosition }];
-  const disabled = !editable || busy;
+  const disabled = !editable || busy || locked;
 
   /** 글자 · 숫자 · 날짜 칸 하나 — 정의(shared)대로 이름 · 필수 · 안내를 그린다. */
   const field = (name: Exclude<InfoName, 'hq' | 'purposes'>, wide = false) => {
     const def = DEF[name];
     if (!def) return null; // 이 회사 형태에 없는 칸
-    // ★ 화면 이름표만 바꾸는 칸(2026-11-16 대표 지시) — 정의(shared)의 이름 · 서류 문구는 그대로
-    const d = SCREEN_LABELS[name] ? { ...def, label: SCREEN_LABELS[name] } : def;
+    const d = def;
+    /** 안내는 칸 아래가 아니라 이름표 옆 괄호(2026-12-23). */
+    const hint = name === 'metroSurcharge' ? setup.texts.NOTE_METRO : d.hint;
+    const note = hint ? <span className={styles.labelNote}>({hint})</span> : null;
     const value = form.text[name];
     const error = errorFor(name);
     const numeric = d.type === 'amount' || d.type === 'count';
@@ -712,21 +801,23 @@ export function IncorporationDetail({ draft, saved: initialSaved, picked = null,
       const checked = metroSurchargeOf(value === 'Y' ? true : value === 'N' ? false : null, form.hq.address);
       return (
         <div key={name} className={`${styles.field}${wide ? ` ${styles.span2}` : ''}`}>
-          <span className={styles.label}>{d.label}</span>
+          <span className={styles.label}>
+            {d.label} {note}
+          </span>
           <div className={styles.checkRow}>
             <label className={styles.checkItem}>
               <input type="checkbox" checked={checked} disabled={disabled} onChange={(e) => setText(name, e.target.checked ? 'Y' : 'N')} />
               중과
             </label>
           </div>
-          {error ? <span className={styles.fieldError}>{error}</span> : d.hint ? <span className={styles.hint}>{d.hint}</span> : null}
+          {error ? <span className={styles.fieldError}>{error}</span> : null}
         </div>
       );
     }
     return (
       <label key={name} className={`${styles.field}${wide ? ` ${styles.span2}` : ''}`}>
         <span className={styles.label}>
-          {d.label} {d.required ? <span className={styles.req}>*</span> : null}
+          {d.label} {d.required ? <span className={styles.req}>*</span> : null} {note}
         </span>
         {d.type === 'date' || d.type === 'time' ? (
           <input
@@ -752,40 +843,45 @@ export function IncorporationDetail({ draft, saved: initialSaved, picked = null,
           <span className={styles.fieldError}>날짜(YYYY-MM-DD)가 아닙니다: {value}</span>
         ) : error ? (
           <span className={styles.fieldError}>{error}</span>
-        ) : d.hint ? (
-          <span className={styles.hint}>{d.hint}</span>
         ) : null}
       </label>
     );
   };
 
-  /*
-   * 자본금 칸 옆 「사람별 합계」(결정 2026-11-02) — 발기인(사원) 인수 주식 수(출자좌수) 합 × 1주(1좌)의 금액.
-   * 자본금과 다르면 차이 금액을 빨간 글자로. 표시만 한다 — 저장 경고 · 작성완료 거절은 지금 그대로(shared 검증).
-   */
-  const personsCapital = incorpPersonsCapital(
-    { capitalAmount: toCount(form.text.capitalAmount), parValue: toCount(form.text.parValue) },
-    persons,
-  );
-  const krw = (n: number) => n.toLocaleString('ko-KR');
-  const personsCapitalField = (
-    <div className={styles.field}>
-      <span className={styles.label}>사람별 합계</span>
-      <span className={`${styles.readValue} ${styles.tabular}${personsCapital ? '' : ` ${styles.readEmpty}`}`}>
-        {personsCapital
-          ? `${krw(personsCapital.units)}${terms.unitWord} × ${krw(personsCapital.parValue)}원 = ${krw(personsCapital.total)}원`
-          : `1${terms.unitWord}의 금액을 넣으면 계산합니다`}
-      </span>
-      {personsCapital && personsCapital.diff !== null && personsCapital.diff !== 0 ? (
-        <span className={styles.fieldError}>
-          자본금과 {krw(Math.abs(personsCapital.diff))}원 차이({personsCapital.diff > 0 ? '합계가 큼' : '합계가 작음'})
+  /** 자본금 · 발행할 주식 총수 — 제한에 걸리면 그 칸 아래 빨간 글(저장이 멈춘다). */
+  const moneyField = (name: 'capitalAmount' | 'unitsAuthorized', label: string, note: string | null, shown: string) => {
+    const error = limits[name] ?? errorFor(name);
+    return (
+      <label className={styles.field}>
+        <span className={styles.label}>
+          {label} <span className={styles.req}>*</span> {note ? <span className={styles.labelNote}>({note})</span> : null}
         </span>
-      ) : null}
-    </div>
-  );
+        <input
+          className={`${styles.input} ${styles.tabular} ${styles.numInput}${error ? ` ${styles.inputInvalid}` : ''}`}
+          aria-invalid={limits[name] ? true : undefined}
+          value={shown}
+          disabled={disabled}
+          inputMode="numeric"
+          onFocus={() => {
+            if (name !== 'unitsAuthorized') return;
+            setText(name, shown);
+            setAuthFocus(true);
+          }}
+          onBlur={() => {
+            if (name !== 'unitsAuthorized') return;
+            // 기본값 그대로면 비워 둔다 — 자본금을 고칠 때 따라간다
+            if (issued !== null && info.unitsAuthorized === issued * setup.authTimes) setText(name, '');
+            setAuthFocus(false);
+          }}
+          onChange={(e) => setText(name, formatMoneyInput(e.currentTarget))}
+        />
+        {error ? <span className={styles.fieldError}>{error}</span> : null}
+      </label>
+    );
+  };
 
   return (
-    <div className={`${styles.page} ${styles.detailBars}${pane ? ` ${styles.inPane}` : ''}`}>
+    <div className={`${styles.page} ${styles.detailBars}${pane ? ` ${styles.inPane}` : ''}`} ref={pageRef}>
       <div className={styles.pageHead}>
         <div className={styles.pageHeadInner}>
           <div className={styles.headTitle}>
@@ -795,6 +891,7 @@ export function IncorporationDetail({ draft, saved: initialSaved, picked = null,
               <span className={styles.titleMeta}>
                 · <strong>{saved?.statusName ?? draft.statusName}</strong>
               </span>
+              <span className={styles.labelNote}>({draft.isTenant ? '입주사' : '비입주사'})</span>
             </div>
             {/*
               날짜 줄 — 저장된 건만, 상태에 맞는 날짜만. 옆에 단체코드를 작게(결정 2026-10-11).
@@ -844,7 +941,7 @@ export function IncorporationDetail({ draft, saved: initialSaved, picked = null,
             ) : null}
             {/* [작성완료] — 저장 + 검증 + P→E 한 번에. 임시 모드에도 있다. */}
             {isNew || (saved.status === 'P' && saved.availableTransitions.includes('E')) ? (
-              <Button type="button" variant="primary" size="sm" iconLeft={<Icon name="check" size={16} />} disabled={busy} onClick={() => void complete()}>
+              <Button type="button" variant="primary" size="sm" iconLeft={<Icon name="check" size={16} />} disabled={busy || cannotComplete} onClick={() => void complete()}>
                 작성완료
               </Button>
             ) : null}
@@ -885,18 +982,18 @@ export function IncorporationDetail({ draft, saved: initialSaved, picked = null,
               <span>「{saved.statusName}」 상태라 설립 정보와 사람을 고칠 수 없습니다. 서류작성중일 때만 고칩니다.</span>
             </div>
           ) : null}
-          {warnings.length > 0 ? (
-            <div className={`${styles.banner} ${styles.bannerWarning}`} role="status">
-              <Icon name="triangle-alert" size={16} />
-              <span>{warnings.join(' · ')} — 작성완료를 막지는 않습니다.</span>
-            </div>
-          ) : null}
+          <EntityTypeSection
+            value={chosenEntity}
+            choices={draft.entityTypes.length > 0 ? draft.entityTypes : [{ code: draft.defaultEntityType, name: draft.defaultEntityType }]}
+            setup={setup}
+            answers={answers}
+            canAnswer={editable}
+            disabled={busy || saved?.status === 'X'}
+            error={errorFor('entityType')}
+            onAnswers={setAnswers}
+            onPick={pickEntity}
+          />
 
-          {/*
-            ── 회사 기본정보 ──
-            ★ 2026-11-16 대표 지시 — 섹션 순서 회사 → 발기인(사원) → 자본 → 설립 → 사업목적, 행은 정한 그대로
-              (1행 국문 상호 · 위치 · 회사 형태 / 2행 서류에 쓰이는 상호 · 영문 상호 / 3행 본점). 칸 · 동작은 그대로.
-          */}
           <section className={styles.section}>
             <div className={styles.sectionHeader}>
               <h2>회사 기본정보</h2>
@@ -904,19 +1001,49 @@ export function IncorporationDetail({ draft, saved: initialSaved, picked = null,
             <div className={styles.sectionRule} />
             <div className={styles.formRows}>
             <div className={styles.formRow}>
-              {field('nameKo', true)}
-              {/* 위치 칸은 하나다 — 이름표만 회사 형태 낱말로(「주식회사」 위치 · 「유한회사」 위치, 결정 2026-11-02) */}
+              <div className={`${styles.field} ${setupStyles.span3}`}>
+                <span className={`${styles.label} ${setupStyles.labelRow}`}>
+                  <label htmlFor="incorp-name-ko">{DEF.nameKo?.label}</label> <span className={styles.req}>*</span>{' '}
+                  <GuideButton item="name" texts={setup.texts} />
+                  <span className={styles.labelNote}>({DEF.nameKo?.hint})</span>
+                </span>
+                <div className={setupStyles.withButton}>
+                  <input
+                    id="incorp-name-ko"
+                    className={`${styles.input}${errorFor('nameKo') ? ` ${styles.inputInvalid}` : ''}`}
+                    value={form.text.nameKo}
+                    disabled={disabled}
+                    onChange={(e) => setText('nameKo', e.target.value)}
+                  />
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    style={{ height: 38, flex: 'none' }}
+                    iconLeft={<Icon name="search" size={14} />}
+                    disabled={disabled}
+                    onClick={() => window.open(setup.irosUrl, '_blank', 'noopener,noreferrer')}
+                  >
+                    인터넷등기소 검색
+                  </Button>
+                </div>
+                {errorFor('nameKo') ? <span className={styles.fieldError}>{errorFor('nameKo')}</span> : null}
+              </div>
+              {/* 유형은 맨 위에서 고른다 — 여기는 앞/뒤 붙임만 */}
               <label className={styles.field}>
-                <span className={styles.label}>「{incorpEntityWord(entityType)}」 위치</span>
+                <span className={`${styles.label} ${setupStyles.labelRow}`}>「{incorpEntityWord(entityType)}」 위치</span>
                 <select
                   className={`${styles.select}${errorFor('companyTypePosition') ? ` ${styles.inputInvalid}` : ''}`}
                   value={form.companyTypePosition}
                   disabled={disabled}
-                  onChange={(e) => setForm((f) => ({ ...f, companyTypePosition: e.target.value }))}
+                  onChange={(e) => {
+                    setForm((f) => ({ ...f, companyTypePosition: e.target.value }));
+                    clearError('companyTypePosition');
+                  }}
                 >
                   {positions.map((p) => (
                     <option key={p.code} value={p.code}>
-                      {p.name}
+                      {p.name}에 붙임
                     </option>
                   ))}
                 </select>
@@ -924,49 +1051,28 @@ export function IncorporationDetail({ draft, saved: initialSaved, picked = null,
                   <span className={styles.fieldError}>{errorFor('companyTypePosition')}</span>
                 ) : null}
               </label>
-              <label className={styles.field}>
-                <span className={styles.label}>
-                  회사 형태 <span className={styles.req}>*</span>
-                </span>
-                {isNew ? (
-                  <select
-                    className={`${styles.select}${errorFor('entityType') ? ` ${styles.inputInvalid}` : ''}`}
-                    value={chosenEntity}
-                    disabled={disabled}
-                    onChange={(e) => setChosenEntity(e.target.value as IncorpEntityType)}
-                  >
-                    {(draft.entityTypes.length > 0 ? draft.entityTypes : [{ code: draft.defaultEntityType, name: draft.defaultEntityType }]).map((c) => (
-                      <option key={c.code} value={c.code}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <span className={styles.readValue}>{saved.entityTypeName}</span>
-                )}
-                {errorFor('entityType') ? (
-                  <span className={styles.fieldError}>{errorFor('entityType')}</span>
-                ) : isNew ? (
-                  <span className={styles.hint}>저장한 뒤에는 바꿀 수 없습니다</span>
-                ) : null}
-              </label>
             </div>
             <div className={styles.formRow}>
               <div className={`${styles.field} ${styles.span2}`}>
                 <span className={styles.label}>서류에 쓰이는 상호</span>
-                <span className={`${styles.readValue}${composed ? '' : ` ${styles.readEmpty}`}`}>{composed || '—'}</span>
+                <span className={`${styles.readValue}${composed && !locked ? '' : ` ${styles.readEmpty}`}`}>{(!locked && composed) || '—'}</span>
               </div>
               {field('nameEn', true)}
             </div>
             <div className={styles.formRow}>
               <div className={`${styles.field} ${styles.span4}`}>
-                <span className={styles.label}>
-                  {DEF.hq?.label} {DEF.hq?.required ? <span className={styles.req}>*</span> : null}
+                <span className={`${styles.label} ${setupStyles.labelRow}`}>
+                  {DEF.hq?.label} {DEF.hq?.required ? <span className={styles.req}>*</span> : null} <GuideButton item="hq" texts={setup.texts} />
                 </span>
                 <AddressInput
                   value={form.hq}
                   disabled={disabled}
-                  onChange={(hq) => setForm((f) => ({ ...f, hq }))}
+                  onChange={(hq) => {
+                    // 다른 건물을 찾으면 앞 주소의 상세(계약 호실 · 건물 이름)를 남기지 않는다
+                    const moved = form.hq.zipCode !== '' && hq.zipCode !== form.hq.zipCode;
+                    setForm((f) => ({ ...f, hq: moved ? { ...hq, addressDetail: '' } : hq }));
+                    clearError('hq');
+                  }}
                   onError={notify}
                 />
                 {errorFor('hq') ? <span className={styles.fieldError}>{errorFor('hq')}</span> : null}
@@ -982,9 +1088,11 @@ export function IncorporationDetail({ draft, saved: initialSaved, picked = null,
             isNew={isNew}
             terms={terms}
             isLtd={isLtd}
-            unitsIssued={toCount(form.text.unitsIssued)}
-            parValue={toCount(form.text.parValue)}
-            capitalAmount={toCount(form.text.capitalAmount)}
+            unitsLabel={unitsLabel}
+            setup={setup}
+            locked={locked}
+            agreed={agreed}
+            onConsent={consent}
             rowErrors={personErrors}
             listError={fieldErrors.persons}
             onSave={savePerson}
@@ -993,17 +1101,82 @@ export function IncorporationDetail({ draft, saved: initialSaved, picked = null,
 
           {/*
             ── 자본 · 주식 정보(유한회사는 자본 · 출자 정보) ──
-            ★ 1행 자본금 · 1주의 금액 · 발행할 주식의 총수 · 설립시 발행주식 총수(화면 이름표만, `SCREEN_LABELS`)(유한회사에 없는 칸은 비운다).
-              「사람별 합계」(표시만, 결정 2026-11-02)는 행을 정하지 않아 2행에 둔다.
+            ★ 1행 자본금 · 1주의 금액 · 발행할 주식의 총수 · 발행 주식 수(자동 계산). 유한회사에는 총수 칸이 없다.
+              2행은 발기인별 주식 수 · 지분율(표시만)과 합계가 다를 때의 경고다.
           */}
           <section className={styles.section}>
             <div className={styles.sectionHeader}>
-              <h2>{terms.capitalSection.replace('·', ' · ')} 정보</h2>
+              <div className={styles.sectionTitle}>
+                <h2>{terms.capitalSection.replace('·', ' · ')} 정보</h2>
+                <GuideButton item="capital" texts={setup.texts} isLtd={isLtd} />
+                <span className={styles.labelNote}>({setup.texts.NOTE_CASH})</span>
+              </div>
             </div>
             <div className={styles.sectionRule} />
             <div className={styles.formRows}>
-              <div className={styles.formRow}>{CAPITAL_FIELDS.map((n) => field(n as Exclude<InfoName, 'hq' | 'purposes'>))}</div>
-              <div className={styles.formRow}>{personsCapitalField}</div>
+              <div className={styles.formRow}>
+                {moneyField('capitalAmount', '자본금', null, form.text.capitalAmount)}
+                <label className={styles.field}>
+                  <span className={styles.label}>
+                    {parLabel} <span className={styles.req}>*</span>
+                  </span>
+                  <select
+                    className={`${styles.select} ${styles.tabular}${errorFor('parValue') ? ` ${styles.inputInvalid}` : ''}`}
+                    value={info.parValue ?? ''}
+                    disabled={disabled}
+                    onChange={(e) => setText('parValue', e.target.value)}
+                  >
+                    <option value="">고르세요</option>
+                    {parOptions.map((v) => (
+                      <option key={v} value={v}>
+                        {krw(v)}원
+                      </option>
+                    ))}
+                  </select>
+                  {limits.parValue ?? errorFor('parValue') ? <span className={styles.fieldError}>{limits.parValue ?? errorFor('parValue')}</span> : null}
+                </label>
+                {/* 비워 두면 발행 주식 수 × 배수가 따라간다. 유한회사에는 없는 칸이다 */}
+                {isLtd
+                  ? null
+                  : moneyField(
+                      'unitsAuthorized',
+                      '발행할 주식 총수',
+                      fillText(setup.texts.NOTE_AUTH, { 배수: String(setup.authTimes) }),
+                      authFocus ? form.text.unitsAuthorized : form.text.unitsAuthorized || showCount(info.unitsAuthorized),
+                    )}
+                <div className={styles.field}>
+                  <span className={styles.label}>
+                    {issuedLabel}
+                    <span className={setupStyles.auto}>자동 계산</span>
+                  </span>
+                  <span className={`${styles.readValue} ${styles.tabular}${issued === null ? ` ${styles.readEmpty}` : ''}`}>
+                    {issued === null ? '—' : `${krw(issued)}${terms.unitWord}`}
+                  </span>
+                </div>
+              </div>
+              {undivided ? <WarnLine>{setupText(setup, 'WARN_DIVIDE', entityType)}</WarnLine> : null}
+              <div className={styles.formRow}>
+                <div className={`${styles.field} ${styles.span4}`}>
+                  <span className={styles.label}>
+                    {terms.founder}별 {isLtd ? issuedLabel : '주식 수'}
+                    <span className={setupStyles.auto}>자동 계산</span>
+                  </span>
+                  <span className={`${styles.readValue} ${styles.tabular}`}>
+                    {founders.length === 0
+                      ? '—'
+                      : `${founders
+                          .map(
+                            (p) =>
+                              `${p.name || '(성명 없음)'} ${krw(p.unitsSubscribed)}${terms.unitWord}` +
+                              (issued ? ` (${sharePercent(p.unitsSubscribed, issued)}%)` : ''),
+                          )
+                          .join(' · ')} · 합계 ${krw(founderUnits)}${terms.unitWord}`}
+                  </span>
+                  {sumDiffers && issued !== null ? (
+                    <WarnLine>{fillText(setupText(setup, 'WARN_SUM', entityType), { 합계: krw(founderUnits), 발행: krw(issued) })}</WarnLine>
+                  ) : null}
+                </div>
+              </div>
             </div>
           </section>
 
@@ -1046,6 +1219,37 @@ export function IncorporationDetail({ draft, saved: initialSaved, picked = null,
           onConfirm={onConfirm}
         />
       ) : null}
+
+      <Dialog
+        open={switchTo !== null}
+        onClose={() => setSwitchTo(null)}
+        title="회사 유형 바꾸기"
+        description={switchTo === 'no' ? setup.texts.SWITCH_NO : setup.texts.SWITCH_ASK}
+        footer={
+          switchTo === 'no' ? (
+            <Button type="button" variant="primary" size="sm" onClick={() => setSwitchTo(null)}>
+              확인
+            </Button>
+          ) : (
+            <>
+              <Button
+                type="button"
+                variant="primary"
+                size="sm"
+                onClick={() => {
+                  if (switchTo !== null) setChosenEntity(switchTo);
+                  setSwitchTo(null);
+                }}
+              >
+                바꾸기
+              </Button>
+              <Button type="button" variant="ghost" size="sm" onClick={() => setSwitchTo(null)}>
+                취소
+              </Button>
+            </>
+          )
+        }
+      />
 
       {printing && saved ? (
         <IncorporationPrintDialog
@@ -1098,6 +1302,7 @@ function PurposesSection({
             {def.label} {def.required ? <span className={styles.req}>*</span> : null}
           </h2>
           <span className={styles.muted}>{lines}줄</span>
+          {def.hint ? <span className={styles.labelNote}>({def.hint})</span> : null}
         </div>
         {/* ★ 고른 문구를 끝에 줄로 덧붙인다(이미 있는 줄은 건너뜀). 카탈로그를 고치는 버튼은 두지 않는다. */}
         <Button
@@ -1114,7 +1319,6 @@ function PurposesSection({
       </div>
       <div className={styles.sectionRule} />
       <div className={styles.field}>
-        {def.hint ? <span className={styles.hint}>{def.hint}</span> : null}
         <textarea
           aria-label={def.label}
           className={`${styles.textarea}${error ? ` ${styles.inputInvalid}` : ''}`}
@@ -1152,7 +1356,7 @@ function PurposesSection({
 const blankDraft = (): PersonDraft => ({
   id: null,
   name: '',
-  isFounder: false,
+  isFounder: true,
   isDirector: false,
   isAuditor: false,
   isRepresentative: false,
@@ -1177,6 +1381,14 @@ const draftOf = (p: IncorpPersonView): PersonDraft => ({
   rrnMasked: p.rrnMasked,
 });
 
+/** 역할 체크 — 발기인을 풀면 임원 체크도 함께 풀린다(발기인이 아닌 임원은 받지 않는다). */
+const withRole = (p: PersonDraft, key: RoleKey, on: boolean): PersonDraft =>
+  key === 'isFounder' && !on
+    ? { ...p, isFounder: false, isDirector: false, isAuditor: false, isRepresentative: false }
+    : key === 'isDirector' && !on
+      ? { ...p, isDirector: false, isRepresentative: false } // 이사가 아니면 대표도 아니다
+      : { ...p, [key]: on };
+
 /**
  * 사람 표 + 입력 칸. 저장 · 삭제가 어디로 가는지는 부모가 정한다(임시 모드는 화면에서만, 저장된 건은
  * 바로 서버로). 법인변경의 임원 묶음과 같은 모양이다.
@@ -1187,9 +1399,11 @@ function PersonsSection({
   isNew,
   terms,
   isLtd,
-  unitsIssued,
-  parValue,
-  capitalAmount,
+  unitsLabel,
+  setup,
+  locked,
+  agreed,
+  onConsent,
   rowErrors,
   listError,
   onSave,
@@ -1200,13 +1414,15 @@ function PersonsSection({
   isNew: boolean;
   /** 회사 형태의 이름표(발기인 · 사원 …). */
   terms: IncorpTerms;
-  /** 유한회사 — 합은 「× 1좌의 금액 = 자본금」으로 보인다. */
   isLtd: boolean;
-  /** 설립 때 발행하는 주식의 총수(지금 입력) — 발기인 인수 합과 나란히 보여 준다. */
-  unitsIssued: number | null;
-  /** 1좌의 금액 · 자본금(지금 입력) — 유한회사 합 줄. */
-  parValue: number | null;
-  capitalAmount: number | null;
+  /** 수 칸의 이름 — 인수 주식 수 · 출자 좌수. */
+  unitsLabel: string;
+  setup: IncorpSetup;
+  /** 회사 유형을 고르기 전. */
+  locked: boolean;
+  /** 개인정보 동의 — 전에는 주민번호 · 주소 칸이 잠긴다. */
+  agreed: boolean;
+  onConsent: (on: boolean) => Promise<void>;
   /** 저장 · 검증이 돌려준 줄별 오류(보낸 순서 = 표의 순서). */
   rowErrors: Record<number, string[]>;
   listError?: string;
@@ -1219,11 +1435,37 @@ function PersonsSection({
   const [error, setError] = useState<string | null>(null);
 
   const rrnBad = draft !== null && draft.rrn.trim() !== '' && !isRrnShape(draft.rrn);
-  const founders = persons.filter((p) => p.isFounder);
-  const founderUnits = founders.reduce((s, p) => s + p.unitsSubscribed, 0);
+  // ── 입력 제한 — 서버와 같은 함수 · 같은 글 ──
+  const block = draft?.isFounder && !rrnBad ? incorpRrnBlock(draft.rrn.trim() || draft.rrnMasked, setup.adultAge) : null;
+  const rrnMessage = rrnBad
+    ? '주민등록번호는 숫자 13자리로 입력하세요'
+    : block === 'foreign'
+      ? setup.texts.ERR_FOREIGN
+      : block === 'minor'
+        ? setup.texts.ERR_MINOR
+        : null;
+  /** 사원 3명째를 넣으려 했다(유한회사만 글이 나온다). */
+  const [third, setThird] = useState(false);
+  const others = persons.filter((p) => p.id !== draft?.id);
+  const full = persons.filter((p) => p.isFounder).length >= setup.founderMax;
+  const othersFull = others.filter((p) => p.isFounder).length >= setup.founderMax;
+  /** 이사가 모두 한 명이면 그 이사가 대표다 — 고르지 않는다. */
+  const oneDirector = draft !== null && others.filter((p) => p.isDirector).length + (draft.isDirector ? 1 : 0) === 1;
+  const roleBlocked = (key: RoleKey) =>
+    draft !== null &&
+    // 예전 건의 「발기인이 아닌 임원」은 체크를 풀 수는 있게 둔다
+    ((!draft.isFounder && !draft[key] && (key !== 'isFounder' || (othersFull && !isLtd))) || (key === 'isRepresentative' && oneDirector));
+  const roleChecked = (key: RoleKey) => draft !== null && (key === 'isRepresentative' && oneDirector ? draft.isDirector : draft[key]);
 
   const save = async () => {
-    if (!draft || rrnBad) return;
+    if (!draft || rrnMessage) return;
+    if (draft.isFounder && othersFull) {
+      setThird(true);
+      // 주식회사는 [추가] 가 잠겨 있어 예전 건(3명 이상)을 고칠 때만 온다 — 까닭을 알린다
+      if (!isLtd) setError(`${terms.founder}은 ${setup.founderMax}명까지입니다. 넘는 사람을 먼저 삭제해 주세요.`);
+      return;
+    }
+    setThird(false);
     setBusy(true);
     setError(null);
     const failed = await onSave(draft);
@@ -1242,6 +1484,7 @@ function PersonsSection({
     const failed = await onRemove(id);
     setBusy(false);
     setConfirmDelete(null);
+    setThird(false);
     if (failed) {
       setError(failed);
       return;
@@ -1255,7 +1498,8 @@ function PersonsSection({
         <div className={styles.sectionTitle}>
           {/* ★ 2026-11-16 대표 지시 — 섹션 안 「사람」 낱말은 발기인(유한회사는 사원)으로 */}
           <h2>{terms.founder} 정보</h2>
-          <span className={styles.muted}>{persons.length}명</span>
+          <GuideButton item="people" texts={setup.texts} />
+          <span className={styles.labelNote}>({setupText(setup, 'NOTE_FOUNDER', isLtd ? INCORP_LTD_ENTITY_TYPE : INCORP_ENTITY_TYPE)})</span>
         </div>
         {editable ? (
           <Button
@@ -1263,8 +1507,15 @@ function PersonsSection({
             variant="ghost"
             size="sm"
             iconLeft={<Icon name="plus" size={16} />}
-            disabled={busy || (draft !== null && draft.id === null)}
+            // 유한회사는 막힌 모양만 — 눌러야 글이 나온다
+            disabled={busy || locked || (full && !isLtd) || (draft !== null && draft.id === null)}
+            aria-disabled={full || undefined}
+            style={full && isLtd && !locked ? { opacity: 0.45, cursor: 'not-allowed' } : undefined}
             onClick={() => {
+              if (full) {
+                setThird(true);
+                return;
+              }
               setError(null);
               setDraft(blankDraft());
             }}
@@ -1274,17 +1525,21 @@ function PersonsSection({
         ) : null}
       </div>
       <div className={styles.sectionRule} />
-      <p className={styles.sectionNote}>
-        {terms.founder} {founders.length}명 · {terms.units} 합 {founderUnits.toLocaleString('ko-KR')}{terms.unitWord}
-        {isLtd
-          ? parValue !== null
-            ? ` × 1좌의 금액 ${parValue.toLocaleString('ko-KR')}원 = ${(founderUnits * parValue).toLocaleString('ko-KR')}원${capitalAmount !== null ? ` / 자본금 ${capitalAmount.toLocaleString('ko-KR')}원` : ''}`
-            : ''
-          : unitsIssued !== null
-            ? ` / 설립 때 발행하는 주식의 총수 ${unitsIssued.toLocaleString('ko-KR')}주`
-            : ''}
-        {isNew ? ` · ${terms.founder}은 위의 [저장] 을 누를 때 건과 함께 저장됩니다.` : ''}
-      </p>
+
+      <div className={`${setupStyles.consent}${agreed ? ` ${setupStyles.consentOn}` : ''}`}>
+        <p className={setupStyles.consentText}>{setup.texts.CONSENT}</p>
+        <Icon name={agreed ? 'shield-check' : 'lock'} size={16} />
+        <label className={styles.checkItem}>
+          {/* 저장된 건의 동의는 남긴 기록이라 풀지 않는다 */}
+          <input
+            type="checkbox"
+            checked={agreed}
+            disabled={busy || locked || !editable || (!isNew && agreed)}
+            onChange={(e) => void onConsent(e.target.checked)}
+          />
+          {setup.texts.CONSENT_BTN}
+        </label>
+      </div>
 
       {error || listError ? (
         <div className={`${styles.banner} ${styles.bannerError}`} role="alert" style={{ marginBottom: 16 }}>
@@ -1299,7 +1554,7 @@ function PersonsSection({
         <TableHead className={styles.oHead}>
           <span>성명</span>
           <span>역할</span>
-          <span>{terms.units}</span>
+          <span>{unitsLabel}</span>
           <span>취임일</span>
           <span>주민등록번호</span>
           <span>주소</span>
@@ -1398,7 +1653,7 @@ function PersonsSection({
               />
             </label>
             <label className={styles.field}>
-              <span className={styles.label}>{terms.units}</span>
+              <span className={styles.label}>{unitsLabel}</span>
               <input
                 className={`${styles.input} ${styles.tabular} ${styles.numInput}`}
                 value={draft.units}
@@ -1406,9 +1661,6 @@ function PersonsSection({
                 inputMode="numeric"
                 onChange={(e) => setDraft({ ...draft, units: formatMoneyInput(e.currentTarget) })}
               />
-              <span className={styles.hint}>
-                {isLtd ? '사원 출자좌수 합 × 1좌의 금액이 자본금과 같아야 합니다' : '발기인의 합이 설립 때 발행하는 주식의 총수와 같아야 합니다'}
-              </span>
             </label>
             <label className={styles.field}>
               <span className={styles.label}>취임일</span>
@@ -1423,19 +1675,16 @@ function PersonsSection({
             <label className={styles.field}>
               <span className={styles.label}>주민등록번호</span>
               <input
-                className={`${styles.input} ${styles.tabular}${rrnBad ? ` ${styles.inputInvalid}` : ''}`}
+                className={`${styles.input} ${styles.tabular}${rrnMessage ? ` ${styles.inputInvalid}` : ''}`}
+                aria-invalid={rrnMessage ? true : undefined}
                 value={draft.rrn}
-                disabled={busy}
+                disabled={busy || !agreed}
                 inputMode="numeric"
                 autoComplete="off"
-                placeholder={draft.rrnMasked ? `${draft.rrnMasked} — 바꿀 때만 입력` : '숫자 13자리'}
+                placeholder={!agreed ? '동의한 뒤 입력' : draft.rrnMasked ? `${draft.rrnMasked} — 바꿀 때만 입력` : '숫자 13자리'}
                 onChange={(e) => setDraft({ ...draft, rrn: maskInput(e.currentTarget, 'rrn') })}
               />
-              {rrnBad ? (
-                <span className={styles.fieldError}>주민등록번호는 숫자 13자리로 입력하세요</span>
-              ) : draft.rrnMasked ? (
-                <span className={styles.hint}>비워 두면 저장된 번호를 그대로 둡니다</span>
-              ) : null}
+              {rrnMessage ? <span className={styles.fieldError}>{rrnMessage}</span> : null}
             </label>
           </div>
           <div className={styles.formRow}>
@@ -1445,12 +1694,16 @@ function PersonsSection({
               </span>
               <div className={styles.checkRow}>
                 {rolesFor(terms).map(([key, label]) => (
-                  <label key={key} className={styles.checkItem}>
+                  <label
+                    key={key}
+                    className={styles.checkItem}
+                    style={roleBlocked(key) ? { opacity: 0.45, cursor: 'not-allowed' } : undefined}
+                  >
                     <input
                       type="checkbox"
-                      checked={draft[key]}
-                      disabled={busy}
-                      onChange={(e) => setDraft({ ...draft, [key]: e.target.checked })}
+                      checked={roleChecked(key)}
+                      disabled={busy || roleBlocked(key)}
+                      onChange={(e) => setDraft(withRole(draft, key, e.target.checked))}
                     />
                     {label}
                   </label>
@@ -1463,7 +1716,7 @@ function PersonsSection({
               <span className={styles.label}>주소</span>
               <AddressInput
                 value={draft.address}
-                disabled={busy}
+                disabled={busy || !agreed}
                 onChange={(address) => setDraft({ ...draft, address })}
                 onError={setError}
               />
@@ -1479,7 +1732,7 @@ function PersonsSection({
               variant="primary"
               size="sm"
               iconLeft={<Icon name="save" size={16} />}
-              disabled={busy || rrnBad}
+              disabled={busy || rrnMessage !== null}
               onClick={() => void save()}
             >
               {isNew ? (draft.id ? '목록에 반영' : '목록에 추가') : draft.id ? `${terms.founder} 저장` : `${terms.founder} 추가`}
@@ -1487,6 +1740,7 @@ function PersonsSection({
           </div>
         </div>
       ) : null}
+      {third && isLtd ? <WarnLine gap>{setup.texts.ERR_THIRD_A}</WarnLine> : null}
     </section>
   );
 }

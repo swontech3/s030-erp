@@ -14,3 +14,5 @@ export {
   Table, TableHead, TableRow, TableEmpty, tableCell,
   type TableProps, type TableHeadProps, type TableRowProps,
 } from './Table';
+/* ★ 2026-12-05 여러 개 고르기 선택 상자(대표 지시). 쓰는 법 = MultiSelect.tsx 머리 주석 */
+export { MultiSelect, type MultiSelectProps, type MultiSelectOption } from './MultiSelect';

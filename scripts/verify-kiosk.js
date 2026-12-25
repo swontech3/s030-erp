@@ -10,6 +10,8 @@
  * 알 수 없다 — 화면이 안 그릴 뿐 응답에는 있을 수 있기 때문이다.
  *
  * ★ 같이 보는 것: 공개 설정이 옆 라우트로 새지 않았는가(인증 라우트는 여전히 401).
+ * ★ 052(2026-12-19 erp-kiosk-device) 뒤 — 회의실은 주소(`?room=`)가 아니라 **등록 기기 출입증**으로 찾는다.
+ *   시험 기기 행을 넣고(출입증은 시험이 지어낸 값 · 해시만 저장 · 찍지 않음) 머리로 넘긴다. 052 적용 뒤에 돌린다.
  * ★ 검증용 데이터는 새로 만들어 쓰고 지운다. 사용자가 띄운 서버는 건드리지 않는다 —
  *   `verify-booking.js` 와 같은 방식으로 세션 훅째 Fastify 를 따로 세운다.
  *
@@ -24,6 +26,8 @@ import { registerSessionHook } from '../packages/api/src/session/hook.ts';
 import { registerKioskRoutes } from '../packages/api/src/routes/kiosk.ts';
 import { registerBookingRoutes } from '../packages/api/src/routes/booking.ts';
 import { closePool } from '../packages/api/src/db/pool.ts';
+import { createHash, randomBytes } from 'node:crypto';
+import { KIOSK_TOKEN_HEADER } from '../packages/shared/src/domain/kiosk-device.ts';
 
 const readEnv = (p) =>
   Object.fromEntries(
@@ -124,6 +128,20 @@ const ymd = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDat
     await makeRoom(ROOM, `${TAG} 현황판실`, '09:00', '22:00');
     await makeRoom(OTHER, `${TAG} 옆방`, '09:00', '22:00');
 
+    /* ── 시험 기기 — 회의실마다 하나. 출입증은 지어낸 값이고 DB 에는 해시만 넣는다 ── */
+    const TOKEN_ROOM = randomBytes(32).toString('base64url');
+    const TOKEN_OTHER = randomBytes(32).toString('base64url');
+    const sha = (s) => createHash('sha256').update(s).digest('hex');
+    const device = (id, facility, token) =>
+      c.query(
+        `INSERT INTO public.tb_s080_kiosk_devices (device_id, facility_id, device_name, token_hash, created_by)
+         VALUES ($1, $2, $3, $4, 'verify')`,
+        [id, facility, `${TAG} 기기`, sha(token)],
+      );
+    await device(`${TAG}-d1`, ROOM, TOKEN_ROOM);
+    await device(`${TAG}-d2`, OTHER, TOKEN_OTHER);
+    const as = (token) => ({ [KIOSK_TOKEN_HEADER]: token });
+
     const today = ymd(new Date());
     const book = (id, facility, s, e, status = 'confirmed', title = SECRET_TITLE) =>
       c.query(
@@ -144,8 +162,8 @@ const ymd = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDat
     /* ═══ 1. 로그인 없이 열린다 ══════════════════════════════════════════ */
     console.log('\n1. 인증 — 세션 없이 열리고, 옆 라우트는 그대로 잠겨 있다');
 
-    const board = await app.inject({ method: 'GET', url: `/kiosk/board?room=${ROOM}` });
-    check('★★★ 세션 없이 200 (config.public)', board.statusCode === 200, `${board.statusCode} ${board.body.slice(0, 120)}`);
+    const board = await app.inject({ method: 'GET', url: '/kiosk/board', headers: as(TOKEN_ROOM) });
+    check('★★★ 세션 없이 출입증으로 200 (config.public)', board.statusCode === 200, `${board.statusCode} ${board.body.slice(0, 120)}`);
 
     const locked = await app.inject({ method: 'GET', url: '/facilities' });
     check(
@@ -200,24 +218,25 @@ const ymd = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDat
     check('★★ 취소된 예약은 자리를 잡지 않는다 (20:00 이 없다)', !raw.includes('20:00'), JSON.stringify(body.busy));
     check('★★ 옆 회의실 예약이 섞이지 않는다 (14:00 이 없다)', !raw.includes('14:00'), JSON.stringify(body.busy));
 
-    const otherBoard = json(await app.inject({ method: 'GET', url: `/kiosk/board?room=${OTHER}` }));
-    check('옆 회의실을 물으면 옆 회의실 것만 온다', otherBoard.busy?.length === 1 && otherBoard.busy[0].startTime === '14:00', JSON.stringify(otherBoard.busy));
+    const otherBoard = json(await app.inject({ method: 'GET', url: '/kiosk/board', headers: as(TOKEN_OTHER) }));
+    check('옆 회의실 기기는 옆 회의실 것만 받는다', otherBoard.busy?.length === 1 && otherBoard.busy[0].startTime === '14:00', JSON.stringify(otherBoard.busy));
 
     /* ═══ 4. 잘못된 주소 ════════════════════════════════════════════════ */
-    console.log('\n4. 잘못된 주소 — 설치 실수를 구분해 준다');
+    console.log('\n4. ★ 등록 기기만 — 출입증 없이는 열리지 않는다');
 
-    const noRoom = await app.inject({ method: 'GET', url: '/kiosk/board' });
-    check('회의실이 없으면 400', noRoom.statusCode === 400, String(noRoom.statusCode));
+    const noToken = await app.inject({ method: 'GET', url: '/kiosk/board' });
+    check('★★ 출입증이 없으면 401', noToken.statusCode === 401, String(noToken.statusCode));
 
-    const ghost = await app.inject({ method: 'GET', url: '/kiosk/board?room=없는방' });
-    check('없는 회의실은 404', ghost.statusCode === 404, String(ghost.statusCode));
-    check('★ 404 가 식별자를 되뇌지 않는다', !ghost.body.includes('없는방'), ghost.body.slice(0, 120));
+    const ghost = await app.inject({ method: 'GET', url: '/kiosk/board', headers: as(randomBytes(32).toString('base64url')) });
+    check('★★ 모르는(해제된) 출입증은 401', ghost.statusCode === 401, String(ghost.statusCode));
+    const byRoom = await app.inject({ method: 'GET', url: `/kiosk/board?room=${ROOM}` });
+    check('★★ ?room= 으로는 열리지 않는다(401)', byRoom.statusCode === 401, String(byRoom.statusCode));
 
     /* ═══ 5. 예약 불가 방도 보인다 ══════════════════════════════════════ */
     console.log('\n5. 예약을 못 받는 방 — 그래도 오늘 일정은 보여 준다');
 
     await c.query(`UPDATE public.tb_s080_facilities SET is_reservable = false WHERE facility_id = $1`, [ROOM]);
-    const off = await app.inject({ method: 'GET', url: `/kiosk/board?room=${ROOM}` });
+    const off = await app.inject({ method: 'GET', url: '/kiosk/board', headers: as(TOKEN_ROOM) });
     check(
       '★ `is_reservable=false` 여도 현황판은 열린다 — 벽에 걸린 화면은 일정을 보여 줘야 한다',
       off.statusCode === 200 && json(off).busy.length === 2,
@@ -225,11 +244,12 @@ const ymd = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDat
     );
 
     await c.query(`UPDATE public.tb_s080_facilities SET status = 'inactive' WHERE facility_id = $1`, [ROOM]);
-    const dead = await app.inject({ method: 'GET', url: `/kiosk/board?room=${ROOM}` });
+    const dead = await app.inject({ method: 'GET', url: '/kiosk/board', headers: as(TOKEN_ROOM) });
     check('★ 내려둔 회의실(status≠active)은 404', dead.statusCode === 404, String(dead.statusCode));
   } finally {
     console.log('\n정리');
     const del = await c.query(`DELETE FROM public.tb_s080_reservations WHERE title LIKE $1`, [`${TAG}%`]);
+    await c.query(`DELETE FROM public.tb_s080_kiosk_devices WHERE device_id LIKE $1`, [`${TAG}%`]).catch(() => {});
     await c.query(`DELETE FROM public.tb_s080_facilities WHERE facility_id LIKE $1`, [`${TAG}%`]);
     const left = (await c.query(
       `SELECT count(*)::int n FROM public.tb_s080_facilities WHERE facility_id LIKE $1`, [`${TAG}%`],

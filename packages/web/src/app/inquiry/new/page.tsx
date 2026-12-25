@@ -14,7 +14,7 @@ export const metadata = { title: '문의하기 — SwonBiz' };
 
 export default function InquiryNewPage() {
   return (
-    <PublicShell>
+    <PublicShell wide>
       {/*
         ★ `useSearchParams` 를 쓰는 클라이언트 컴포넌트라 경계가 필요하다 —
           랜딩이 `?type=` 으로 문의 유형을 골라 보낸다(2026-10-01). 목록(`/inquiry`)과

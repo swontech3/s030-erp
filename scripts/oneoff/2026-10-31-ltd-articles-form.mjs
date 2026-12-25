@@ -27,7 +27,10 @@ import pg from 'pg';
 import { parseDefinition, definitionTokens } from '../../packages/shared/src/domain/form-template.ts';
 import { INCORP_PRINT_FIELDS, buildIncorpCasePrintValues } from '../../packages/shared/src/domain/incorporation-print.ts';
 import { buildIncorporationSnapshot, parseIncorpInfo } from '../../packages/shared/src/domain/incorporation-detail.ts';
-import { INCORP_LTD_MEMBER_MAX, INCORP_PURPOSE_MAX } from '../../packages/shared/src/domain/incorporation.ts';
+import { INCORP_PURPOSE_MAX } from '../../packages/shared/src/domain/incorporation.ts';
+
+/** 이 양식의 사원 자리 수 — 앱의 한도는 공통 코드로 옮겼다(2026-12-23, `LAW_EST_ST`/`FOUNDER_MAX`). */
+const INCORP_LTD_MEMBER_MAX = 2;
 
 const envPath = process.argv[2];
 const APPLY = process.argv.includes('--apply');

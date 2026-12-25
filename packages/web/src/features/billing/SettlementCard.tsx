@@ -11,7 +11,7 @@
  * ★★★ [정산 처리] 는 세 곳에 쓴다 — 한 트랜잭션이다 (023 · 024)
  * =============================================================================
  *   · 청구서    이용료 차액만 수납으로 — 청구서마다 남은 금액만큼(과납이면 환불)
- *   · 정산 원장  실제로 주고받은 금액 · 처리일 · 방법 · 비고 · 환불 계좌
+ *   · 정산 원장  실제로 주고받은 금액(= 순정산금) · 지급일 · 비고 (창에서 받는 것은 지급일 · 비고뿐 — 2026-12-12)
  *   · 예치금 장부 반환 · 차감(받을 돈을 예치금으로 메운 만큼)
  *
  * ★ 「순정산금」이라고 쓰지 않는다 — 부호를 해석해야 방향이 읽힌다. 「환불할 금액」 ·
@@ -20,21 +20,20 @@
  *   탭)은 가린다.
  */
 import { useState } from 'react';
-import { settlementDirection } from '@swonbiz/shared/domain/settlement-view';
-import { usedPeriodLabel } from '@swonbiz/shared/domain/usage-period';
-import { Button, Dialog, Icon } from '@/components/ds';
+import { settlementBreakdown, settlementDirection } from '@swonbiz/shared/domain/settlement-view';
+import { usageChargeBreakdown, usageChargeText, usedPeriodLabel } from '@swonbiz/shared/domain/usage-period';
+import { Button, Dialog, Icon, Table, TableHead, TableRow } from '@/components/ds';
 import cf from '@/features/contracts/contract-form.module.css';
 import styles from './billing.module.css';
+import sd from './settle-dialog.module.css';
 import {
   PAY_METHOD_LABEL,
   dotDate,
-  formatMoneyInput,
   localTodayIso,
-  parseMoneyInput,
   won,
   type Settlement,
 } from './billing-model';
-import { CLAWBACK_BASIS, FREE_CLAWBACK_BASIS, SettlementDocument } from './SettlementDocument';
+import { CLAWBACK_BASIS, SettlementDocument } from './SettlementDocument';
 
 export function SettlementCard({ s, onProcessed }: { s: Settlement; onProcessed: (message: string) => void }) {
   const [open, setOpen] = useState(false);
@@ -47,8 +46,7 @@ export function SettlementCard({ s, onProcessed }: { s: Settlement; onProcessed:
     { key: '이용료 차액', value: s.rentNet, note: '받은 이용료 − 실제 이용료 · 청구서에 들어가는 몫' },
     { key: '예치금 반환', value: s.depositReturn },
     { key: '할인 환수', value: s.discountClawback, note: `근거: ${CLAWBACK_BASIS}` },
-    // ★ 무상 환수만 근거가 다르다 — 조항이 없어 특기사항의 자동 줄을 가리킨다.
-    { key: '무상 환수', value: s.freeClawback, note: `근거: ${FREE_CLAWBACK_BASIS}` },
+    // ★ 2026-12-13 디자인 — 「무상 환수」 칸은 보이지 않는다(언제나 0원). 값 · 상수 · 계산은 그대로
   ];
 
   return (
@@ -75,9 +73,10 @@ export function SettlementCard({ s, onProcessed }: { s: Settlement; onProcessed:
         </span>
       </div>
 
-      <div className={styles.settleGrid}>
-        {cells.map((c) => (
-          <div key={c.key} className={styles.settleCell} title={c.note}>
+      {/* ★ 2026-12-13 디자인 — 5칸: 첫 줄 3칸 · 둘째 줄 2칸을 반씩 넓게(빈 자리 없음) */}
+      <div className={`${styles.settleGrid} ${sd.settleGrid5}`}>
+        {cells.map((c, i) => (
+          <div key={c.key} className={`${styles.settleCell} ${i < 3 ? sd.settleCellThird : sd.settleCellHalf}`} title={c.note}>
             <div className={styles.factKey}>{c.key}</div>
             <div className={styles.factValue}>{won(c.value)}</div>
           </div>
@@ -87,7 +86,7 @@ export function SettlementCard({ s, onProcessed }: { s: Settlement; onProcessed:
       <div className={styles.settleNet}>
         <div>
           <div className={styles.factKey}>
-            = 예치금 반환 + 이용료 차액 − 할인 환수 − 무상 환수
+            = 예치금 반환 + 이용료 차액 − 할인 환수
             {/*
               ★★ 절사를 적어야 식이 맞는다. 순정산금만 10원 단위로 버리면 위 네 칸의 합과
                  아래 금액이 달라 보이고, 운영자는 어느 쪽이 틀렸는지 모른다.
@@ -186,28 +185,36 @@ export function RefundAccountFields({
 export function SettleDialog({ s, onClose, onDone }: { s: Settlement; onClose: () => void; onDone: (m: string) => void }) {
   const dir = settlementDirection(s.netAmount);
   const [processedOn, setProcessedOn] = useState(localTodayIso());
-  const [amount, setAmount] = useState(formatMoneyInput(String(dir.amount)));
-  const [payMethod, setPayMethod] = useState('B');
   const [memo, setMemo] = useState('');
-  const [account, setAccount] = useState({ bank: '', account: '', holder: '' });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const amountLabel =
-    dir.kind === 'refund' ? '실제 돌려준 금액' : dir.kind === 'charge' ? '실제 받은 금액' : '실제 주고받은 금액';
+  /*
+   * ★ 계산 내역 — 정산서와 같은 항목 · 같은 함수(`settlementBreakdown` · `usageChargeText`).
+   *   줄의 합 = 마지막 줄 금액 = 원장의 `netAmount` 다.
+   */
+  // ★ 2026-12-13 디자인 — 「무상 환수」 줄은 보이지 않는다(언제나 0원). 계산 · 합계는 그대로
+  const rows = settlementBreakdown(s).filter((row) => row.key !== '무상 환수');
+  const usageText = usageChargeText(
+    usageChargeBreakdown({
+      startDate: s.startDate,
+      terminateDate: s.terminateDate,
+      monthlyTotal: s.monthlyTotal,
+      usageCharge: s.usageCharge,
+    }),
+  );
+  const rowNote: Partial<Record<(typeof rows)[number]['key'], string>> = {
+    '실제 이용료': usageText,
+    절사: '10원 미만 버림',
+  };
+  /** 계산 내역 마지막 줄 금액 — 환불액 칸도 이 글자 그대로 보인다. */
+  const netText = dir.kind === 'none' ? '₩0' : won(dir.amount);
+  /** 날짜 칸 이름 — 받을 돈이면 「납부일」, 환불 · 0원이면 「지급일」(보이는 이름만 · 저장 값은 같은 paidOn — 2026-12-12 디자인) */
+  const dateLabel = dir.kind === 'charge' ? '납부일' : '지급일';
 
   const submit = async () => {
-    const value = parseMoneyInput(amount === '' ? '0' : amount);
-    if (value === null || value < 0) {
-      setError('금액은 0 이상으로 적어 주세요 — 환불인지 받은 것인지는 정산 결과가 정합니다');
-      return;
-    }
     if (!processedOn) {
-      setError('처리일을 입력해 주세요');
-      return;
-    }
-    if (dir.kind === 'refund' && (!account.bank.trim() || !account.account.trim() || !account.holder.trim())) {
-      setError('환불 계좌(은행 · 계좌번호 · 예금주)를 입력해 주세요');
+      setError(`${dateLabel}을 입력해 주세요`);
       return;
     }
     setBusy(true);
@@ -216,15 +223,16 @@ export function SettleDialog({ s, onClose, onDone }: { s: Settlement; onClose: (
       const res = await fetch(`/api/contracts/${s.contractId}/settlement/process`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        // ★ 원장의 부호는 순정산금과 같다 — 양수 환불 / 음수 받음.
+        /*
+         * ★ 금액은 원장의 순정산금 그대로(양수 환불 / 음수 받음) — 창에서 고치지 않는다.
+         * ★ 지급 방법 · 환불 계좌는 창에서 뺐다(2026-12-12) — 계좌 등은 비고에 적는다.
+         *   API · 저장 칸은 그대로라 방법은 기본값 B(계좌이체)로 남는다.
+         */
         body: JSON.stringify({
           paidOn: processedOn,
-          amount: dir.kind === 'charge' ? -value : value,
-          payMethod,
+          amount: s.netAmount,
+          payMethod: 'B',
           memo: memo.trim() || null,
-          ...(dir.kind === 'refund'
-            ? { refundBank: account.bank.trim(), refundAccount: account.account.trim(), refundHolder: account.holder.trim() }
-            : {}),
         }),
       });
       const body = (await res.json().catch(() => ({}))) as { message?: string };
@@ -263,58 +271,67 @@ export function SettleDialog({ s, onClose, onDone }: { s: Settlement; onClose: (
       }
     >
       <div className={styles.dialogStack}>
-      <p className={styles.note}>
-        {s.rentNet === 0 ? (
-          <>이용료 차액이 없어 청구서는 바뀌지 않습니다.</>
-        ) : (
-          <>
-            이용료 차액 <b>{won(Math.abs(s.rentNet))}</b>을 청구서마다 남은 금액만큼{' '}
-            {s.rentNet > 0 ? '환불(음수 수납)' : '수납'}으로 넣습니다. 처리 후 청구서는 전부 납부완료가 됩니다.
-          </>
-        )}
-        <br />
-        예치금은 장부에 반환·차감으로 남기고, 환수는 정산 원장에만 기록합니다.
-      </p>
-      <div className={styles.formGrid}>
-        <label className={cf.field}>
-          <span className={cf.label}>처리일</span>
-          <input type="date" className={cf.input} value={processedOn} onChange={(e) => setProcessedOn(e.target.value)} />
-        </label>
-        <label className={cf.field}>
-          <span className={cf.label}>{amountLabel}</span>
-          <input
-            className={`${cf.input} ${cf.inputMoney}`}
-            inputMode="numeric"
-            value={amount}
-            onChange={(e) => setAmount(formatMoneyInput(e.target.value.replace('-', '')))}
-          />
-        </label>
-        {/* ★ 환불일 때만 — 돌려줄 곳을 모르는 환불은 처리된 것이 아니다(서버도 400 으로 막는다). */}
-        {dir.kind === 'refund' ? <RefundAccountFields value={account} onChange={setAccount} /> : null}
-        <div className={cf.field}>
-          <span className={cf.label}>방법</span>
-          <div className={styles.segment}>
-            {(['B', 'C'] as const).map((code) => (
-              <button
-                key={code}
-                type="button"
-                className={`${styles.segBtn}${payMethod === code ? ` ${styles.segOn}` : ''}`}
-                onClick={() => setPayMethod(code)}
-              >
-                {PAY_METHOD_LABEL[code]}
-              </button>
+        {/*
+          ★ 2026-12-12 디자인 — 계산 내역 표(정산서 항목 그대로, 0 인 줄은 뺌).
+            · 표는 창 안쪽 폭을 다 쓴다 · 항목 칸은 괄호 설명이 길면 줄을 바꾼다 · 금액 칸은 한 줄 · 오른쪽
+            · 마지막 줄 = 굵게 + 위 구분선 1px(다른 색 없음) · 음수는 won() 의 「−₩」(색 없음)
+        */}
+        <div className={`${styles.miniTable} ${sd.breakdown}`} data-settle-breakdown="1">
+          <Table cols="minmax(0, 1fr) auto" dense>
+            <TableHead className={styles.miniGrid}>
+              <span>항목</span>
+              <span className={styles.right}>금액</span>
+            </TableHead>
+            {rows.map((row) => (
+              <TableRow key={row.key} className={styles.miniGrid}>
+                <span className={sd.item}>
+                  {row.key}
+                  {rowNote[row.key] ? <span className={styles.muted}> ({rowNote[row.key]})</span> : null}
+                </span>
+                <span className={`${styles.right} ${styles.mono} ${sd.amount}`}>{won(row.amount)}</span>
+              </TableRow>
             ))}
-          </div>
+            <TableRow className={`${styles.miniGrid} ${sd.total}`}>
+              <span className={`${sd.item} ${styles.strong}`}>{dir.label}</span>
+              <span className={`${styles.right} ${styles.mono} ${sd.amount} ${styles.strong}`} data-settle-net="1">
+                {netText}
+              </span>
+            </TableRow>
+          </Table>
         </div>
-        <textarea
-          className={cf.textarea}
-          rows={2}
-          placeholder="비고 (선택)"
-          value={memo}
-          onChange={(e) => setMemo(e.target.value)}
-        />
-        {error ? <p className={styles.formError}>{error}</p> : null}
-      </div>
+        <div className={styles.formGrid}>
+          {/* ★ 한 줄 두 칸 [지급일][환불액] — 환불액은 보기만(계산 내역 마지막 줄과 같은 값) */}
+          <div className={sd.pair}>
+            <label className={cf.field}>
+              <span className={cf.label}>
+                {dateLabel} <span className={cf.req}>*</span>
+              </span>
+              <input type="date" className={cf.input} value={processedOn} onChange={(e) => setProcessedOn(e.target.value)} />
+            </label>
+            <label className={cf.field}>
+              {/* ★ 대표 정함(2026-12-12) — 받을 돈이면 칸 이름도 마지막 줄 이름 「추가로 받을 금액」 */}
+              <span className={cf.label}>{dir.kind === 'charge' ? dir.label : '환불액'}</span>
+              <input
+                className={`${cf.input} ${cf.inputMoney}`}
+                value={netText}
+                readOnly
+                tabIndex={-1}
+                data-settle-refund="1"
+              />
+            </label>
+          </div>
+          <label className={cf.field}>
+            <span className={cf.label}>비고</span>
+            <textarea
+              className={cf.textarea}
+              rows={2}
+              placeholder="환불 계좌 · 지급 방법 등"
+              value={memo}
+              onChange={(e) => setMemo(e.target.value)}
+            />
+          </label>
+          {error ? <p className={styles.formError}>{error}</p> : null}
+        </div>
       </div>
     </Dialog>
   );

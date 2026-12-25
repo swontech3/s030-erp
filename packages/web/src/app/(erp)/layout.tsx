@@ -14,7 +14,7 @@
 import { redirect } from 'next/navigation';
 import { cookies } from 'next/headers';
 import { AppShell } from '@/components/patterns/AppShell';
-import { getMe, getBbiyongPending } from '@/lib/session';
+import { getMe, getBbiyongPending, loginHref } from '@/lib/session';
 import { isInApp } from '@/lib/appClient';
 import { buildNavItems, SIDEBAR_COOKIE } from '@/lib/sidebar';
 
@@ -22,7 +22,7 @@ export default async function ErpLayout({ children }: { children: React.ReactNod
   const me = await getMe();
 
   // 쿠키는 있는데 세션이 죽은 경우(만료·폐기). proxy.ts 는 쿠키 존재만 보므로 여기서 걸린다.
-  if (!me) redirect('/login');
+  if (!me) redirect(await loginHref());
 
   // 접근 가능 화면이 0건이면 셸을 그릴 것이 없다 — 안내 화면으로 보낸다(AUTH-13).
   if (me.screens.length === 0) redirect('/no-access');

@@ -19,6 +19,7 @@ const REQ: BbiyongOrgRequest = {
   orgName: '한성무역',
   orgCode: 'Z01',
   memberName: '김대표',
+  ceoName: '김대표',
   hpNo: '01012345678',
   email: 'ceo@hanseong.co.kr',
   countryCode: 'KR',
@@ -56,7 +57,7 @@ const OK = { result: 'success', status: 200, massage: null, data: { orgId: 1234,
 
 describe('parseCreateOrg — ① 성공 게이트', () => {
   it('★ 셋 다 맞으면 created', () => {
-    expect(parseCreateOrg(OK, 'Z01')).toEqual({ kind: 'created', orgId: 1234, orgCode: 'Z01', memberId: 851 });
+    expect(parseCreateOrg(OK, 'Z01')).toEqual({ kind: 'created', orgId: 1234, orgCode: 'Z01', memberId: 851, acceptPending: false });
   });
 
   it('★★ result 가 fail 이면 성공이 아니다 — HTTP 200 이어도', () => {
@@ -86,7 +87,33 @@ describe('parseCreateOrg — ① 성공 게이트', () => {
       // ★★ 대표 회원번호가 없으면 `null` 이다 — **거정로 바꾸지 않는다.**
       //   회사는 이미 만들어졌고, 거지로 돌리면 다시 시도가 다은 코드로 회사를 하나 더 만들다.
       memberId: null,
+      acceptPending: false,
     });
+  });
+});
+
+describe('parseCreateOrg — 수락 대기 data.acceptPending (2026-12-06)', () => {
+  const withData = (extra: Record<string, unknown>) => ({ ...OK, data: { ...OK.data, ...extra } });
+  it('★ 참이면 acceptPending: true', () => {
+    const out = parseCreateOrg(withData({ acceptPending: true }), 'Z01');
+    expect(out).toEqual({ kind: 'created', orgId: 1234, orgCode: 'Z01', memberId: 851, acceptPending: true });
+  });
+  it('거짓이면 false', () => {
+    const out = parseCreateOrg(withData({ acceptPending: false }), 'Z01');
+    expect(out.kind === 'created' && out.acceptPending).toBe(false);
+  });
+  it('칸이 없으면 false — 아무것도 안 한다', () => {
+    const out = parseCreateOrg(OK, 'Z01');
+    expect(out.kind).toBe('created');
+    expect(out.kind === 'created' && out.acceptPending).toBe(false);
+  });
+  it('참(true)이 아닌 값(문자열 등)은 false', () => {
+    const out = parseCreateOrg(withData({ acceptPending: 'true' }), 'Z01');
+    expect(out.kind === 'created' && out.acceptPending).toBe(false);
+  });
+  it('★ 거부(400)는 그대로 rejected — acceptPending 이 있어도', () => {
+    const out = parseCreateOrg({ result: 'fail', status: 400, massage: '거부', data: { acceptPending: true } }, 'Z01');
+    expect(out.kind).toBe('rejected');
   });
 });
 
@@ -160,6 +187,15 @@ describe('HttpBbiyongOrg — ④ 보내는 것', () => {
     const headers = calls[0]!.init.headers as Record<string, string>;
     expect(headers.authorization).toBe('Bearer tok-abc');
     expect(headers['content-type']).toBe('application/json');
+  });
+
+  it('★ 2026-12-05 대표자명을 대표자(ceoName) · 운영자(memberName) 두 칸에 싣는다', async () => {
+    const { org, calls } = adapter(OK);
+    await org.createOrg(REQ, 'tok');
+
+    const sent = JSON.parse(String(calls[0]!.init.body)) as Record<string, unknown>;
+    expect(sent.ceoName).toBe('김대표');
+    expect(sent.memberName).toBe('김대표');
   });
 
   it('★★ 주소·telNo 를 보내지 않는다 — 그 칸은 대표자 자택이다', async () => {
@@ -369,6 +405,12 @@ describe('HttpBbiyongOrg — ⑥ 퇴실 · 재입주 · 수정 (회신 2026-10-0
     if (out.kind === 'rejected') expect(out.message).toContain('단체관리');
   });
 
+  it('★ 2026-12-18 404 「회사가 없습니다」는 notFound 표시를 단다 — 문구는 그룹웨어 것 그대로', () => {
+    const out = parseOrgOp({ result: 'fail', status: 404, massage: '단체코드 Z02 인 회사가 없습니다.' }, '퇴실');
+    expect(out).toEqual({ kind: 'rejected', message: '단체코드 Z02 인 회사가 없습니다.', retryable: false, notFound: true });
+    expect(parseOrgOp({ result: 'fail', status: 400, massage: '켜진 기능이 없습니다.' }, '퇴실')).not.toHaveProperty('notFound');
+  });
+
   it('★ 깨진 응답도 던지지 않는다 — rejected 다', async () => {
     expect(parseOrgOp(null, '퇴실').kind).toBe('rejected');
     expect(parseOrgOp({ result: 'success', status: '200' }, '퇴실').kind).toBe('rejected');
@@ -476,6 +518,28 @@ describe('parseMemberOp — 성공 게이트', () => {
   it('403 은 등록과 같은 안내로 바꾼다', () => {
     const out = parseMemberOp({ result: 'fail', status: 403, error: ['AUTHZ_DENY'] }, 'U');
     if (out.kind === 'rejected') expect(out.message).toContain('단체관리');
+  });
+
+  it('★★ 입주사가 요청한 U 의 403 만 입주사 거절 문구(2026-12-06)', () => {
+    const out = parseMemberOp({ result: 'fail', status: 403, error: ['AUTHZ_DENY'] }, 'U', 'tenant');
+    expect(out).toEqual({
+      kind: 'rejected',
+      message: '이 사용자 정보를 고칠 권한이 없습니다. 회사 관리자에게 문의해 주세요.',
+      retryable: false,
+    });
+  });
+
+  it('★ 운영사 문구 · 다른 거절은 그대로 — 운영사 U · 입주사의 I/D · 입주사의 400', () => {
+    const deny = { result: 'fail', status: 403, error: ['AUTHZ_DENY'] };
+    const op = parseMemberOp(deny, 'U', 'operator');
+    expect(op.kind === 'rejected' && op.message).toContain('단체관리');
+    expect(parseMemberOp(deny, 'U')).toEqual(op);
+    for (const regTp of ['I', 'D'] as const) {
+      const out = parseMemberOp(deny, regTp, 'tenant');
+      expect(out.kind === 'rejected' && out.message).toContain('단체관리');
+    }
+    const dup = parseMemberOp({ result: 'fail', status: 400, massage: '이메일이 이미 사용 중입니다' }, 'U', 'tenant');
+    expect(dup.kind === 'rejected' && dup.message).toBe('이메일이 이미 사용 중입니다');
   });
 
   it('★ 깨진 응답도 던지지 않는다 — rejected 다', () => {

@@ -30,15 +30,15 @@
  *   실제로 쓰이는 DS 컴포넌트는 Icon 하나뿐이다(원본도 x-import 로 Icon 만 쓴다).
  */
 import { useEffect, useState } from 'react';
-import { BBIYONG, LINKS, readSignInTokens } from '@swonbiz/shared';
-import { Icon } from '@/components/ds';
+import { BBIYONG, LINKS, embedLoginTarget, loginToSignIn, readSignInTokens } from '@swonbiz/shared';
+import { Button, Dialog, Icon } from '@/components/ds';
 import { AuthShell } from '@/components/patterns/AuthShell';
 import styles from './login.module.css';
 /* ★ 2026-10-22 — 다른 화면(삐용) 안에 떴으면 바깥이 넘긴 토큰으로 로그인(대표 지시 「2번」) */
 import { embeddedNow, startInnerLogin } from '@/lib/embed';
 import { LoadingBar } from '@/components/patterns/LoadingBar';
 /* ★ 2026-11-27 — 혼자 열린 브라우저는 삐용 로그인으로 보낸다(가지 erp-login-redirect) */
-import { BBIYONG_SIGN_IN_URL } from '@/lib/bbiyong-web';
+import { BBIYONG_SIGN_IN_FROM, BBIYONG_SIGN_IN_URL, withSignInFrom } from '@/lib/bbiyong-web';
 
 /**
  * 삐용 **화면** 주소 — 비밀번호 초기화가 그 화면에서만 되기 때문에 필요하다.
@@ -87,15 +87,18 @@ const RESET_HELP_ID = 'login-reset-help';
  * ★ 2026-11-27 — `inApp` : 앱 웹뷰(UA `SwonBizApp`)에서 열렸는가 — 서버가 UA 로 정해 넘긴다(page.tsx).
  *   앱 웹뷰와 삐용 틀 안(iframe)은 **지금처럼** 이 화면의 ERP 로그인을 쓴다. 그 밖(혼자 열린 브라우저)은
  *   삐용 로그인 화면으로 보낸다 — 삐용에서 로그인해야 삐용 틀 · 권한관리에 따른 왼쪽 메뉴로 간다.
+ * ★ 2026-12-22 — `redirect` : 로그인 뒤 돌아갈 주소(이 화면 주소의 `redirect` 값 · 서버가 넘긴다 — page.tsx). 현황판 QR 예약(`/booking?…&src=kiosk`)이면
+ *   에스원으로 넘기지 않고 이 폼을 보인다(가지 erp-kiosk-qr-return 대표 결정). 그 밖은 11-27 결정 그대로.
  */
-export function LoginView({ inApp }: { inApp: boolean }) {
+export function LoginView({ inApp, redirect }: { inApp: boolean; redirect: string | null }) {
   /**
    * 삐용 로그인으로 보낼 차례인가 — 앱 밖이고 삐용 화면 주소가 있을 때.
    * ★ 주소가 비면 보내지 않고 지금처럼 이 화면을 쓴다(기본값 없음 · 결정 2026-10-05).
    * ★ iframe 안인지는 서버가 모른다 — 처음에는 입력칸을 감춰 두고(`.toBbiyong`), 마운트 뒤
    *   혼자 열렸으면 보내고, 안에 떴으면 지금의 안쪽 로그인(startInnerLogin)을 그대로 한다.
    */
-  const toBbiyong = !inApp && BBIYONG_SIGN_IN_URL !== '';
+  // ★ 판정은 shared `loginToSignIn` 한 곳 — 앱 · 에스원 주소 없음 · 돌아갈 주소가 현황판 QR 예약이면 넘기지 않는다(2026-12-22).
+  const toBbiyong = loginToSignIn({ inApp, signInUrl: BBIYONG_SIGN_IN_URL, redirect });
   const [showPassword, setShowPassword] = useState(false);
   /**
    * 비밀번호 초기화 안내를 펼쳤는가.
@@ -128,6 +131,8 @@ export function LoginView({ inApp }: { inApp: boolean }) {
    *   토큰이 안 오거나 로그인에 실패하면 `startInnerLogin` 이 이것을 켠다. 혼자 열렸으면 쓰이지 않는다.
    */
   const [showForm, setShowForm] = useState(false);
+  /** ★ 2026-12-03 — 틀 안 로그인 되풀이를 멈췄을 때의 안내(startInnerLogin ④). 공통 팝업으로 보인다 */
+  const [embedNotice, setEmbedNotice] = useState<string | null>(null);
 
   /*
    * ★ 2026-10-22 — 삐용 안에 떠 있으면 「준비됨」을 알리고, 바깥(허용 주소)이 보낸 토큰을
@@ -137,10 +142,13 @@ export function LoginView({ inApp }: { inApp: boolean }) {
   useEffect(() => {
     // ★ 2026-11-27 — 혼자 열린 브라우저면 삐용 로그인으로(뒤로 가기에 이 화면이 남지 않게 replace)
     if (toBbiyong && !embeddedNow()) {
-      window.location.replace(BBIYONG_SIGN_IN_URL);
+      window.location.replace(withSignInFrom(BBIYONG_SIGN_IN_URL, BBIYONG_SIGN_IN_FROM));
       return;
     }
-    return startInnerLogin(() => setShowForm(true));
+    return startInnerLogin((notice) => {
+      setShowForm(true);
+      if (notice) setEmbedNotice(notice);
+    });
   }, [toBbiyong]);
 
   async function onSubmit(e: React.FormEvent<HTMLFormElement>) {
@@ -191,7 +199,9 @@ export function LoginView({ inApp }: { inApp: boolean }) {
 
       // ★ router.push 가 아니라 전체 이동이다. 방금 구운 세션 쿠키를 서버가
       //   첫 렌더부터 보게 하려는 것이고, 클라이언트에 남은 로그인 화면 상태도 함께 버린다.
-      window.location.assign(body.home as string);
+      // ★ 2026-12-22 (erp-kiosk-qr-return) — 돌아갈 주소(`redirect`)가 ERP 안 주소면 그곳, 아니면 홈.
+      //   밖 주소 · // · 프로토콜 붙은 값 막기는 틀 안 로그인과 같은 `embedLoginTarget` 한 곳(lib/embed.ts 와 같다).
+      window.location.assign(embedLoginTarget(window.location.search, body.home as string));
     } catch {
       setError('서버에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요');
     } finally {
@@ -545,7 +555,7 @@ export function LoginView({ inApp }: { inApp: boolean }) {
                 transition: 'color var(--dur) var(--ease-out)',
               }}
             >
-              무료 상담 신청
+              상담 신청
               <Icon name="arrow-up-right" size={14} />
             </a>
           </div>
@@ -553,6 +563,17 @@ export function LoginView({ inApp }: { inApp: boolean }) {
 
     </AuthShell>
     </div>
+    <Dialog
+      open={embedNotice !== null}
+      onClose={() => setEmbedNotice(null)}
+      title="로그인 안내"
+      description={embedNotice}
+      footer={
+        <Button type="button" variant="primary" size="sm" onClick={() => setEmbedNotice(null)}>
+          확인
+        </Button>
+      }
+    />
     </div>
   );
 }

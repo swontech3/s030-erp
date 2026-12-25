@@ -23,15 +23,52 @@
 export const FILE_TARGET_COMPANY = 'COMPANY';
 
 /**
- * 서류 4종. **값이 `tb_cm_file.file_purpose` 에 그대로 들어간다** —
+ * 서류 종류. **값이 `tb_cm_file.file_purpose` 에 그대로 들어간다** —
  * 레거시 48행도 같은 문자열을 썼다(`CEO_ID`·`BIZ_REG`·`EXISTING_CONTRACT`).
  * 이름을 바꾸면 옛 기록과 이어지지 않으므로 바꾸지 않는다.
  */
-export const FILE_PURPOSES = ['CEO_ID', 'BIZ_REG', 'CORP_REG', 'EXISTING_CONTRACT'] as const;
+export const FILE_PURPOSES = ['CEO_ID', 'BIZ_REG', 'CORP_REG', 'EXISTING_CONTRACT', 'OTHER'] as const;
 export type FilePurpose = (typeof FILE_PURPOSES)[number];
 
 export function isFilePurpose(value: unknown): value is FilePurpose {
   return typeof value === 'string' && (FILE_PURPOSES as readonly string[]).includes(value);
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+   ★ 2026-12-05 첨부 「기타」(가지 erp-contract-attach-dialog)
+   ══════════════════════════════════════════════════════════════════════════
+   서류 이름(사람이 적는 글자) + 파일. **한 회사에 여러 개 쌓이고 한 건씩 지운다.**
+   대표자 신분증 · 사업자등록증은 지금처럼 종류당 하나(새로 올리면 앞 파일을 바꾼다)이고 필수 검사도 그대로다.
+   법인등기부등본(CORP_REG) · 기존 이용계약서(EXISTING_CONTRACT)는 더 받지 않고 「기타」로 받는다 —
+   이미 붙어 있는 옛 기록은 보이고 지울 수 있다(`offRuleDocs`). 값은 옛 기록과 이어지도록 남긴다.
+   DB: `tb_cm_file.doc_name` · 유일 인덱스에서 COMPANY+OTHER 를 뺀다(`scripts/oneoff/2026-12-05-cm-file-doc-name.mjs`). */
+
+/** 「기타」 — 서류 이름을 적고 여러 개 쌓는다 */
+export const OTHER_PURPOSE = 'OTHER' satisfies FilePurpose;
+
+/** 한 회사에 여러 개 쌓이는 종류인가(새로 올려도 앞 파일을 지우지 않는다) */
+export const isStackedPurpose = (purpose: string): boolean => purpose === OTHER_PURPOSE;
+
+/** 서류 이름 최대 글자 수 */
+export const DOC_NAME_MAX = 100;
+
+/**
+ * 서류 이름 검사 — 통과면 `null`, 아니면 사람에게 할 말. 「기타」만 이름이 있고 꼭 있어야 한다.
+ * ★ 다른 종류의 이름은 보지 않는다(저장하지 않는다 — `docNameFor`).
+ */
+export function rejectDocName(purpose: string, docName: unknown): string | null {
+  if (purpose !== OTHER_PURPOSE) return null;
+  const name = typeof docName === 'string' ? docName.trim() : '';
+  if (name === '') return '서류 이름을 적어 주세요';
+  if (name.length > DOC_NAME_MAX) return `서류 이름은 ${DOC_NAME_MAX}자까지 적을 수 있습니다`;
+  return null;
+}
+
+/** 저장할 서류 이름 — 「기타」만 적힌 이름(앞뒤 빈칸 뺌), 나머지는 null */
+export function docNameFor(purpose: string, docName: unknown): string | null {
+  if (purpose !== OTHER_PURPOSE || typeof docName !== 'string') return null;
+  const name = docName.trim();
+  return name === '' ? null : name;
 }
 
 /**
@@ -74,6 +111,8 @@ export const DOC_DEFS: readonly DocDef[] = [
   { purpose: 'BIZ_REG', name: '사업자등록증', desc: '사업자등록 전이면 발급 후 제출해 주세요' },
   { purpose: 'CORP_REG', name: '법인등기부등본', desc: '최근 3개월 이내 발급본' },
   { purpose: 'EXISTING_CONTRACT', name: '기존 이용계약서', desc: '타 지점·타 사에서 이전해 온 경우' },
+  // ★ 2026-12-05 — 한 칸이 아니라 여러 줄이 쌓인다. 줄마다 이름은 사람이 적은 서류 이름(`doc_name`)이다.
+  { purpose: 'OTHER', name: '기타', desc: '서류 이름을 적어 올립니다' },
 ];
 
 export interface DocRule {
@@ -86,13 +125,13 @@ export interface DocRule {
 /**
  * 회원구분(`MEMBER_TYPE` 코드)이 표시·필수를 정한다.
  *
- *   법인 R·A·C·S   신분증 필수 · 사업자등록증 필수 · 법인등기부등본 **표시**(선택)
- *   개인사업자 P    신분증 필수 · 사업자등록증 필수 · 법인등기부등본 숨김
- *   개인 Z          신분증 필수 · 사업자등록증 **선택** · 법인등기부등본 숨김
+ *   법인 R·A·C·S   신분증 필수 · 사업자등록증 필수
+ *   개인사업자 P    신분증 필수 · 사업자등록증 필수
+ *   개인 Z          신분증 필수 · 사업자등록증 **선택**
  *   미선택 ''       신분증만 필수. 나머지는 선택 — 아직 모르는 것을 필수라고 하지 않는다
  *
- * ★ 기존 이용계약서는 **항상 보이고 항상 선택**이다. 이전해 온 회사만 내는 서류라
- *   회원구분과 무관하다.
+ * ★ 2026-12-05 — 「기타」는 **항상 보이고 항상 선택**이다. 법인등기부등본 · 기존 이용계약서는
+ *   어느 회원구분에서도 숨긴다(새로 받지 않는다 — 「기타」로 받는다). 예전에도 필수였던 적은 없다.
  *
  * ★ 사업자등록증 판정에 `isCorpMemberType` 을 쓰지 않는다. 그러면 **개인사업자가
  *   사업자등록증 없이 통과한다** — 두 규칙은 가르는 선이 다르다(개인 `Z` 만 예외).
@@ -105,9 +144,13 @@ export function docRuleFor(purpose: FilePurpose, memberType: string): DocRule {
     case 'BIZ_REG':
       // 개인(Z)만 선택이다. 미선택('')도 선택으로 둔다 — 아직 모른다.
       return { show: true, required: code !== '' && code !== MEMBER_TYPE_INDIVIDUAL };
+    // ★ 2026-12-05 — 법인등기부등본 · 기존 이용계약서는 더 받지 않는다(「기타」로 받는다). 어느 회원구분에서도
+    //   필수가 아니었다(예전에도 `required: false`). 이미 붙은 옛 기록은 `offRuleDocs` 로 보이고 지울 수 있다.
     case 'CORP_REG':
-      return { show: isCorpMemberType(code), required: false };
+      return { show: false, required: false };
     case 'EXISTING_CONTRACT':
+      return { show: false, required: false };
+    case 'OTHER':
       return { show: true, required: false };
   }
 }

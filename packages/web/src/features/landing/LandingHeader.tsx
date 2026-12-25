@@ -1,7 +1,7 @@
 'use client';
 
 /**
- * 랜딩 머리 — 72px sticky · 로고 + 섹션 네비 5 + [로그인] + [무료 상담].
+ * 랜딩 머리 — 72px sticky · 로고 + 섹션 네비 5 + [로그인] + [문의상담](문의 목록 /inquiry — 2026-12-18).
  *
  * ★★ **문의상담의 `PublicShell` 과 다른 머리다**(2026-10-01 결정). 그쪽은 64px 에
  *    로고와 전화번호뿐이고 본문이 800px 다. 랜딩에는 섹션 네비와 로그인·상담 버튼이
@@ -16,15 +16,16 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Button, Icon } from '@/components/ds';
 import styles from './landing.module.css';
-import { NAV, inquiryHref } from './landing-model';
+import { INQUIRY_LIST_HREF, NAV } from './landing-model';
 /* ★ 2026-11-27 — 「로그인」은 삐용 로그인 화면으로(가지 erp-login-redirect) */
-import { BBIYONG_SIGN_IN_URL } from '@/lib/bbiyong-web';
+import { BBIYONG_SIGN_IN_FROM, BBIYONG_SIGN_IN_URL, withSignInFrom } from '@/lib/bbiyong-web';
 
 /**
  * 「로그인」이 가는 곳 — 삐용 로그인 화면. ERP 로그인 화면을 거치지 않는다.
  * ★ 삐용 화면 주소가 비면 지금처럼 `/login` 이다(기본값 없음 · 결정 2026-10-05).
+ * ★ 2026-11-30 — 로그인 화면이 넘길 때와 같이 `?from=`(환경 값 NEXT_PUBLIC_BBIYONG_SIGN_IN_FROM)을 붙인다. 값이 비면 안 붙인다.
  */
-const LOGIN_HREF = BBIYONG_SIGN_IN_URL || '/login';
+const LOGIN_HREF = withSignInFrom(BBIYONG_SIGN_IN_URL, BBIYONG_SIGN_IN_FROM) || '/login';
 
 export function LandingHeader() {
   const [open, setOpen] = useState(false);
@@ -79,8 +80,8 @@ export function LandingHeader() {
           <Link className={styles.login} href={LOGIN_HREF}>
             로그인
           </Link>
-          <Button as="a" size="sm" href={inquiryHref('상담')}>
-            무료 상담
+          <Button as="a" size="sm" href={INQUIRY_LIST_HREF}>
+            문의상담
           </Button>
         </div>
 
@@ -118,8 +119,8 @@ export function LandingHeader() {
               로그인
             </Link>
             <div className={styles.drawerCta}>
-              <Button as="a" fullWidth href={inquiryHref('상담')}>
-                무료 상담
+              <Button as="a" fullWidth href={INQUIRY_LIST_HREF}>
+                문의상담
               </Button>
             </div>
           </div>

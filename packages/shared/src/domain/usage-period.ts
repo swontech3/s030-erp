@@ -3,14 +3,15 @@
  *
  * 정산 카드와 정산서가 계약 기간 옆에 적는다 — 「2026.09.01 ~ 2026.11.15 (2개월 15일)」.
  *
- * ★★ 달을 세는 규칙은 계약 종료일(`calcEndDate`)과 **같다.** 시작일에 N개월을 더한 날
- *    (없는 날짜는 그 달 말일)의 **전날**까지가 N개월이다. 그래서 계약을 다 채우고 끝낸
- *    사람은 언제나 「계약 개월수」가 나온다 — 01.31 시작 1개월은 02.27 까지다.
+ * ★★ 달을 세는 규칙은 계약 종료일(`calcEndDate`)과 **같다** — 둘 다 `monthAnniversary`
+ *    (`day.ts`) 하나로 센다. 시작일에 N개월을 더한 날의 **전날**까지가 N개월이다. 그래서
+ *    계약을 다 채우고 끝낸 사람은 언제나 「계약 개월수」가 나온다 — 01.31 시작 1개월은
+ *    02.28 까지다(말일 시작은 말일 기준, 대표 결정 2026-12-18).
  *    여기서 규칙을 따로 세우면 정산서의 이용 기간이 계약서의 기간과 다른 말을 한다.
  *
  * 날짜는 `YYYY-MM-DD` 문자열로 받고 UTC 로 센다 — 시간대가 끼어들 자리가 없다(`day.ts`).
  */
-import { parseDay } from './day.ts';
+import { monthAnniversary, parseDay } from './day.ts';
 import { usagePeriod as settlementUsagePeriod } from './contract-settlement.ts';
 
 export interface UsedPeriod {
@@ -19,14 +20,6 @@ export interface UsedPeriod {
 }
 
 const DAY_MS = 86_400_000;
-
-/** 시작일 + n개월. 없는 날짜는 그 달 말일(`calcEndDate` 와 같은 규칙). */
-function addMonthsClamped(start: Date, n: number): Date {
-  const y = start.getUTCFullYear();
-  const m = start.getUTCMonth() + n;
-  const last = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
-  return new Date(Date.UTC(y, m, Math.min(start.getUTCDate(), last)));
-}
 
 function requireDay(iso: string, label: string): Date {
   const at = parseDay(iso);
@@ -44,9 +37,9 @@ export function usedPeriod(startIso: string, endIso: string): UsedPeriod {
   // 종료일자 **다음 날** — N개월째 날이 이 날 이하면 N개월을 다 쓴 것이다.
   const stop = end.getTime() + DAY_MS;
   let months = 0;
-  while (addMonthsClamped(start, months + 1).getTime() <= stop) months += 1;
+  while (monthAnniversary(start, months + 1).getTime() <= stop) months += 1;
 
-  const days = Math.round((stop - addMonthsClamped(start, months).getTime()) / DAY_MS);
+  const days = Math.round((stop - monthAnniversary(start, months).getTime()) / DAY_MS);
   return { months, days };
 }
 
@@ -65,17 +58,17 @@ export function usedPeriodLabel(startIso: string, endIso: string): string {
 }
 
 /**
- * 실이용료를 「온전히 쓴 유료 달 + 해지 달 일할」로 **나누어 보여 준다.** 정산서가 쓴다.
+ * 실이용료를 「온전히 쓴 달 + 해지 달 일할」로 **나누어 보여 준다.** 정산서가 쓴다.
  *
  * ★ 금액을 다시 계산하지 않는다 — 원장의 `usageCharge` 가 정본이고, 달 몫을 뺀 나머지를
  *   일할 몫으로 둔다. 그래서 두 금액의 합은 언제나 원장과 같다.
  * ★ 달·일수는 실이용료를 셌던 **그 함수**(`contract-settlement.ts` 의 `usagePeriod`)로 센다.
- *   무상 달은 유료 달에서 빠진다 — 실이용료가 그렇게 셌다.
+ *   무상은 유료 기간 **뒤**에 붙으므로(대표 결정 2026-12-12) 중도해지에서 시작일부터
+ *   온전히 쓴 달은 전부 유료 달이다 — 뺄 무상 달이 없다.
  */
 export function usageChargeBreakdown(args: {
   startDate: string;
   terminateDate: string;
-  freeMonths: number;
   /** 부가세 포함 월액. */
   monthlyTotal: number;
   usageCharge: number;
@@ -83,7 +76,7 @@ export function usageChargeBreakdown(args: {
   const start = requireDay(args.startDate, '시작일');
   const end = requireDay(args.terminateDate, '종료일자');
   const p = settlementUsagePeriod({ startDate: start, terminateDate: end });
-  const paidMonths = Math.max(0, p.fullUsedMonths - args.freeMonths);
+  const paidMonths = p.fullUsedMonths;
   const monthsAmount = paidMonths * args.monthlyTotal;
   return {
     paidMonths,
@@ -92,4 +85,15 @@ export function usageChargeBreakdown(args: {
     monthDays: p.monthDays,
     daysAmount: args.usageCharge - monthsAmount,
   };
+}
+
+/**
+ * 실이용료 설명 — 「0개월 0원 + 일할 1/31일 15,968원」. 정산서와 정산 처리 창이 같이 쓴다.
+ * ★ 글을 두 곳에서 따로 만들면 한쪽만 고쳐진다.
+ */
+export function usageChargeText(u: ReturnType<typeof usageChargeBreakdown>): string {
+  return (
+    `${u.paidMonths}개월 ${u.monthsAmount.toLocaleString('ko-KR')}원 + ` +
+    `일할 ${u.usedDays}/${u.monthDays}일 ${u.daysAmount.toLocaleString('ko-KR')}원`
+  );
 }

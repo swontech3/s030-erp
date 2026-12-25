@@ -33,6 +33,8 @@
  *     늘 0 인 칸을 두면 언젠가 누가 그 0 을 믿는다.)
  */
 
+import { monthAnniversary } from "./day.ts";
+
 export type SettleType = "refund" | "charge" | "none";
 
 export type TerminationSettlementInput = {
@@ -53,14 +55,6 @@ export type TerminationSettlementInput = {
    *   (`tb_s080_settlements` 의 두 칸), 계산은 `contract-clawback.ts` 가 한다.
    */
   clawbackTotal: number;
-  /**
-   * 무상 개월수 — 계약 시작월부터 이 달 수만큼.
-   *
-   * ★★★ **실이용료에서 무상 달이 빠지는 근거다.** 무상 달은 0원으로 청구됐으므로
-   *    실이용료가 그 달을 정상 월액으로 세면 `rentNet` 이 그만큼 더 마이너스가 되고,
-   *    거기에 무상 환수가 또 더해져 **같은 달을 두 번 받는다.**
-   */
-  freeMonths: number;
   /** 계약 총 수납액(임대료 수납 합계) */
   totalRentPaid: number;
 };
@@ -70,7 +64,7 @@ export type TerminationSettlementResult = {
   usageCharge: number;
   /** 해지달 일할 이용료 (부가세 포함) */
   terminationMonthCharge: number;
-  /** 해지달 이전의 온전히 사용한 달 수. ★ 무상 달도 **포함**한 실제 경과 달 수다. */
+  /** 해지달 이전의 온전히 사용한 달 수 — 시작일부터의 실제 경과 달 수다. */
   fullUsedMonths: number;
   /** 임대료 순차액 = 총수납 − 실이용료 (양수=임대료 과납) */
   rentNet: number;
@@ -121,24 +115,21 @@ export function trimSettlementNet(net: number, unit = SETTLE_TRIM_UNIT): number 
   return net < 0 ? -abs : abs;
 }
 
-/** 해당 연·월(0-based month)의 일수 */
-function daysInMonth(year: number, month0: number): number {
-  return new Date(Date.UTC(year, month0 + 1, 0)).getUTCDate();
-}
+const DAY_MS = 86_400_000;
 
-/** 일할 금액 = round(월정상액 × 사용일수 / 그달일수) */
+/** 일할 금액 = round(월정상액 × 사용일수 / 그 장의 일수) */
 function proratedDaily(monthlyTotal: number, usedDays: number, monthDays: number): number {
   if (monthDays <= 0) return 0;
   return Math.round((monthlyTotal * usedDays) / monthDays);
 }
 
-/** 실제로 쓴 기간. **무상 달도 포함한 경과 기간**이다. */
+/** 실제로 쓴 기간 — 시작일부터의 경과 기간이다. */
 export type UsagePeriod = {
-  /** 해지 달 이전에 온전히 지나간 달 수. */
+  /** 온전히 쓴 달 수 — 시작일 + n개월 ≤ 해지 다음 날인 가장 큰 n. */
   fullUsedMonths: number;
-  /** 해지 달에 쓴 날 수. */
+  /** 마지막 기념일부터 해지일까지 쓴 날 수(둘 다 포함). 기념일 전날 해지면 0. */
   usedDays: number;
-  /** 해지 달의 일수. */
+  /** 일할 분모 — 해지일이 든 청구 장이 덮는 기간의 일수(예 12-15 ~ 01-14 = 31). */
   monthDays: number;
   /** 사용 기간(개월, 소수) = `fullUsedMonths + usedDays / monthDays`. */
   usedMonths: number;
@@ -151,23 +142,30 @@ export type UsagePeriod = {
  *    기간을 봐야 한다. 두 벌로 세면 한쪽만 고쳐져 두 금액이 서로 다른 기간을 쓴다 —
  *    그게 「이중으로 받거나 빠지는」 모양이다.
  *
- * ★ 같은 달에 시작하고 끝나면 **시작일부터 해지일까지**(둘 다 포함), 다른 달이면
- *   그 달 1일부터 해지일까지다.
+ * ★★★ **시작일 기준 달**로 센다 (대표 결정 2026-12-18). 레거시는 달력 달(해지 달 1일부터)로
+ *    셌는데, 그러면 달 중간 시작 계약이 해지 달에 (시작일 − 1)일을 두 번 센다 —
+ *    2027-01-15 시작 · 2028-01-10 해지가 「12개월 + 10/31」이 되어 계약 전체보다 많았다.
+ *    지금은 「11개월 + 27/31」(12-15 ~ 01-14 장의 27일)이다. 1일 시작 계약은 두 방식이 같다.
+ *
+ * ★ 「+N개월」은 `monthAnniversary`(`day.ts`) 하나로 센다 — 종료일 · 청구 장이 덮는 날 ·
+ *   이용 기간 표시(`usedPeriod`)와 같은 함수다.
  */
 export function usagePeriod(args: { startDate: Date; terminateDate: Date }): UsagePeriod {
   const { startDate, terminateDate } = args;
 
-  const startIdx = startDate.getUTCFullYear() * 12 + startDate.getUTCMonth();
-  const termIdx = terminateDate.getUTCFullYear() * 12 + terminateDate.getUTCMonth();
+  // 해지일 **다음 날** — n번째 기념일이 이 날 이하면 n개월을 다 쓴 것이다.
+  const stop = Date.UTC(
+    terminateDate.getUTCFullYear(),
+    terminateDate.getUTCMonth(),
+    terminateDate.getUTCDate() + 1,
+  );
+  let fullUsedMonths = 0;
+  while (monthAnniversary(startDate, fullUsedMonths + 1).getTime() <= stop) fullUsedMonths += 1;
 
-  const fullUsedMonths = Math.max(0, termIdx - startIdx);
-
-  const monthDays = daysInMonth(terminateDate.getUTCFullYear(), terminateDate.getUTCMonth());
-  const raw =
-    startIdx === termIdx
-      ? terminateDate.getUTCDate() - startDate.getUTCDate() + 1 // 같은 달: 시작~해지 포함
-      : terminateDate.getUTCDate(); // 다른 달: 1일~해지일
-  const usedDays = Math.min(Math.max(raw, 0), monthDays);
+  const from = monthAnniversary(startDate, fullUsedMonths).getTime();
+  const to = monthAnniversary(startDate, fullUsedMonths + 1).getTime();
+  const monthDays = Math.round((to - from) / DAY_MS);
+  const usedDays = Math.max(0, Math.round((stop - from) / DAY_MS));
 
   return {
     fullUsedMonths,
@@ -184,29 +182,19 @@ export function usagePeriod(args: { startDate: Date; terminateDate: Date }): Usa
 export function computeTerminationSettlement(
   input: TerminationSettlementInput
 ): TerminationSettlementResult {
-  const { startDate, terminateDate, monthlyRent, taxFee, deposit, clawbackTotal, freeMonths, totalRentPaid } = input;
+  const { startDate, terminateDate, monthlyRent, taxFee, deposit, clawbackTotal, totalRentPaid } = input;
   const monthlyTotal = monthlyRent + taxFee;
 
   const { fullUsedMonths, usedDays, monthDays } = usagePeriod({ startDate, terminateDate });
 
   /*
-   * ★★★ 무상 달을 **실이용료에서 뺀다.**
-   *
-   * 무상 달은 계약 시작월부터 `freeMonths` 개다. 그러므로
-   *   · 해지 달의 위치(`fullUsedMonths`)가 `freeMonths` 보다 작으면 **해지 달 자체가
-   *     무상**이다 → 일할이 0 이다
-   *   · 온전히 지나간 달 중 앞의 `freeMonths` 개는 무상이다 → 유료 온전 달은 그만큼 적다
-   *
-   * 이 뺄셈이 없으면 무상 달이 실이용료에도 들어가고 무상 환수에도 들어가
-   * **같은 달을 두 번 받는다.**
+   * ★★★ 무상은 유료 기간 **뒤**에 붙는다(대표 결정 2026-12-12). 그래서 중도해지는
+   *    언제나 유료 기간 안에서 일어나고, 시작일부터 쓴 달이 전부 유료 달이다 —
+   *    실이용료에서 뺄 무상 달이 없다. 유료 기간을 다 채우고 무상 달에 끝내는 것은
+   *    중도해지가 아니라 만기다(`planTerminationChanges` 가 이 함수를 부르지 않는다).
    */
-  const terminationMonthIsFree = fullUsedMonths < freeMonths;
-  const paidFullMonths = Math.max(0, fullUsedMonths - freeMonths);
-
-  const terminationMonthCharge = terminationMonthIsFree
-    ? 0
-    : proratedDaily(monthlyTotal, usedDays, monthDays);
-  const usageCharge = paidFullMonths * monthlyTotal + terminationMonthCharge;
+  const terminationMonthCharge = proratedDaily(monthlyTotal, usedDays, monthDays);
+  const usageCharge = fullUsedMonths * monthlyTotal + terminationMonthCharge;
 
   const rentNet = totalRentPaid - usageCharge;
 

@@ -13,9 +13,24 @@ h2.sectionTitle {
   line-height: 1.2;
 }
 
+/*
+ * ── 왼쪽 : 오른쪽 = 4.5 : 5.5 · 왼쪽 최소 420px (디자인 방 2026-12-13) ──
+ * ★ codes.module.css 의 .tree(420px 고정) · .panel(flex 1)은 법무 등과 같이 써서 고치지 않고, 여기서 덮는다
+ *   (`aside.` · `section.` = 요소까지 붙여 앞서게).
+ */
+aside.treeSplit {
+  width: auto;
+  flex: 4.5 1 0;
+  min-width: 420px;
+}
+
+section.panelSplit {
+  flex: 5.5 1 0;
+}
+
 /* ── 왼쪽 등록 줄 ── */
 
-/* 등록 = 표 위 왼쪽 · 업무구분 고르기는 오른쪽 끝 */
+/* 등록 = 표 위 왼쪽. ★ 업무구분 고르기는 2026-12-13 검색 줄 맨 앞으로 옮겼다 */
 .addRow {
   display: flex;
   align-items: center;
@@ -23,13 +38,10 @@ h2.sectionTitle {
   margin-top: 8px;
 }
 
-.addRow > select {
-  margin-left: auto;
-}
-
 /* 업무구분 고르기 — 종전 주석 「버튼과 같은 높이로 작게」. 단추가 공통 sm(40px)이 되어 높이를 같이 맞춘다 */
 /* `select.` = 계약 폼 .input(width 100% · 높이 44)보다 앞서게 */
 select.ownerSelect {
+  flex: 0 0 auto;
   width: auto;
   height: var(--control-h-sm);
   padding: 0 8px;
@@ -75,11 +87,10 @@ div.rowOff * {
   color: var(--text-caption);
 }
 
-/* 표 위 단추 줄 — 등록(보통 단추) 왼쪽 */
-.listBar {
+/* 분류 제목줄 오른쪽 끝 단추 — [사용타입 추가] · [코드값 추가](2026-12-13 · 종전 표 위 왼쪽 .listBar) */
+.headActions {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: 14px;
 }

@@ -1,0 +1,52 @@
+/*
+ * 정산 처리 창(SettlementCard.tsx · SettleDialog) 전용 — 2026-12-12 디자인.
+ * ★ billing.module.css 는 청구 상세 · 수납 · 예치금 반환 창이 같이 써서 고치지 않고 여기에 둔다.
+ * ★ 색은 토큰만.
+ */
+
+/* 계산 내역 표 — 창 안쪽 폭을 다 쓴다 */
+.breakdown {
+  width: 100%;
+}
+
+/* 항목 칸 — 괄호 설명이 길면 줄을 바꿔 다 보인다(잘라 내지 않는다) */
+.item {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* 금액 칸 — 한 줄 고정(「−₩」와 숫자가 갈라지지 않게) */
+.amount {
+  white-space: nowrap;
+}
+
+/* 마지막 줄 「환불할 금액」 — 위 구분선 1px. 앞 줄 아래 선(1px)과 겹쳐 선 하나로 보이게 1px 끌어올린다 */
+.total {
+  margin-top: -1px;
+  border-top: 1px solid var(--border-strong);
+}
+
+/* 입력 줄 — 한 줄 두 칸 [지급일][환불액] */
+.pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+}
+
+/*
+ * ── 정산 카드 칸 (2026-12-13 디자인) ──
+ * ★ 「무상 환수」 칸을 빼 5칸 — 3열 표면 둘째 줄 끝이 비어서, 6등분 위에 첫 줄 3칸(2씩) · 둘째 줄 2칸(3씩).
+ *   선은 공용 .settleCell 그대로(:nth-child(3n + 1) 만 왼쪽 선 없음 → 1 · 4번째 칸이 줄 첫 칸이라 맞다).
+ */
+.settleGrid5 {
+  grid-template-columns: repeat(6, 1fr);
+}
+
+.settleCellThird {
+  grid-column: span 2;
+}
+
+.settleCellHalf {
+  grid-column: span 3;
+}

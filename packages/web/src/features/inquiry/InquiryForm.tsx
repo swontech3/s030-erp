@@ -169,7 +169,10 @@ export function InquiryForm() {
       <h1 className={styles.h1} style={{ marginTop: 4 }}>
         문의하기
       </h1>
-      <p className={styles.lede}>비밀글로 등록됩니다. 답변은 이메일 또는 전화로 드립니다.</p>
+      <p className={styles.lede}>
+        비밀글로 등록됩니다. 이메일이나 전화번호를 남겨 주시면 메일 또는 전화로 연락드리고, 남기지
+        않으시면 문의 목록에서 비밀번호로 답변을 확인하실 수 있습니다.
+      </p>
 
       {shown.length ? (
         <div className={styles.errBanner} data-err-banner="1">
@@ -207,12 +210,17 @@ export function InquiryForm() {
         </div>
       ) : null}
 
+      {/*
+        ★ 두 칸(768 이상, 2026-12-13) — 왼쪽 문의 내용 · 오른쪽 연락처. 칸 자리는 css 가 정한다.
+          글 순서는 그대로 두어 768 미만에서는 전처럼 연락처 → 문의 내용으로 쌓인다.
+      */}
+      <div className={styles.formCols}>
       {/* ── 연락처 ── */}
-      <div className={`${styles.card} ${styles.sec}`}>
+      <div className={`${styles.card} ${styles.sec} ${styles.colSide}`}>
         <h2 className={styles.secTitle}>연락처</h2>
         <div className={styles.secRule} />
-        <div className={styles.fields}>
-          <label className={styles.field}>
+        <div className={`${styles.fields} ${styles.sideFields}`}>
+          <label className={`${styles.field} ${styles.fName}`}>
             <span className={styles.lab}>
               <span className={styles.reqDot} />
               이름
@@ -228,9 +236,8 @@ export function InquiryForm() {
             {has('name') ? <span className={styles.err}>이름을 입력해 주세요</span> : null}
           </label>
 
-          <label className={styles.field}>
+          <label className={`${styles.field} ${styles.fPhone}`}>
             <span className={styles.lab}>
-              <span className={styles.reqDot} />
               연락처
             </span>
             <input
@@ -246,9 +253,8 @@ export function InquiryForm() {
             {has('phone') ? <span className={styles.err}>연락처를 확인해 주세요</span> : null}
           </label>
 
-          <label className={styles.field}>
+          <label className={`${styles.field} ${styles.fEmail}`}>
             <span className={styles.lab}>
-              <span className={styles.reqDot} />
               이메일
             </span>
             <input
@@ -263,7 +269,7 @@ export function InquiryForm() {
             {has('email') ? <span className={styles.err}>이메일 형식을 확인해 주세요</span> : null}
           </label>
 
-          <label className={styles.field}>
+          <label className={`${styles.field} ${styles.fCompany}`}>
             <span className={styles.lab}>
               회사명 <span className={styles.labOpt}>(선택)</span>
             </span>
@@ -276,11 +282,64 @@ export function InquiryForm() {
               onChange={(e) => setCompanyName(e.target.value)}
             />
           </label>
+
+          {/* 비밀번호 — 따로 있던 섹션을 연락처 안으로(2026-12-13). 안내 줄은 이름표 괄호로 */}
+          <label className={`${styles.field} ${styles.fPw}`}>
+            <span className={styles.lab}>
+              <span className={styles.reqDot} />
+              비밀번호 <span className={styles.labNote}>(내 글 · 답변 확인용)</span>
+            </span>
+            <input
+              className={`${styles.input}${errCls('password')}`}
+              data-f="pw"
+              type="password"
+              autoComplete="new-password"
+              placeholder="4자 이상"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+            {has('password') ? <span className={styles.err}>4자 이상 입력해 주세요</span> : null}
+          </label>
+        </div>
+
+        {/* ── 동의 — 연락처 안. 오류 테두리는 전처럼 이 묶음에만 ── */}
+        <div className={`${styles.agreeBox}${has('agreed') ? ` ${styles.isErr}` : ''}`}>
+          <div className={styles.privacy}>
+            <span>
+              <b>수집 항목</b> 이름, 연락처, 이메일, 회사명, 문의 내용
+            </span>
+            <span>
+              <b>이용 목적</b> 문의 답변 및 입주 상담
+            </span>
+            <span>
+              <b>보유 기간</b> 등록일로부터 6개월 보관 후 파기
+            </span>
+            <span className={styles.privacyShow}>
+              <Icon name="eye" size={14} />
+              이름 일부와 문의 유형이 목록에 표시됩니다 <span>(예: 김** · 입주문의)</span>
+            </span>
+          </div>
+          <label className={styles.agree}>
+            <input
+              type="checkbox"
+              data-f="agree"
+              checked={agreed}
+              onChange={(e) => setAgreed(e.target.checked)}
+            />
+            <span>
+              개인정보 수집·이용에 동의합니다 <b className={styles.agreeReq}>(필수)</b>
+            </span>
+          </label>
+          {has('agreed') ? (
+            <span className={styles.err} style={{ display: 'block' }}>
+              동의해 주셔야 문의를 등록할 수 있습니다
+            </span>
+          ) : null}
         </div>
       </div>
 
       {/* ── 문의 내용 ── */}
-      <div className={`${styles.card} ${styles.sec}`}>
+      <div className={`${styles.card} ${styles.sec} ${styles.colMain}`}>
         <h2 className={styles.secTitle}>문의 내용</h2>
         <div className={styles.secRule} />
         <div className={styles.field}>
@@ -331,70 +390,9 @@ export function InquiryForm() {
           </label>
         </div>
       </div>
-
-      {/* ── 비밀번호 ── */}
-      <div className={`${styles.card} ${styles.sec}`}>
-        <h2 className={styles.secTitle}>비밀번호</h2>
-        <div className={styles.secRule} />
-        <label className={styles.field} style={{ maxWidth: 360 }}>
-          <span className={styles.lab}>
-            <span className={styles.reqDot} />
-            비밀번호
-          </span>
-          <input
-            className={`${styles.input}${errCls('password')}`}
-            data-f="pw"
-            type="password"
-            autoComplete="new-password"
-            placeholder="4자 이상"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-          />
-          {/* 오류가 보일 때는 안내를 숨긴다 — 한 줄만 남긴다 */}
-          {has('password') ? (
-            <span className={styles.err}>4자 이상 입력해 주세요</span>
-          ) : (
-            <span className={styles.hint}>내 글과 답변을 확인하고 추가 질문을 남길 때 필요합니다</span>
-          )}
-        </label>
       </div>
 
-      {/* ── 동의 ── */}
-      <div className={`${styles.card} ${styles.sec}${has('agreed') ? ` ${styles.isErr}` : ''}`}>
-        <div className={styles.privacy}>
-          <span>
-            <b>수집 항목</b> 이름, 연락처, 이메일, 회사명, 문의 내용
-          </span>
-          <span>
-            <b>이용 목적</b> 문의 답변 및 입주 상담
-          </span>
-          <span>
-            <b>보유 기간</b> 등록일로부터 6개월 보관 후 파기
-          </span>
-          <span className={styles.privacyShow}>
-            <Icon name="eye" size={14} />
-            이름 일부와 문의 유형이 목록에 표시됩니다 <span>(예: 김** · 입주문의)</span>
-          </span>
-        </div>
-        <label className={styles.agree}>
-          <input
-            type="checkbox"
-            data-f="agree"
-            checked={agreed}
-            onChange={(e) => setAgreed(e.target.checked)}
-          />
-          <span>
-            개인정보 수집·이용에 동의합니다 <b className={styles.agreeReq}>(필수)</b>
-          </span>
-        </label>
-        {has('agreed') ? (
-          <span className={styles.err} style={{ display: 'block' }}>
-            동의해 주셔야 문의를 등록할 수 있습니다
-          </span>
-        ) : null}
-      </div>
-
-      <div className={styles.formFoot}>
+      <div className={`${styles.formFoot} ${styles.formFootCenter}`}>
         <Link className={`${styles.btn} ${styles.btnGhost} ${styles.btnXl}`} href="/inquiry">
           취소
         </Link>

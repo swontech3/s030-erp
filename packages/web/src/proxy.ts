@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server';
-import { SESSION_COOKIE } from '@swonbiz/shared';
+import { ERP_PATH_HEADER, SESSION_COOKIE, loginHrefFor } from '@swonbiz/shared';
 
 /**
  * 미들웨어 — Next 16 에서 `middleware.ts` 가 `proxy.ts` 로 개명됐다(기능 동일).
@@ -20,16 +20,18 @@ import { SESSION_COOKIE } from '@swonbiz/shared';
  *    되살아난 것을 보고 다시 불러온다. 같은 시도를 반복하지 않도록 적어 둔다.
  */
 export function proxy(request: NextRequest) {
-  const hasSession = request.cookies.has(SESSION_COOKIE);
-  if (hasSession) return NextResponse.next();
-
-  // 로그인 후 원래 가려던 곳으로 되돌려 보낸다.
-  // ★ 아직 읽는 쪽이 없다(AUTH-08 후반부, 페이즈 2). 읽을 때는 반드시 '/' 로 시작하고 '//' 로
-  //   시작하지 않는 상대경로만 허용할 것 — 그대로 assign 하면 오픈 리다이렉트다(리뷰 L5).
-  const url = new URL('/login', request.url);
   const from = request.nextUrl.pathname + request.nextUrl.search;
-  if (from && from !== '/') url.searchParams.set('redirect', from);
-  return NextResponse.redirect(url);
+  const hasSession = request.cookies.has(SESSION_COOKIE);
+  if (hasSession) {
+    // ★ 2026-11-30 — 쿠키는 있는데 세션이 죽었으면 서버 컴포넌트가 /login 으로 보낸다. 그때도 원래 가려던 곳을
+    //   싣도록 지금 주소를 요청 머리에 실어 둔다(lib/session.ts loginHref). 브라우저가 보낸 같은 이름 값은 덮어쓴다.
+    const headers = new Headers(request.headers);
+    headers.set(ERP_PATH_HEADER, from);
+    return NextResponse.next({ request: { headers } });
+  }
+
+  // 로그인 후 원래 가려던 곳으로 되돌려 보낸다. 읽는 쪽은 embedLoginTarget(ERP 안 주소만 · 리뷰 L5).
+  return NextResponse.redirect(new URL(loginHrefFor(from), request.url));
 }
 
 /**

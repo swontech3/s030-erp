@@ -112,7 +112,10 @@ export interface CompanyContractRow {
   contract_id: string;
   contract_no: string | null;
   status: string;
+  /** 유상 개월수(기간 칸). */
   period_months: number | null;
+  /** 무상 개월수 — 유상 기간 뒤에 붙는다(대표 결정 2026-12-12). 목록의 기간 글자가 본다. */
+  free_months: number;
   contract_date: string | null;
   start_date: Date;
   end_date: Date;
@@ -132,7 +135,7 @@ export async function listCompanyContracts(
 ): Promise<CompanyContractRow[]> {
   const { rows } = await q<CompanyContractRow>(
     client,
-    `SELECT k.contract_id, k.contract_no, k.status, k.period_months, k.contract_date,
+    `SELECT k.contract_id, k.contract_no, k.status, k.period_months, k.free_months, k.contract_date,
             k.start_date, k.end_date, k.payment_method, k.contract_room, k.first_payment,
             coalesce(a.monthly_payment, 0) AS monthly_payment,
             coalesce(a.deposit_total, 0)   AS deposit_total,

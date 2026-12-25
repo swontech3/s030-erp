@@ -107,6 +107,8 @@ export async function insertDepositEntry(
  * ★ 대기인지 아닌지의 판정은 여기서 하지 않는다 — `pendingKind`(shared)가 한다. 여기서는
  *   판정에 필요한 칸만 모은다.
  * ★ 2026-11-15 — **정산 기준일**(양 끝 포함)로 거른다. 처리 완료의 「최근 90일」 제한은 이 기간 조건으로 바꿨다.
+ * ★ 2026-12-12 — 무상이 유상 기간 뒤에 붙으면서 **구분**은 유상 종료일로 가른다(route 가 `paidEndDay` 로 구한다).
+ *   기준일은 그대로 (무상 포함) 종료일로 가른다.
  *   정산 기준일 = 중도해지일이 종료일보다 앞서면 중도해지일, 아니면 종료일 — shared `settleBasisDate` 와 같은 규칙이다
  *   (바꾸면 둘 다 바꾼다). 예치금 장부가 없는 기간만료 계약은 지금처럼 넣지 않는다.
  */
@@ -119,7 +121,11 @@ export interface SettlementQueueRow {
   terminated_day: string | null;
   /** 계약 시작일 `YYYY-MM-DD` — 정산 탭 목록의 「시작일」. */
   start_day: string;
+  /** 저장된 종료일 — 무상까지 포함한 끝이다. */
   end_day: string;
+  /** 유상 개월수(기간 칸) · 무상 개월수 — 구분(중도해지/기간만료)을 유상 종료일로 가르는 데 쓴다. */
+  period_months: number;
+  free_months: number;
   room_names: string | null;
   deposit_balance: number;
   settlement_id: string | null;
@@ -144,6 +150,7 @@ export async function listSettlementQueue(
             to_char(k.terminated_date, 'YYYY-MM-DD') AS terminated_day,
             to_char(k.start_date, 'YYYY-MM-DD')      AS start_day,
             to_char(k.end_date, 'YYYY-MM-DD')        AS end_day,
+            k.period_months, k.free_months,
             (SELECT string_agg(s.room_name, ' / ' ORDER BY cs.seq)
                FROM public.tb_s080_contract_spaces cs
                LEFT JOIN public.tb_s080_spaces s ON s.space_id = cs.space_id

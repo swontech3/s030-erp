@@ -21,6 +21,14 @@ describe('invoiceItemLabel', () => {
 });
 
 describe('matchesBillingFilter', () => {
+  it('★ 계약 조건(2026-12-06) — 있으면 그 계약만 · 비면 제한 없음 · 다른 조건과 함께', () => {
+    expect(matchesBillingFilter(row({ contractId: 'k-1' }), { ...all, contract: 'k-1' }, asOf)).toBe(true);
+    expect(matchesBillingFilter(row({ contractId: 'k-2' }), { ...all, contract: 'k-1' }, asOf)).toBe(false);
+    expect(matchesBillingFilter(row({ contractId: null }), { ...all, contract: 'k-1' }, asOf)).toBe(false);
+    expect(matchesBillingFilter(row({ contractId: 'k-2' }), { ...all, contract: null }, asOf)).toBe(true);
+    expect(matchesBillingFilter(row({ contractId: 'k-1' }), { ...all, contract: 'k-1', q: '없는' }, asOf)).toBe(false);
+  });
+
   it('납부기한 양 끝 포함 · 빈 값은 제한 없음', () => {
     expect(matchesBillingFilter(row(), { ...all, from: '2026-11-10', to: '2026-11-10' }, asOf)).toBe(true);
     expect(matchesBillingFilter(row(), { ...all, from: '2026-11-11' }, asOf)).toBe(false);

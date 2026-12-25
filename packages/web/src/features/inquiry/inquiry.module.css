@@ -755,6 +755,23 @@
   color: var(--color-danger);
 }
 
+/* 비밀번호 이름표 괄호 — 작고 보통 굵기, 회색(2026-12-13) */
+.labNote {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+/*
+ * 개인정보 동의 묶음 — 연락처 섹션 안(2026-12-13). 따로 있던 카드 대신
+ * 투명 테두리를 두어 동의 오류 때 전처럼 이 묶음만 붉게(.isErr) 한다.
+ */
+.agreeBox {
+  margin-top: 18px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+}
+
 .errBanner {
   margin-top: 20px;
   display: flex;
@@ -1084,4 +1101,110 @@
   font-weight: 700;
   text-decoration: none;
   white-space: nowrap;
+}
+
+/*
+ * ══ 문의하기 두 칸 (2026-12-13) ═══════════════════════════════════════════════
+ *
+ * ★ 새 class 만 쓴다 — 목록 · 글 보기와 함께 쓰는 규칙(.main · .sec · .fields · .formFoot)은
+ *   그대로다. 문의하기 화면만 PublicShell `wide` 로 본문을 넓힌다(머리 · 푸터는 800px).
+ * ★ 768 미만은 아래 규칙이 하나도 걸리지 않아 전처럼 한 줄로 쌓인다
+ *   (연락처 → 문의 내용 · [취소][문의 등록]).
+ */
+.mainWide {
+  max-width: 1120px;
+}
+
+@media (min-width: 768px) {
+  /* 본문 맨 위 32 → 24(1440 × 900 첫 화면에 [문의 등록]까지, 대표 정함) */
+  .mainWide {
+    padding-top: 24px;
+  }
+
+  /* 왼쪽 문의 내용 4.5 · 오른쪽 연락처 5.5 — 글 순서는 연락처가 먼저라 칸 자리로 바꿔 놓는다 */
+  .formCols {
+    display: grid;
+    grid-template-columns: minmax(0, 4.5fr) minmax(0, 5.5fr);
+    column-gap: 16px;
+    align-items: stretch;
+  }
+
+  /* 섹션 사이 여백 — 카드 위 16 → 8 */
+  .formCols > .sec {
+    margin-top: 8px;
+  }
+
+  .colMain {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .colSide {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  /* 오른쪽 칸 안 — 이름 · 회사명 / 연락처 · 이메일 / 비밀번호 (칸이 좁으면 한 줄에 하나) */
+  .sideFields {
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  }
+
+  .fName {
+    order: 1;
+  }
+
+  .fCompany {
+    order: 2;
+  }
+
+  .fPhone {
+    order: 3;
+  }
+
+  .fEmail {
+    order: 4;
+  }
+
+  .fPw {
+    order: 5;
+  }
+
+  /* 아래 가운데 [문의 등록][취소] — 등록이 폭을 다 가져가지 않는다. 단추 줄 위 24 → 16 */
+  .formFootCenter {
+    margin-top: 16px;
+    justify-content: center;
+  }
+
+  .formFootCenter .grow {
+    flex: 0 0 auto;
+    order: -1;
+  }
+}
+
+/*
+ * 오른쪽 칸 두 줄 — 이름 · 회사명 / 연락처 · 이메일 · 비밀번호(대표 정함 2026-12-13).
+ * ★ 1080 이상에서만 — 그보다 좁으면 세 칸이 160px 밑으로 내려가 위의 auto-fit(200px)로 둔다.
+ */
+@media (min-width: 1080px) {
+  .sideFields {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+
+  .fName,
+  .fCompany {
+    grid-column: span 3;
+  }
+
+  .fPhone,
+  .fEmail,
+  .fPw {
+    grid-column: span 2;
+  }
+}
+
+/* 문의 목록 [문의하기] — 검색 카드 아래 · 표 바로 위 왼쪽(2026-12-13). 제목 줄 오른쪽에서 옮김 */
+.listBar {
+  margin-top: 12px;
+  display: flex;
+  justify-content: flex-start;
 }

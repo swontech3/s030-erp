@@ -48,8 +48,9 @@ export interface BillingContract {
   build_id: string;
   status: string;
   payment_method: string | null;
+  /** 유료 개월수(기간 칸). 무상은 그 뒤에 붙는다. */
   period_months: number | null;
-  /** 무상 개월수. 계약 시작월부터 이 달 수만큼 0원 청구다. */
+  /** 무상 개월수. 유료 기간이 **끝난 뒤** 이 달 수만큼 0원 청구다(2026-12-12). */
   free_months: number;
   /** `YYYY-MM-DD`. */
   start_day: string;
@@ -496,16 +497,42 @@ export async function insertPayment(
   );
 }
 
+/**
+ * 수납 한 줄 — 고치거나 지우기 전에 찾는다.
+ *
+ * ★ `settled` — 그 수납이 붙은 청구서의 **계약에 처리된 정산**(정산 처리일 있음)이 있는가.
+ *   있으면 수정 · 삭제를 막는다(대표 결정 2026-12-12). 정산 처리가 넣은 환불 수납도
+ *   같은 계약의 수납이라 같이 막힌다. 판단은 이 한 곳 — `isContractSettled` 와 같은 조건이다.
+ */
 export async function findPayment(
   client: ScopedClient,
   paymentId: string,
-): Promise<{ payment_id: string; invoice_id: string } | null> {
-  const { rows } = await q<{ payment_id: string; invoice_id: string }>(
+): Promise<{ payment_id: string; invoice_id: string; settled: boolean } | null> {
+  const { rows } = await q<{ payment_id: string; invoice_id: string; settled: boolean }>(
     client,
-    `SELECT payment_id, invoice_id FROM public.tb_s080_payments WHERE payment_id = $1`,
+    `SELECT p.payment_id, p.invoice_id,
+            EXISTS (SELECT 1
+                      FROM public.tb_s080_invoices i
+                      JOIN public.tb_s080_settlements st ON st.contract_id = i.contract_id
+                     WHERE i.invoice_id = p.invoice_id AND st.processed_on IS NOT NULL) AS settled
+       FROM public.tb_s080_payments p
+      WHERE p.payment_id = $1`,
     [paymentId],
   );
   return rows[0] ?? null;
+}
+
+/** 계약에 처리된 정산(정산 처리일 있음)이 있는가 — 청구서 상세가 수납 [수정] · [삭제]를 막을 근거. */
+export async function isContractSettled(client: ScopedClient, contractId: string): Promise<boolean> {
+  const { rows } = await q<{ settled: number }>(
+    client,
+    `SELECT 1 AS settled
+       FROM public.tb_s080_settlements st
+      WHERE st.contract_id = $1 AND st.processed_on IS NOT NULL
+      LIMIT 1`,
+    [contractId],
+  );
+  return rows.length > 0;
 }
 
 export async function updatePayment(
@@ -670,7 +697,7 @@ export interface SettlementRow {
   company_name: string;
   biz_number: string | null;
   contract_room: string | null;
-  /** 실이용료를 「개월 + 일할」로 나누어 보여 줄 때 쓴다. */
+  /** 무상 개월수. ★ 2026-12-12 부터 실이용료 나누기(`usageChargeBreakdown`)는 이 값을 보지 않는다 — 무상은 유료 기간 뒤다. */
   free_months: number;
   /** 부가세 포함 월액(호실 납부액 합). */
   monthly_total: number;

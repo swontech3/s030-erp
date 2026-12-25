@@ -106,7 +106,7 @@ export function ServicesSection() {
             className={`${styles.inlineLink} ${styles.inlineLinkLg}`}
             href={inquiryHref('상담')}
           >
-            10분 무료 상담 받기
+            상담 받기
             <Icon name="arrow-right" size={16} />
           </a>
         </div>

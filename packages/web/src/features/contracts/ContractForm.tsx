@@ -30,11 +30,11 @@
  * ★ 잠금을 풀기 전에 **저장하고 새로고침해서 값이 남는지** 먼저 확인한다.
  *   "화면이 정상으로 보이는 것"과 "값이 남는 것"은 다른 문제다.
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { editableSections } from '@swonbiz/shared/domain/contract-status';
-import { Button, Icon, type ButtonProps, type IconName } from '@/components/ds';
+import { Button, Dialog, Icon, type ButtonProps, type IconName } from '@/components/ds';
 import styles from './contract-form.module.css';
 import { ConfirmDialog, localToday, type ConfirmKind, type ConfirmResult } from './ConfirmDialog';
 import { contractStatusName, contractStatusNamesOf } from './contract-status-name';
@@ -52,7 +52,22 @@ import {
 } from '@swonbiz/shared/domain/contract-renewal';
 import type { SpaceHolder } from '@swonbiz/shared/domain/space-occupancy';
 import { billingHref } from '@/features/billing/billing-model';
-import { SectionDocs, SECTION_DOCS_ID } from './SectionDocs';
+import { ContractAttach, type AttachDraft, type OtherDraft } from './ContractAttach';
+import {
+  TENANT_LIST_BACK_PARAM,
+  tenantListBackHref,
+  withTenantListBack,
+} from '@swonbiz/shared/domain/tenant-list-params';
+import {
+  ACCEPT_PENDING_MESSAGE,
+  RequestFailed,
+  SESSION_LOST_MESSAGE,
+  confirmNoticesOf,
+  isSessionLost,
+  stageThenSave,
+  type ConfirmNotices,
+  type StagedUpload,
+} from '@swonbiz/shared/domain/contract-save';
 import { SectionUsers } from './SectionUsers';
 import {
   DOMAIN_CUSTOM,
@@ -178,14 +193,11 @@ export interface MemberResponse {
 type Mode = 'create' | 'draft' | 'confirmed' | 'terminated' | 'cancelled';
 
 /**
- * Navigation API 중 [이전] 이 쓰는 부분만. `lib.dom` 에 아직 없어서 여기서 좁게 적는다.
- *
- * ★ 전부 물음표다 — 이 API 가 없는 브라우저면 [이전] 은 목록으로 간다. 그게 지금까지의
- *   동작이라 나빠지지 않는다.
+ * ★ 2026-12-06 (erp-contract-back-list2) 이 주소에 실려 온 목록 조건(`?list=`) — [이전] 이 쓰고,
+ *   신규 등록을 저장해 저장된 계약 주소로 옮길 때도 그대로 싣는다(옮긴 뒤에도 [이전] 이 같은 목록으로).
  */
-interface NavigationLike {
-  currentEntry?: { index: number };
-  entries?: () => { url?: string }[];
+function listBackNow(): string | null {
+  return new URLSearchParams(window.location.search).get(TENANT_LIST_BACK_PARAM);
 }
 
 interface Props {
@@ -223,6 +235,8 @@ interface Props {
    *   자기 것으로 세면 열어서 그대로 저장할 때 자기 호실이 목록에서 사라진다.
    */
   spaceHolders: SpaceHolder[];
+  /** ★ 2026-12-18 운영사인가 — [그룹웨어 동기화] 단추는 운영사에게만(확정 계약 — 2026-12-19 종료 계약은 숨김). */
+  operator?: boolean;
 }
 
 const TITLES: Record<Mode, string> = {
@@ -262,6 +276,9 @@ const RENEWAL_ACTIONS: readonly ActionKey[] = ['back', 'confirm'];
 
 type ActionKey = 'back' | 'cancel' | 'draftSave' | 'confirm' | 'docs' | 'terminate' | 'save';
 
+/** ★ 2026-12-05 저장 단추들 — [첨부파일 (n)] 이 이 중 첫 단추 바로 왼쪽에 선다 */
+const SAVE_KEYS: readonly ActionKey[] = ['draftSave', 'confirm', 'save'];
+
 /**
  * ★ `status` 가 있는 버튼은 **문구를 코드 테이블에서 가져온다**(`CONTRACT_ST`).
  *   그 버튼이 만드는 결과 상태의 이름이 곧 버튼 문구이기 때문이다 — 코드에서
@@ -279,7 +296,7 @@ const ACTION_DEFS: Record<
   ActionKey,
   { label: string; variant: NonNullable<ButtonProps['variant']>; icon?: IconName; status?: string }
 > = {
-  back: { label: '이전', variant: 'ghost' },
+  back: { label: '입주사·계약', variant: 'ghost' },
   cancel: { label: '계약취소', variant: 'danger', status: 'cancelled' },
   draftSave: { label: '임시저장', variant: 'ghost', icon: 'save' },
   confirm: { label: '계약확정', variant: 'primary', icon: 'circle-check' },
@@ -298,6 +315,7 @@ export function ContractForm({
   spaces,
   codes,
   spaceHolders,
+  operator = false,
 }: Props) {
   const router = useRouter();
   const status = contract?.status ?? null;
@@ -361,17 +379,9 @@ export function ContractForm({
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   /**
-   * 삐용 연동 상태(3-2). 서버가 준 값으로 시작하고, 확정·재시도가 그 자리에서 갱신한다.
-   *
-   * ★ 서버 값으로 **시작하는** 것이 중요하다. 확정 응답만 보고 배너를 띄우면 새로
-   *   고치는 순간 사라지고, 「계약은 됐는데 연결은 아직」인 회사가 조용히 남는다.
-   */
-  const [link, setLink] = useState<BbiyongLinkState | null>(company?.bbiyong ?? null);
-  /**
    * 연동 대상 회사. 저장된 계약이면 그 계약의 회사이고, 없으면 폼이 받은 회사다.
    *
-   * ★ 새로 만드는 계약(둘 다 `null`)에서는 배너가 뜨지 않는다 — 확정하면 `router.replace`
-   *   로 저장된 계약 화면으로 넘어가고, 그때 서버 값으로 다시 판정된다.
+   * ★ 2026-12-18 [그룹웨어 동기화] 단추가 이 회사를 맞춘다(연동 대기 배너는 지웠다 — 대표 결정).
    */
   const linkCompanyId = contract?.companyId ?? companyId;
 
@@ -388,6 +398,12 @@ export function ContractForm({
    * 화면 배너로만 알린다 — 다시 [저장] 하면 값 있는 다섯 칸을 다시 보낸다. [다시 시도] 대상이 아니다.
    */
   const [companySyncWarning, setCompanySyncWarning] = useState<string | null>(null);
+  /**
+   * ★ 2026-12-06 (erp-accept-pending) 계약확정 뒤 안내 창 — 수락 대기 · 회사 정보 반영 실패.
+   *   확정이면 폼이 다시 그려져(page 의 key 에 상태) 배너가 사라지므로, 다시 그리기 전에 창으로 알리고
+   *   [확인] 이면 지금처럼 확정 화면으로 간다(`go`).
+   */
+  const [afterConfirm, setAfterConfirm] = useState<{ notices: ConfirmNotices; go: () => void } | null>(null);
 
   const memberPending = users
     .map((row, index) => ({ name: effectiveName(row, index, companyState), reason: row.linkReason }))
@@ -447,7 +463,7 @@ export function ContractForm({
         것으로 보인다. `'none'` 이 이 화면의 「아직 확인 안 함」이다.
 
      돌려주는 값은 **덮은 칸 수**다 — 섹션 4 가 「n개 항목을 불러왔습니다」를 말한다. */
-  /* ── 아직 입주사가 없을 때 고른 첨부 파일 ────────────────────────────────
+  /* ── 고른 첨부 파일 — [저장] 때 올린다(2026-12-05 부터 이미 있는 입주사도) ──────────
      첨부는 **회사에 붙는다**. 그래서 신규 폼에서는 지금 올릴 수 없다. 그렇다고
      파일 고르기까지 막으면 사업자등록증으로 섹션 1 을 채울 수가 없다 —
      판독이 가장 쓸모 있는 순간이 그 빈 화면이다.
@@ -474,12 +490,12 @@ export function ContractForm({
      ★ 임시저장은 이 값을 보지 않는다. 사업자등록 신청 중인 회사는 등록증이 아직
        없고, 그 상태로 자리를 잡아 두는 것이 계약대기의 쓸모다.
 
-     ★ **붙들고 있는 파일도 「있는 것」으로 센다.** 확정 흐름이 `flushPendingDocs()`
-       로 먼저 올리고 나서 확정하므로, 서버가 볼 때는 이미 붙어 있다. 안 세면
+     ★ **붙들고 있는 파일도 「있는 것」으로 센다.** 확정 요청이 같은 트랜잭션에서
+       첨부 기록을 먼저 쓰고 서류를 보므로(2026-12-05 `saveAll`), 서버가 볼 때는 이미 붙어 있다. 안 세면
        방금 고른 파일을 두고 「없습니다」라고 말하게 된다. */
   const [attachedDocs, setAttachedDocs] = useState<FilePurpose[]>([]);
-  /** [계약확정] 을 눌러 막힌 적이 있는가. 누르기 전에는 빨간 안내를 띄우지 않는다. */
-  const [docsChecked, setDocsChecked] = useState(false);
+  /** ★ 2026-12-05 새로 더한 첨부 「기타」 줄(서류 이름 + 파일) — [저장] 때 올린다(공통 첨부 창 `ContractAttach`) */
+  const [otherDocs, setOtherDocs] = useState<OtherDraft[]>([]);
 
   const docsMissingText = missingDocsMessage(companyState.memberType, [
     ...attachedDocs,
@@ -496,41 +512,16 @@ export function ContractForm({
     memberTypes.find((t) => t.code === companyState.memberType)?.name ?? '';
 
   /**
-   * 붙들고 있던 파일을 올린다. **회사가 막 생긴 직후, 이동하기 전에** 부른다.
-   *
-   * ★ 한 장이 실패해도 나머지를 계속 올린다. 그리고 **저장 자체를 실패시키지 않는다** —
-   *   회사와 계약은 이미 저장됐고, 여기서 던지면 화면이 「저장 실패」로 보인다.
-   *   실패한 것은 붙들고 있던 자리에 그대로 남겨 다시 시도할 수 있게 둔다.
+   * ★ 2026-12-05 (erp-contract-save-atomic) — 저장은 요청 하나다. 실패하면 아무것도 남지 않으므로
+   *   12-03 의 「첫 등록이 만든 회사 · 계약을 기억해 두기」(`created`) · 「첨부 N건 실패 · 다시 올리기」는 없앴다.
    */
-  async function flushPendingDocs(forCompany: string): Promise<void> {
-    const entries = Object.entries(pendingDocs) as [FilePurpose, File][];
-    if (entries.length === 0) return;
-
-    const failed: FilePurpose[] = [];
-    for (const [purpose, file] of entries) {
-      try {
-        const res = await fetch(`/api/companies/${forCompany}/files?purpose=${purpose}`, {
-          method: 'POST',
-          headers: {
-            'content-type': file.type,
-            // ★ 한글 파일명이 헤더에 그대로 들어가면 규격 위반이라 프록시가 끊는다.
-            'x-file-name': encodeURIComponent(file.name),
-          },
-          body: file,
-        });
-        if (!res.ok) failed.push(purpose);
-      } catch {
-        failed.push(purpose);
-      }
-    }
-    // 올라간 것만 손에서 놓는다.
-    setPendingDocs((prev) => {
-      const next: Partial<Record<FilePurpose, File>> = {};
-      for (const p of failed) if (prev[p]) next[p] = prev[p];
-      return next;
-    });
-    if (failed.length > 0) notify(`첨부 ${failed.length}건을 올리지 못했습니다. 다시 시도해 주세요`);
-  }
+  const companyIdNow = companyId ?? null;
+  const contractIdNow = contract?.contractId ?? null;
+  /** [삭제]를 누른 첨부 기록 — [저장] 때 `removeFiles` 로 같은 트랜잭션에서 지운다 */
+  const [removedDocs, setRemovedDocs] = useState<string[]>([]);
+  const removeDoc = useCallback((fileId: string) => setRemovedDocs((prev) => (prev.includes(fileId) ? prev : [...prev, fileId])), []);
+  /** 섹션 4 를 다시 그려 첨부 목록을 새로 받게 한다(저장한 뒤 — 섹션이 그 사실을 모른다) */
+  const [docsReload, setDocsReload] = useState(0);
 
   const applyBizReg = (fields: BizRegFields): number => {
     const { patch, applied, resetBizCheck } = bizRegPatch(
@@ -562,7 +553,7 @@ export function ContractForm({
       //   비어 있으면 보내지 않는다: 빈 이름끼리 걸리면 전부 중복이 된다.
       if (companyState.company.trim()) query.set('companyName', companyState.company.trim());
       // ★ 자기 자신을 중복으로 보고하지 않게 지금 편집 중인 회사를 알려 준다.
-      if (companyId) query.set('selfCompanyId', companyId);
+      if (companyIdNow) query.set('selfCompanyId', companyIdNow);
       const res = await fetch(`/api/companies/biz-check?${query.toString()}`, { cache: 'no-store' });
       const body = (await res.json()) as BizCheckResult & { message?: string };
       if (!res.ok) throw new Error(body.message ?? '확인하지 못했습니다');
@@ -624,70 +615,47 @@ export function ContractForm({
        * ★ DB 에 남지 않는다 — 실패는 화면 배너로만 알린다(`companySyncWarning`).
        */
       companySync?: { kind: 'ok' } | { kind: 'failed'; reason: string } | null;
+      /** ★ 2026-12-06 에스원 첫 등록 응답이 수락 대기면 true(확정 응답만) — 확정 뒤 안내 창(`confirmNoticesOf`) */
+      acceptPending?: boolean | null;
     };
-    if (!res.ok) throw new Error(data.message ?? '저장에 실패했습니다');
+    // ★ 상태 코드를 들고 던진다 — 저장 중 401(로그인 끊김)은 다른 말을 한다(`saveAll`).
+    if (!res.ok) throw new RequestFailed(res.status, data.message ?? '저장에 실패했습니다');
     return data;
   }
 
-  /**
-   * 섹션 1·3 저장 — 입주사(`tb_s080_companies`)와 구성원(`tb_s080_members`)이다.
-   *
-   * ★ 계약이 아니라 **회사**에 붙는 값이다. 그래서 계약 ID 가 아직 없어도 저장되고,
-   *   재계약을 해도 같은 명부를 계속 쓴다(3-4 작업 A-3).
-   *
-   * ★ 저장 뒤 새로 생긴 `memberId` 를 화면 상태에 되돌려 넣는다. 이걸 빼면 **저장할
-   *   때마다 같은 사람이 새로 만들어지고** 옛 행은 비활성으로 밀린다.
-   */
-  async function saveTenant(): Promise<string> {
+  /** 섹션 1 → 입주사 본문(`PATCH /companies/:id` · 첫 등록 `POST /contracts` 의 `company`). */
+  function tenantBody() {
     const ownerEmail = joinEmail(companyState.emailId, currentDomain(companyState));
-
-    const body = {
-      companyName: companyState.company,
-      bizNumber: companyState.bizno,
-      // 법인이 아니면 법인등록번호를 비운다 — 화면에서 꺼진 칸의 옛 값을 남기지 않는다.
-      corpNumber: isCorpMemberType(companyState.memberType) ? companyState.corpno : null,
-      ceoName: companyState.ceo,
-      // ★ 화면 「업태」 → business_type, 화면 「업종」 → business_item(=종목).
-      //   DB 주석 기준이다. 사업자등록증의 「업태/종목」과 맞춘 것이고 판단이 필요했던 자리다.
-      businessType: companyState.bizKind,
-      businessItem: companyState.industry,
-      memberType: companyState.memberType,
-      tel: companyState.phone,
-      email: ownerEmail,
-      // ★ 대표자 **자택** 주소다(011). 사업장 주소(`address`)에 넣지 않는다.
-      ceoZipCode: companyState.zip,
-      ceoAddress: companyState.addr1,
-      ceoAddressDetail: companyState.addr2,
-      memo: companyState.note1,
+    return {
+      ownerEmail,
+      body: {
+        companyName: companyState.company,
+        bizNumber: companyState.bizno,
+        // 법인이 아니면 법인등록번호를 비운다 — 화면에서 꺼진 칸의 옛 값을 남기지 않는다.
+        corpNumber: isCorpMemberType(companyState.memberType) ? companyState.corpno : null,
+        ceoName: companyState.ceo,
+        // ★ 화면 「업태」 → business_type, 화면 「업종」 → business_item(=종목).
+        //   DB 주석 기준이다. 사업자등록증의 「업태/종목」과 맞춘 것이고 판단이 필요했던 자리다.
+        businessType: companyState.bizKind,
+        businessItem: companyState.industry,
+        memberType: companyState.memberType,
+        tel: companyState.phone,
+        email: ownerEmail,
+        // ★ 대표자 **자택** 주소다(011). 사업장 주소(`address`)에 넣지 않는다.
+        ceoZipCode: companyState.zip,
+        ceoAddress: companyState.addr1,
+        ceoAddressDetail: companyState.addr2,
+        memo: companyState.note1,
+      },
     };
+  }
 
-    /**
-     * ★★ `companyId` 가 없으면 **여기서 입주사를 만든다.** `[신규 입주사 등록]` 이
-     *    `/contracts/new` 를 그냥 열기 때문이다 — 예전에는 별도 모달이 회사를 먼저
-     *    만들었고, 그 모달은 저장 경로가 없어 아무것도 남지 않았다.
-     *
-     * ★ 건물은 섹션 2 의 값을 그대로 보낸다. `NOT NULL` 인데 화면이 아는 값이
-     *   거기뿐이고, 새 폼은 건물이 하나라 기본값이 이미 채워져 있다(`seedTerms`).
-     *
-     * ★ 삐용 회사·대표 등록은 **아직 붙지 않는다**(3-2, ROADMAP 작업 15).
-     *   지금 만드는 것은 ERP 의 입주사 행 하나다.
-     */
-    let id: string;
-    if (!companyId) {
-      const created = await send('/api/companies', 'POST', { ...body, buildId: terms.buildId });
-      if (!created.companyId) throw new Error('저장은 됐는데 입주사 ID 가 오지 않았습니다');
-      id = created.companyId;
-    } else {
-      id = companyId;
-      const patched = await send(`/api/companies/${id}`, 'PATCH', body);
-      // ★ 저장할 때마다 다시 보낸다 — 성공 · 안 보냄이면 앞의 실패 배너를 지운다.
-      setCompanySyncWarning(patched.companySync?.kind === 'failed' ? patched.companySync.reason : null);
-    }
-
+  /** 섹션 3 → 저장할 구성원(화면 줄 번호와 함께 — 저장 뒤 새 `memberId` 를 그 줄에 되돌려 넣는다). */
+  function keptMembers(ownerEmail: ReturnType<typeof joinEmail>) {
     // 미체크 행은 저장에서 뺀다 — **입력값은 화면에 그대로 둔다**(명세 섹션 3).
     // 이름이 빈 줄도 뺀다. 임시저장 중에는 대표자조차 비어 있을 수 있는데, 그걸
     // 오류로 막으면 회사 정보까지 저장하지 못한다.
-    const kept = users
+    return users
       .map((row, index) => ({ row, index }))
       .filter(({ row, index }) => (index === 0 || row.selected) && effectiveName(row, index, companyState))
       .map(({ row, index }) => ({
@@ -711,11 +679,18 @@ export function ContractForm({
           memo: row.memo,
         },
       }));
+  }
 
-    const saved = await send(`/api/companies/${id}/members`, 'PUT', {
-      members: kept.map((k) => k.payload),
-    });
-
+  /**
+   * 저장 응답의 구성원을 화면 줄에 되돌려 넣는다 — `PUT /companies/:id/members` 와 첫 등록 `POST /contracts` 가
+   * 같은 모양(`members` · `bbiyongPending`)으로 준다.
+   *
+   * ★ 이걸 빼면 **저장할 때마다 같은 사람이 새로 만들어지고** 옛 행은 비활성으로 밀린다.
+   */
+  function applySavedMembers(
+    kept: { index: number }[],
+    saved: { members?: { memberId: string }[]; bbiyongPending?: { memberId: string; reason: string }[] },
+  ) {
     // 서버가 돌려준 순서는 우리가 보낸 순서(sort_order)와 같다.
     const assigned = saved.members ?? [];
     /**
@@ -733,62 +708,128 @@ export function ContractForm({
         return { ...row, memberId, linkReason: memberId ? (pendingBy.get(memberId) ?? null) : null };
       }),
     );
-
-    // ★ 만들었든 고쳤든 **확정된 입주사 ID** 를 돌려준다. 계약 저장이 이 값을 쓴다 —
-    //   새로 만든 경우 `companyId` prop 은 아직 `null` 이라 그걸 보면 안 된다.
-    return id;
   }
 
-  /** 계약을 만들거나(create) 고친다(draft). 돌려주는 값은 계약 ID 다. */
-  async function saveContract(nextStatus: 'draft' | 'confirmed', forCompany: string): Promise<string> {
-    if (contract) {
-      await send(`/api/contracts/${contract.contractId}`, 'PATCH', payload());
-      return contract.contractId;
-    }
-    const data = await send('/api/contracts', 'POST', {
-      ...payload(),
-      companyId: forCompany,
-      status: nextStatus,
-      /*
-       * ★ 재계약 이력(CSCH-04). 서버가 이 값이 **정말 이 회사 계약인지** 다시 본다
-       *   (`rejectRenewal`) — 주소창에서 온 값이라 화면을 믿지 않는다.
-       *
-       * ★ 이전 계약은 그대로 둔다. 자동 종료가 없다.
-       */
-      renewedFromContractId: renewal?.contractId ?? null,
+  /** 붙들고 있는 첨부 한 장을 저장소에만 올린다(`POST /api/contracts/files` — DB 는 쓰지 않는다). */
+  async function stageDoc(
+    purpose: FilePurpose,
+    file: File,
+    newCompanyKey: string | null,
+    docName: string | null,
+  ): Promise<StagedUpload> {
+    const query = new URLSearchParams({ purpose, memberType: companyState.memberType });
+    // ★ 2026-12-05 「기타」만 서류 이름을 싣는다 — 서버가 다시 본다(`rejectDocName`)
+    if (docName !== null) query.set('docName', docName);
+    // ★ 이미 있는 입주사면 그 회사 자리, 첫 등록이면 건물(섹션 2)의 운영사 자리 — 회사번호는 서버가 미리 정한다.
+    if (companyIdNow) query.set('companyId', companyIdNow);
+    else if (newCompanyKey) query.set('newCompanyKey', newCompanyKey);
+    else query.set('buildId', terms.buildId);
+    const res = await fetch(`/api/contracts/files?${query.toString()}`, {
+      method: 'POST',
+      headers: {
+        'content-type': file.type,
+        // ★ 한글 파일명이 헤더에 그대로 들어가면 규격 위반이라 프록시가 끊는다.
+        'x-file-name': encodeURIComponent(file.name),
+      },
+      body: file,
     });
-    applyLink(data);
-    if (!data.contractId) throw new Error('저장은 됐는데 계약 ID 가 오지 않았습니다');
-    return data.contractId;
+    const data = (await res.json().catch(() => ({}))) as { token?: string; newCompanyKey?: string | null; message?: string };
+    if (!res.ok || !data.token) throw new RequestFailed(res.status, data.message ?? '파일을 올리지 못했습니다');
+    return { token: data.token, newCompanyKey: data.newCompanyKey ?? null };
   }
 
   /**
-   * 확정 응답의 삐용 연동 결과를 배너에 반영한다.
+   * ══════════════════════════════════════════════════════════════════════
+   * ★★ 저장 — 2026-12-05 (erp-contract-save-atomic · 대표 결정 (가))
+   * ══════════════════════════════════════════════════════════════════════
+   * ① 붙인 첨부를 저장소에 먼저 올린다. 하나라도 실패하면 저장 요청을 보내지 않고 올린 것을 지운다.
+   * ② 계약 저장 요청 **하나**에 섹션 1 · 2 · 3 과 첨부 표 · 지울 첨부를 싣는다 — 서버가 한 트랜잭션에 넣는다.
+   *    [계약확정]이면 확정(서류 검사 · 청구서 · 예치금)도 그 안이다. 실패하면 아무것도 남지 않는다.
+   *    에스원 연동은 지금처럼 서버가 커밋 뒤에 한다.
    *
-   * ★ 확정이 아닌 응답에는 `bbiyong` 이 없다(`null`). 그때는 **건드리지 않는다** —
-   *   덮어쓰면 임시저장 한 번으로 「연동 대기」 배너가 사라진다.
+   *   next  'draft'     [임시저장] — 새 계약은 POST, 있는 계약은 PATCH
+   *         'confirmed' [계약확정] — 새 계약은 POST(status confirmed), 계약대기는 PATCH(status confirmed)
+   *         'tenant'    확정된 계약의 [저장] — 섹션 1 · 3 · 4 만(PATCH tenantOnly)
+   *
+   * ★ 실패하면 화면을 옮기지 않는다 — 입력 · 붙인 파일이 그대로다. 401(로그인 끊김)은 `SESSION_LOST_MESSAGE`.
    */
-  function applyLink(data: { bbiyong?: string | null; bbiyongReason?: string | null }): void {
-    if (!data.bbiyong) return;
-    setLink((prev) => ({
-      orgId: prev?.orgId ?? null,
-      orgCode: prev?.orgCode ?? null,
-      status: data.bbiyong === 'pending' ? 'pending' : 'linked',
-      reason: data.bbiyongReason ?? null,
-    }));
+  async function saveAll(next: 'draft' | 'confirmed' | 'tenant') {
+    const { ownerEmail, body: company } = tenantBody();
+    const kept = keptMembers(ownerEmail);
+    const files: [FilePurpose, File, string | null][] = [
+      ...(Object.entries(pendingDocs) as [FilePurpose, File][]).map(([p, f]): [FilePurpose, File, string | null] => [p, f, null]),
+      // ★ 2026-12-05 새 「기타」 — 서류 이름과 함께(파일이 있는 줄만)
+      ...otherDocs.flatMap((o): [FilePurpose, File, string | null][] => (o.file ? [['OTHER', o.file, o.docName]] : [])),
+    ];
+    let data: Awaited<ReturnType<typeof send>>;
+    try {
+      data = await stageThenSave({
+        files,
+        stage: ([purpose, file, docName], key) => stageDoc(purpose, file, key, docName),
+        discard: async (tokens) => {
+          await fetch('/api/contracts/files/discard', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ files: tokens }),
+          });
+        },
+        save: ({ tokens, newCompanyKey }) => {
+          const tenant = {
+            company,
+            members: kept.map((k) => k.payload),
+            files: tokens,
+            removeFiles: removedDocs,
+          };
+          if (next === 'tenant') {
+            if (!contractIdNow) throw new Error('계약이 아직 저장되지 않았습니다');
+            return send(`/api/contracts/${contractIdNow}`, 'PATCH', { ...tenant, tenantOnly: true });
+          }
+          if (contractIdNow) {
+            return send(`/api/contracts/${contractIdNow}`, 'PATCH', {
+              ...payload(),
+              ...tenant,
+              ...(next === 'confirmed' ? { status: 'confirmed' } : {}),
+            });
+          }
+          return send('/api/contracts', 'POST', {
+            ...payload(),
+            ...tenant,
+            // ★ 첫 등록은 `companyId` 없이 `company` 로 회사를 만든다. 첨부를 올렸으면 서버가 미리 정한 회사번호 열쇠를 다시 보낸다.
+            ...(companyIdNow ? { companyId: companyIdNow } : { newCompanyKey }),
+            status: next,
+            /*
+             * ★ 재계약 이력(CSCH-04). 서버가 이 값이 **정말 이 회사 계약인지** 다시 본다
+             *   (`rejectRenewal`) — 주소창에서 온 값이라 화면을 믿지 않는다.
+             *
+             * ★ 이전 계약은 그대로 둔다. 자동 종료가 없다.
+             */
+            renewedFromContractId: renewal?.contractId ?? null,
+          });
+        },
+      });
+    } catch (err) {
+      if (isSessionLost(err)) throw new Error(SESSION_LOST_MESSAGE);
+      throw err;
+    }
+    // ★ 저장할 때마다 다시 보낸다 — 성공 · 안 보냄이면 앞의 실패 배너를 지운다.
+    setCompanySyncWarning(data.companySync?.kind === 'failed' ? data.companySync.reason : null);
+    applySavedMembers(kept, data);
+    setPendingDocs({});
+    setOtherDocs([]);
+    setRemovedDocs([]);
+    setDocsReload((n) => n + 1);
+    const id = data.contractId ?? contractIdNow;
+    if (!id) throw new Error('저장은 됐는데 계약 ID 가 오지 않았습니다');
+    return { id, notices: confirmNoticesOf(data) };
   }
 
   /**
-   * [다시 시도] — 삐용 회사 등록을 한 번 더.
-   *
-   * ★★ 이 버튼은 **이 화면에만 있다.** 삐용 회사 생성은 계약 확정의 뒷부분이고,
-   *    확정을 누르는 자리가 여기다. 입주사 목록은 「미연동」을 보여 주기만 한다
-   *    (`CLAUDE.md` 한 업무 한 화면).
-   *
-   * ★ 서버가 멱등이다 — 이미 연결된 회사는 `already` 로 답하고 삐용을 부르지 않는다.
-   *   두 번 눌러 회사가 둘 만들어지는 일이 없다.
+   * ★ 2026-12-18 [그룹웨어 동기화] — 지금 ERP 상태에 그룹웨어를 맞춘다(대표 결정 · 서버 `syncGroupwareForCompany`).
+   *   연결 없음 → 등록(살아 있는 계약이 없으면 보내지 않고 성공) · 연결 있음 → 회사 정보 다시 보내기 + 재입주(계약 있음) · 퇴실(계약 없음).
+   *   결과는 알림 한 줄 — 성공 「그룹웨어 동기화를 마쳤습니다」 · 실패는 서버 사유 그대로.
+   * ★ 예전 「연동 대기」 배너 · [다시 시도]를 대신한다. 이 단추는 이 화면에만 있다(한 업무 한 화면).
    */
-  const retryLink = (forCompany: string) =>
+  const syncGroupware = (forCompany: string) =>
     run(async () => {
       const res = await fetch(`/api/companies/${encodeURIComponent(forCompany)}/bbiyong-link`, {
         method: 'POST',
@@ -798,28 +839,11 @@ export function ContractForm({
       const data = (await res.json().catch(() => ({}))) as {
         message?: string;
         bbiyong?: string;
-        orgCode?: string | null;
-        orgId?: number | null;
         reason?: string | null;
       };
-      if (!res.ok) throw new Error(data.message ?? '다시 시도하지 못했습니다');
-
-      /*
-       * ★ [다시 시도] 는 등록만이 아니다 — 회사 상태에 따라 퇴실·재입주도 한다
-       *   (`retryBbiyongForCompany`). `pending` 만이 아직이고 나머지는 다 끝난 것이다:
-       *     linked  새로 등록했다        already  이미 등록돼 있었다
-       *     synced  퇴실·재입주를 보냈다  skipped  보낼 것이 없었다
-       * ★★ 목록에 없는 값이 와도 **대기로 떨어지지 않게** `pending` 만 본다. 서버가
-       *    결과 종류를 더 늘렸을 때 화면이 멀쩡한 회사에 배너를 띄우지 않는다.
-       */
-      const done = data.bbiyong !== 'pending';
-      setLink({
-        orgId: data.orgId ?? null,
-        orgCode: data.orgCode ?? link?.orgCode ?? null,
-        status: done ? 'linked' : 'pending',
-        reason: done ? null : (data.reason ?? null),
-      });
-      notify(done ? '삐용에 반영했습니다' : (data.reason ?? '아직 연결하지 못했습니다'));
+      if (!res.ok) throw new Error(data.message ?? '그룹웨어 동기화를 하지 못했습니다');
+      // ★ `pending` 만이 실패다 — 목록에 없는 값이 와도 실패로 떨어지지 않게 그것만 본다.
+      notify(data.bbiyong === 'pending' ? (data.reason ?? '그룹웨어 동기화를 하지 못했습니다') : '그룹웨어 동기화를 마쳤습니다');
     });
 
   const run = async (fn: () => Promise<void>) => {
@@ -878,14 +902,10 @@ export function ContractForm({
     if (blockOnMissing(missingForDraft(companyState))) return;
     if (blockOnFreeMonths()) return;
     return run(async () => {
-      // 회사·사용자를 먼저 저장한다. 계약 쪽이 필수값 때문에 막히더라도 여기까지는
-      // 남는다 — 임시저장의 뜻이 그거다.
-      const savedCompanyId = await saveTenant();
-      // ★ 회사가 생긴 직후, **이동하기 전에** 붙들고 있던 첨부를 올린다.
-      await flushPendingDocs(savedCompanyId);
-      const id = await saveContract('draft', savedCompanyId);
+      // ★ 2026-12-05 — 첨부 먼저 저장소에, 그다음 회사 · 직원 · 계약 · 첨부 기록을 요청 하나 · 트랜잭션 하나로(`saveAll`).
+      const { id } = await saveAll('draft');
       notify('임시저장했습니다');
-      if (!contract) router.replace(`/contracts/${id}`);
+      if (!contract) router.replace(withTenantListBack(`/contracts/${id}`, listBackNow()));
       else router.refresh();
     });
   };
@@ -903,12 +923,9 @@ export function ContractForm({
     if (blockOnMissing(missing)) return;
     if (blockOnFreeMonths()) return;
     if (docsMissingText) {
-      setDocsChecked(true);
+      // ★ 2026-12-05 — 첨부 서류 섹션이 없어졌다. 빠진 서류는 머리말의 빨간 줄과 [첨부파일 (n)] 의 붉은 점이 알린다.
       setSaveError(docsMissingText);
       setInvalid([]);
-      requestAnimationFrame(() => {
-        document.getElementById(SECTION_DOCS_ID)?.scrollIntoView({ block: 'start' });
-      });
       return;
     }
     setConfirmKind('confirm');
@@ -920,17 +937,26 @@ export function ContractForm({
       if (!kind) return;
 
       if (kind === 'confirm') {
-        const savedCompanyId = await saveTenant();
-        await flushPendingDocs(savedCompanyId);
-        // create 는 한 번에 confirmed 로 만들고, draft 는 섹션 2 를 먼저 저장한 뒤 전이한다 —
-        // 저장하지 않고 전이하면 화면에 보이는 값과 확정된 값이 갈린다.
-        const id = await saveContract('confirmed', savedCompanyId);
-        // ★ draft → confirmed 는 이쪽 응답이 삐용 연동 결과를 들고 온다.
-        if (contract) applyLink(await send(`/api/contracts/${id}/status`, 'POST', { to: 'confirmed' }));
-        setConfirmKind(null);
-        notify('확정 처리했습니다');
-        if (!contract) router.replace(`/contracts/${id}`);
-        else router.refresh();
+        /*
+         * ★ 2026-12-05 — 첨부 먼저 저장소에, 그다음 회사 · 직원 · 계약 · 첨부 기록 · 확정(서류 검사 · 청구서 · 예치금)을
+         *   요청 하나 · 트랜잭션 하나로(`saveAll`). 실패하면 아무것도 남지 않고 화면에 그대로 남는다.
+         *   삐용 연동 결과는 그 응답이 들고 온다(연동 대기 배너는 2026-12-18 지웠다 — [그룹웨어 동기화]).
+         */
+        try {
+          const { id, notices } = await saveAll('confirmed');
+          setConfirmKind(null);
+          notify('확정 처리했습니다');
+          const go = () => {
+            if (!contract) router.replace(withTenantListBack(`/contracts/${id}`, listBackNow()));
+            else router.refresh();
+          };
+          // ★ 2026-12-06 수락 대기 · 반영 실패면 폼을 다시 그리기 전에 창으로 알린다 — [확인] 이면 go
+          if (notices) setAfterConfirm({ notices, go });
+          else go();
+        } catch (err) {
+          setConfirmKind(null);
+          throw err;
+        }
         return;
       }
 
@@ -947,31 +973,18 @@ export function ContractForm({
     });
 
   /**
-   * [이전] — **온 곳으로 되돌아간다.**
+   * [이전] — **늘 입주사·계약 목록(`/tenants/contracts`)으로 간다.** 계약 상세 · 신규 등록 · 재계약 같은 단추다.
    *
-   * 늘 `/tenants/contracts` 로 밀어 넣으면 호실 현황이나 대시보드에서 계약을 연
-   * 운영자가 엉뚱한 화면에 떨어진다. 그래서 히스토리를 한 칸 뒤로 간다.
-   *
-   * ★★ 다만 **되돌아갈 곳이 있을 때만**이다. 주소를 직접 치거나 새 탭으로 연 계약에서
-   *    `back()` 을 부르면 이 앱 바깥(빈 탭·다른 사이트)으로 나가 버린다. 그때는
-   *    입주사 목록으로 보내되 **그 입주사가 골라진 채로**(`?companyId=`) 연다 —
-   *    목록 맨 위로 떨어뜨리면 방금 보던 회사를 다시 찾아야 한다.
-   *
-   * ★ 판정은 Navigation API 다. `history.length` 로는 알 수 없다 — 새 탭에서도 1 이
-   *   아닐 수 있고, 앱 안에서 몇 번 움직였는지와 무관하다(실제로 확인했다).
-   *   `entries()[i-1].url` 은 **같은 출처일 때만** 문자열이라, 앞 화면이 남의 사이트면
-   *   저절로 거짓이 된다.
+   * ★ 2026-12-06 (erp-contract-back-list2) 브라우저 기록(뒤로 가기 · Navigation API)을 쓰지 않는다 — 에스원 틀 안에서는
+   *   틀의 기록만 보고 「바로 앞이 목록」이라 판정해도 뒤로 가기는 탭 전체 기록을 되돌려 청구 · 수납 · 문의상담관리 등으로 갔다.
+   *   대신 목록이 이 화면으로 올 때 자기 조건(칩 · 회사명 · 대표자명 · 고른 회사)을 `?list=` 한 칸에 실어 보낸다.
+   *   - 그 칸이 있으면 그 조건으로 목록
+   *   - 없으면 그 계약의 회사를 골라 둔 목록(`?companyId=`) · 회사가 없으면(신규 등록) 목록 처음 상태
+   *   ★ 그 칸에서는 목록 조건만 꺼낸다 — 다른 주소로 가지 않는다(`tenantListBackHref`).
    */
   const goBack = () => {
-    const nav = (window as unknown as { navigation?: NavigationLike }).navigation;
-    const here = nav?.currentEntry?.index ?? -1;
-    const prev = here > 0 ? nav?.entries?.()[here - 1] : undefined;
-    if (typeof prev?.url === 'string' && prev.url.startsWith(window.location.origin)) {
-      router.back();
-      return;
-    }
     const target = contract?.companyId ?? renewal?.companyId ?? companyId ?? null;
-    router.push(target ? `/tenants/contracts?companyId=${encodeURIComponent(target)}` : '/tenants/contracts');
+    router.push(tenantListBackHref(listBackNow(), target));
   };
 
   const onAction = (key: ActionKey) => {
@@ -999,13 +1012,49 @@ export function ContractForm({
         // 확정 이후의 [저장]은 **섹션 1·3 만** 저장한다. 섹션 2 는 잠겨 있어
         // PATCH 를 보내면 서버가 409 로 거절한다 — 아예 보내지 않는다.
         void run(async () => {
-          await saveTenant();
+          await saveAll('tenant');
           notify('저장했습니다');
           router.refresh();
         });
         return;
     }
   };
+
+  /** ★ 2026-12-05 [첨부파일 (n)] + 첨부파일 popup(공통 부품) — 예전 「첨부 서류」 섹션 자리 */
+  const attachDraft: AttachDraft = { pending: pendingDocs, others: otherDocs, removed: removedDocs };
+  /**
+   * ★ 2026-12-18 [그룹웨어 동기화] — [저장] 바로 뒤 · 운영사만.
+   * ★ 2026-12-19 대표 결정 — 계약 중(확정) 계약에서만 보인다. 종료 계약은 동기화가 필요 없어 숨긴다.
+   */
+  const syncButton =
+    operator && !renewal && mode === 'confirmed' && linkCompanyId ? (
+      <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => syncGroupware(linkCompanyId)}>
+        그룹웨어 동기화
+      </Button>
+    ) : null;
+  const attachButton = (
+    <ContractAttach
+      // ★ 저장한 뒤 다시 그려 첨부 목록을 새로 받는다
+      key={docsReload}
+      companyId={companyIdNow}
+      memberType={companyState.memberType}
+      readOnly={frozen}
+      draftable={!renewal}
+      busy={busy}
+      value={attachDraft}
+      onCommit={(next, bizReg) => {
+        setPendingDocs(next.pending);
+        setOtherDocs(next.others);
+        setRemovedDocs(next.removed);
+        const applied = bizReg ? applyBizReg(bizReg) : 0;
+        if (applied > 0) notify(`${applied}개 항목을 불러왔습니다. 확인해 주세요 · 저장할 때 함께 첨부됩니다`);
+        else if (bizReg) notify('읽어 낸 항목이 없습니다. 저장할 때 함께 첨부됩니다');
+      }}
+      onAttached={setAttachedDocs}
+      missingRequired={docsMissingText !== null}
+      onNotify={notify}
+    />
+  );
 
   return (
     <div className={styles.page}>
@@ -1016,14 +1065,16 @@ export function ContractForm({
               ★ 재계약은 제목이 다르다. 「계약 등록」으로 보이면 값이 미리 채워져 있는
                 이유가 화면 어디에도 없고, 운영자가 남의 값이 섞였다고 의심한다.
             */}
-            <h1 className={styles.pageTitle}>{renewal ? '재계약' : TITLES[mode]}</h1>
-            <HeadNote
-              mode={mode}
-              missing={missing.length}
-              terminatedDate={contract?.terminatedDate ?? null}
-              statusChangedAt={statusChangedAt}
-              statusNames={statusNames}
-            />
+            {/* ★ 2026-11-29 정한 것 1 — 종료 · 확정 · 취소의 「날짜 + 상태」 = 제목 옆 괄호(제목보다 작은 글씨) · 제목 아래 줄은 없앴다 */}
+            <h1 className={styles.pageTitle}>
+              {renewal ? '재계약' : TITLES[mode]}
+              <HeadNote
+                mode={mode}
+                terminatedDate={contract?.terminatedDate ?? null}
+                statusChangedAt={statusChangedAt}
+                statusNames={statusNames}
+              />
+            </h1>
             {/*
               ★ 이어받은 계약을 **화면에 남긴다.** DB 의 `renewed_from_contract_id` 만
                 있으면 운영자는 이 계약이 어디서 왔는지 알 방법이 없다. 저장 전에는
@@ -1060,9 +1111,13 @@ export function ContractForm({
             ) : null}
           </div>
           <div className={styles.headActions}>
-            {(renewal ? RENEWAL_ACTIONS : ACTIONS[mode]).map((key) => {
+            {(renewal ? RENEWAL_ACTIONS : ACTIONS[mode]).map((key, i, keys) => {
               const def = ACTION_DEFS[key];
               return (
+                <Fragment key={key}>
+                {/* ★ 2026-12-05 [첨부파일 (n)] — 저장 단추([임시저장] · [계약확정] · [저장]) 중 첫 단추 바로 왼쪽.
+                    저장 단추가 없는 화면(종료 · 취소)은 맨 끝 · 보기만 */}
+                {key === keys.find((k) => SAVE_KEYS.includes(k)) ? attachButton : null}
                 <Button
                   key={key}
                   type="button"
@@ -1074,6 +1129,10 @@ export function ContractForm({
                 >
                   {def.status ? contractStatusName(statusNames, def.status) : def.label}
                 </Button>
+                {key === 'save' ? syncButton : null}
+                {i === keys.length - 1 && !keys.some((k) => SAVE_KEYS.includes(k)) ? attachButton : null}
+                {i === keys.length - 1 && !keys.includes('save') ? syncButton : null}
+                </Fragment>
               );
             })}
           </div>
@@ -1089,48 +1148,46 @@ export function ContractForm({
             </div>
           ) : null}
 
-          {/*
-            ══════════════════════════════════════════════════════════════════
-            ★★ 삐용 연동 대기 (3-2)
-            ══════════════════════════════════════════════════════════════════
-            계약 확정은 삐용을 기다리지 않는다 — 삐용이 죽어도 계약은 확정되고 청구서도
-            만들어진다(대표 결정 2026-09-30). 그 대가로 **「계약은 됐는데 삐용 연결은
-            아직」인 상태가 존재한다.** 이 배너가 그 상태의 유일한 출구다. 없으면 아무도
-            모르고 지나가고, 그 회사 대표는 영원히 로그인할 수 없다.
-
-            ★ 사유는 서버가 준 문구를 **그대로** 쓴다 — 무엇을 고쳐야 하는지가 거기 있다
-              (값이 비었는지, 권한이 없는지, 삐용이 안 떠 있는지).
-            ★ 연결된 뒤에는 배너가 사라진다. 단체코드를 읽기 전용으로 보여주는 것은
-              입주사 상세(3-4)의 일이다 — 여기는 계약 화면이다.
-          */}
-          {link?.status === 'pending' && linkCompanyId ? (
-            <div className={styles.linkPending} role="status" data-bbiyong-link="pending">
-              <Icon name="circle-alert" size={16} />
-              <span>
-                <b>삐용 연동 대기</b> — 계약은 확정됐습니다. {link.reason ?? '삐용에 회사를 만들지 못했습니다.'}
-              </span>
-              {/* 배너 안의 단추는 한 줄 높이(32px)에 맞춘다 — 머리 단추(40px)는 여기서 너무 크다. */}
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                style={{ height: 32, padding: '0 12px', fontSize: 'var(--text-micro-size)', flex: '0 0 auto' }}
-                disabled={busy}
-                onClick={() => retryLink(linkCompanyId)}
-              >
-                다시 시도
-              </Button>
-            </div>
-          ) : null}
-
           {companySyncWarning ? (
             <div className={styles.linkPending} role="status" data-bbiyong-company-sync="failed">
               <Icon name="circle-alert" size={16} />
               <span>
-                <b>삐용 회사 정보 반영 실패</b> — 입주사 정보는 저장했습니다. {companySyncWarning.replace(/\.\s*$/, '')}. 다시
+                <b>에스원 회사 정보 반영 실패</b> — 입주사 정보는 저장했습니다. {companySyncWarning.replace(/\.\s*$/, '')}. 다시
                 저장하면 다시 보냅니다.
               </span>
             </div>
+          ) : null}
+
+          {afterConfirm ? (
+            <Dialog
+              open
+              title="계약 확정"
+              onClose={() => {
+                setAfterConfirm(null);
+                afterConfirm.go();
+              }}
+              footer={
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="sm"
+                  onClick={() => {
+                    setAfterConfirm(null);
+                    afterConfirm.go();
+                  }}
+                >
+                  확인
+                </Button>
+              }
+            >
+              {afterConfirm.notices.acceptPending ? <div data-bbiyong-accept="pending">{ACCEPT_PENDING_MESSAGE}</div> : null}
+              {afterConfirm.notices.companySyncFailed ? (
+                <div data-bbiyong-company-sync="failed">
+                  <b>에스원 회사 정보 반영 실패</b> — 입주사 정보는 저장했습니다.{' '}
+                  {afterConfirm.notices.companySyncFailed.replace(/\.\s*$/, '')}. 다시 저장하면 다시 보냅니다.
+                </div>
+              ) : null}
+            </Dialog>
           ) : null}
 
           {memberPending.length > 0 ? (
@@ -1138,7 +1195,7 @@ export function ContractForm({
               <Icon name="circle-alert" size={16} />
               <span>
                 <b>직원 연동 대기</b> — 구성원은 저장됐고 삐용 반영만 아직입니다(
-                {memberPending.length}명). 아래 「입주자 사용자 정보」에서 고친 뒤 다시 저장해 주세요.
+                {memberPending.length}명). 아래 「입주 사용자 정보」에서 고친 뒤 다시 저장해 주세요.
               </span>
             </div>
           ) : null}
@@ -1165,36 +1222,6 @@ export function ContractForm({
             onStub={notify}
           />
 
-          {/*
-            ══════════════════════════════════════════════════════════════════
-            ★★ 첨부 서류가 **여기** 있다 — 시안은 맨 아래였다(§J-1)
-            ══════════════════════════════════════════════════════════════════
-            사업자등록증을 올리면 그 업로드가 판독까지 해서 **바로 위 섹션 1 을 채운다**
-            (`applyBizReg`). 맨 아래에 두면 올린 뒤 화면 끝에서 맨 위로 되돌아가
-            무엇이 채워졌는지 확인해야 한다. 첨부는 회사 서류이지 계약 서류도 아니다.
-
-            ★ **번호는 그대로 4 다.** 바뀐 것은 보이는 자리뿐이고,
-              `SECTION_SAVEABLE`·`editableSections`·계약서 출력은 손대지 않았다.
-            ★ 첨부는 제 저장 경로가 있다(CONT-17). 폼의 [저장] 과 무관하게 즉시 올라가므로
-              `SECTION_SAVEABLE[4]` 의 잠금 안내를 쓰지 않는다.
-            ★ `companyId` 가 없으면(아직 저장 안 된 신규) 섹션이 스스로 그 사정을 말한다.
-          */}
-          <SectionDocs
-            companyId={companyId}
-            memberType={companyState.memberType}
-            // ★ 「규칙 밖」 서류의 이유 한 줄에 쓴다. 코드가 아니라 표시명이 필요하다.
-            memberTypeName={memberTypeName}
-            disabled={frozen}
-            // ★ 재계약에는 [임시저장] 이 없다 — 안내 문구가 그걸 따라간다.
-            draftable={!renewal}
-            onNotify={notify}
-            onBizReg={applyBizReg}
-            pending={pendingDocs}
-            onPending={setPendingDoc}
-            onAttached={setAttachedDocs}
-            // ★ 누르기 전에는 띄우지 않는다. 폼을 열자마자 빨간 줄이 있으면 읽히지 않는다.
-            alert={docsChecked ? docsMissingText : null}
-          />
 
           <SectionContract
             items={items}
@@ -1299,9 +1326,9 @@ export function ContractForm({
             startDate: terms.startDate,
             // ★ ISO 로 넘긴다. 화면 표기(`endDateOf`, 점)를 넘기면 날짜로 인식되지 않아
             //   계약서의 이용기간이 「2026.01.15 ~ (6개월)」처럼 **종료일 없이** 인쇄된다.
-            endDate: endDateIsoOf(terms.startDate, terms.months),
+            endDate: endDateIsoOf(terms.startDate, terms.months, terms.freeMonths),
             periodMonths: Number(terms.months) || null,
-            // ★ 이용기간 줄에 「(12개월, 무상 1개월)」로 찍힌다. 전대차는 개월수를 안 쓴다.
+            // ★ 이용기간 줄에 「(총 13개월 · 무상 1개월 포함)」로 찍힌다. 전대차는 개월수를 안 쓴다.
             freeMonths: Number(terms.freeMonths) || null,
             paymentMethod: terms.paymentMethod,
             contractRoom: terms.contractRoom || null,
@@ -1333,13 +1360,11 @@ export function ContractForm({
  */
 function HeadNote({
   mode,
-  missing,
   terminatedDate,
   statusChangedAt,
   statusNames,
 }: {
   mode: Mode;
-  missing: number;
   terminatedDate: string | null;
   /** 확정·취소가 있었던 시각. 종료는 `terminatedDate` 를 쓴다. */
   statusChangedAt: string | null;
@@ -1352,9 +1377,7 @@ function HeadNote({
   if (mode === 'terminated') {
     const name = contractStatusName(statusNames, 'terminated');
     const day = terminatedDate ? formatDot(terminatedDate) : '';
-    return (
-      <div className={`${styles.pageNote} ${styles.pageNoteMuted}`}>{day ? `${day} ${name}` : name}</div>
-    );
+    return <span className={styles.titleStatus}>({day ? `${day} ${name}` : name})</span>;
   }
   /*
    * ★ 확정·취소는 **상태 이력의 시각**을 붙인다(`statusChangedAt`). 종료(위)와 달리
@@ -1365,19 +1388,10 @@ function HeadNote({
   if (mode === 'cancelled' || mode === 'confirmed') {
     const name = contractStatusName(statusNames, mode);
     const day = statusChangedAt ? formatDot(statusChangedAt) : '';
-    return (
-      <div className={`${styles.pageNote} ${styles.pageNoteMuted}`}>{day ? `${day} ${name}` : name}</div>
-    );
+    return <span className={styles.titleStatus}>({day ? `${day} ${name}` : name})</span>;
   }
-  if (missing > 0) {
-    return <div className={`${styles.pageNote} ${styles.pageNoteWarning}`}>필수 항목 {missing}개 미입력</div>;
-  }
-  return (
-    <div className={`${styles.pageNote} ${styles.pageNoteOk}`}>
-      <Icon name="circle-check" size={12} />
-      입력 완료
-    </div>
-  );
+  // ★ 2026-11-29 — 등록 · 임시저장의 입력 상태 두 줄(「필수 항목 n개 미입력」 · 「입력 완료」)은 지웠다
+  return null;
 }
 
 /* ══════════════════════════════════════════════════════════════════════════

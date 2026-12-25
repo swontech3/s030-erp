@@ -1,0 +1,10 @@
+{
+  "extends": "../../tsconfig.base.json",
+  // packages/api 와 같은 설정 — import 경로에 .ts 를 쓴다(node --experimental-strip-types).
+  "compilerOptions": {
+    "noUncheckedIndexedAccess": true,
+    "allowImportingTsExtensions": true,
+    "types": ["node"]
+  },
+  "include": ["src/**/*.ts"]
+}

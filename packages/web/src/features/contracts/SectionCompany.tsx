@@ -146,6 +146,8 @@ export function SectionCompany({
         <div className={`${styles.field} ${styles.span2}`}>
           <span className={styles.label}>
             사업자등록번호 <span className={styles.req}>*</span>
+            {/* ★ 2026-11-29 국세청 확인 결과 = 이름표 옆 괄호(종전 입력칸 아래) · 색은 그대로 */}
+            {bizCheck.kind === 'done' ? <BizCheckLine result={bizCheck.result} /> : null}
           </span>
           <div className={styles.inlineRow}>
             <input
@@ -174,7 +176,6 @@ export function SectionCompany({
           {bizCheck.kind === 'format' ? (
             <span className={styles.err}>사업자등록번호 10자리를 입력해 주세요</span>
           ) : null}
-          {bizCheck.kind === 'done' ? <BizCheckLine result={bizCheck.result} /> : null}
           {bad('bizno') ? <span className={styles.fieldError}>필수 입력 항목입니다</span> : null}
         </div>
 
@@ -317,7 +318,6 @@ export function SectionCompany({
         {/* ── 4행 ── 우편번호 140 + [주소 검색] 100 + 기본주소 flex + 상세주소 320 ── */}
         <div className={`${styles.field} ${styles.span4}`}>
           <span className={styles.label}>대표자 주소</span>
-          <span className={styles.hint}>계약서에 인쇄되는 대표자 주소입니다</span>
           <div className={styles.inlineRow}>
             <input
               className={`${styles.input} ${styles.tabular}`}
@@ -396,8 +396,8 @@ function BizCheckLine({ result }: { result: BizCheckResult }) {
       : 'var(--color-primary-hover)'; // ★ 2026-11-25 대표 결정 — 녹색(없는 토큰의 예비값 green) → 진한 아쿠아 토큰(호실 팝업과 같게)
 
   return (
-    <span className={styles.hint} style={{ color: tone }}>
-      {bizCheckLine(result)}
+    <span className={styles.labelNote} style={{ color: tone }}>
+      ({bizCheckLine(result)})
     </span>
   );
 }

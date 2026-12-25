@@ -32,6 +32,7 @@ import {
   findPayment,
   findSettlementInvoice,
   insertPayment,
+  isContractSettled,
   listBillingInvoices,
   listCompanySettlements,
   listContractInvoices,
@@ -58,6 +59,7 @@ import {
   settleStatusOf,
   settleTypeOf,
 } from '@swonbiz/shared/domain/settlement-view';
+import { paidEndDay } from '@swonbiz/shared/domain/contract-amounts';
 import { DUE_RANGE_TOO_LONG, isDueRangeTooLong } from '@swonbiz/shared/domain/billing-due-range';
 import {
   DISPLAY_STATUS_LABEL,
@@ -267,6 +269,15 @@ function parseDayParam(value: unknown): string | null {
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s ? s : null;
 }
 
+/**
+ * ★ 정산이 처리된 계약의 수납은 고칠 수 없다(대표 결정 2026-12-12). 화면이 단추를 막지만
+ *   서버도 막는다 — 처리된 정산 원장과 수납 합계가 어긋나면 어느 쪽이 맞는지 아무도 모른다.
+ *   수납 **입력**도 막는다(대표 결정 2026-12-12 — 같은 문구).
+ */
+function settledLocked(reply: FastifyReply) {
+  return reply.code(409).send({ error: 'settled', message: '정산이 끝난 계약의 수납은 고칠 수 없습니다' });
+}
+
 export function registerBillingRoutes(app: FastifyInstance): void {
   /* ── 월별 청구 (s030200070) ─────────────────────────────────────────────
      ★ 운영사 전용. 남의 입주사 청구액이 한 화면에 모이는 자리다 — RLS 가 입주사
@@ -296,12 +307,12 @@ export function registerBillingRoutes(app: FastifyInstance): void {
   });
 
   /* ── 청구 · 수납 [엑셀 내려받기] (2026-11-16) ─────────────────────────────
-     ★ 「지금 검색 결과 전체, 목록 칸 그대로」 — 화면과 같은 조건(`?dueFrom=&dueTo=&company=&q=&st=`)을
+     ★ 「지금 검색 결과 전체, 목록 칸 그대로」 — 화면과 같은 조건(`?dueFrom=&dueTo=&company=&contract=&q=&st=`)을
        shared `matchesBillingFilter` 하나로 거른다(화면 `BillingView` 도 같은 함수). 그린 줄 수(40줄 끊기)와 상관없이 전부.
      ★ 입주사로 걸렀으면(`company`) 그 입주사의 전 기간을 받아 납부기한은 거르기에서 본다 — 목록 API 와 같다.
        아니면 납부기한 둘 다 있어야 하고 상한 6개월(같은 함수 · 같은 말).
      ★ 파일은 ERP 공통 부품(`lib/xlsxExport.ts`)이 만든다 — 여기서는 칸만 정한다. */
-  app.get<{ Querystring: { dueFrom?: string; dueTo?: string; company?: string; q?: string; st?: string } }>(
+  app.get<{ Querystring: { dueFrom?: string; dueTo?: string; company?: string; contract?: string; q?: string; st?: string } }>(
     '/billing/invoices/export',
     async (req, reply) => {
       const session = requireSession(req);
@@ -323,12 +334,14 @@ export function registerBillingRoutes(app: FastifyInstance): void {
       }
       const st = /^[A-Z]$/.test(req.query.st ?? '') ? req.query.st! : null;
       const q = req.query.q ?? '';
+      // ★ 2026-12-06 계약 거르기 — 화면의 `?contractFilter=` 와 같은 조건(회사 조건과 함께). 비면 제한 없음.
+      const contract = req.query.contract?.trim() || null;
 
       const rows = await withCompanyScope(scopeOf(session), (client) =>
         listBillingInvoices(client, { due: companyId ? null : { from, to }, companyId }),
       );
       const asOf = new Date();
-      const items = rows.map(toBillingItem).filter((it) => matchesBillingFilter(it, { from, to, q, st }, asOf));
+      const items = rows.map(toBillingItem).filter((it) => matchesBillingFilter(it, { from, to, q, st, contract }, asOf));
 
       type Item = (typeof items)[number];
       const dot = (iso: string | null) => (iso ? iso.replaceAll('-', '.') : null);
@@ -407,7 +420,9 @@ export function registerBillingRoutes(app: FastifyInstance): void {
         settlement: r.settlement_id ? { processed: r.processed_day !== null } : null,
         depositBalance: r.deposit_balance,
       });
-      const type = settleTypeOf(r.end_day, r.terminated_day);
+      // ★ 무상은 유상 기간 뒤에 붙는다(대표 결정 2026-12-12) — 중도해지는 유상 종료일 전에 나간 것만이다.
+      const paidEnd = paidEndDay(r.start_day, r.period_months, r.free_months, r.end_day);
+      const type = settleTypeOf(r.end_day, r.terminated_day, paidEnd);
       const head = {
         contractId: r.contract_id,
         companyId: r.company_id,
@@ -554,7 +569,6 @@ export function registerBillingRoutes(app: FastifyInstance): void {
         | { kind: 'already' }
         | { kind: 'mismatch'; moved: number; rentNet: number }
         | { kind: 'deposit_mismatch'; held: number; depositReturn: number }
-        | { kind: 'refund_account_required' }
         | { kind: 'ok'; paymentId: string | null };
 
       let result: Outcome;
@@ -564,8 +578,10 @@ export function registerBillingRoutes(app: FastifyInstance): void {
           if (!settlement) return { kind: 'not_found' };
           if (settlement.processed_day) return { kind: 'already' };
 
-          // ★ 환불이면 계좌가 있어야 한다 — 돌려줄 곳을 모르는 환불은 처리된 것이 아니다.
-          if (settlement.net_amount > 0 && refund === null) return { kind: 'refund_account_required' };
+          /*
+           * ★ 환불 계좌는 받으면 남기고, 없어도 막지 않는다(2026-12-12 대표 결정 — 정산 처리 창은
+           *   지급일 · 비고만 받고 계좌는 비고에 적는다). 예치금 반환(`/deposit/return`)은 그대로 막는다.
+           */
 
           /*
            * ★★ 예치금 — 장부가 있으면 반환·차감으로 나누어 남긴다(`splitDepositOnSettle`).
@@ -675,12 +691,6 @@ export function registerBillingRoutes(app: FastifyInstance): void {
       if (result.kind === 'already') {
         return reply.code(409).send({ error: 'already_processed', message: '이미 처리된 정산입니다' });
       }
-      if (result.kind === 'refund_account_required') {
-        return reply.code(400).send({
-          error: 'refund_account_required',
-          message: '환불할 정산입니다 — 환불 계좌(은행 · 계좌번호 · 예금주)를 입력해 주세요',
-        });
-      }
       if (result.kind === 'deposit_mismatch') {
         const fmt = (n: number) => n.toLocaleString('ko-KR');
         return reply.code(409).send({
@@ -734,7 +744,9 @@ export function registerBillingRoutes(app: FastifyInstance): void {
       if (!invoice) return null;
       const lines = await listInvoiceLines(client, invoice.invoice_id);
       const payments = await listInvoicePayments(client, invoice.invoice_id);
-      return { invoice, lines, payments };
+      // ★ 계약 없는 청구서는 정산도 없다.
+      const settled = invoice.contract_id ? await isContractSettled(client, invoice.contract_id) : false;
+      return { invoice, lines, payments, settled };
     });
     if (!found) return notFound(reply, '청구서');
 
@@ -750,6 +762,8 @@ export function registerBillingRoutes(app: FastifyInstance): void {
       paidAmount: found.invoice.paid_amount,
       outstanding: found.invoice.total_amount - found.invoice.paid_amount,
       status: found.invoice.status,
+      /** ★ 계약의 정산이 처리됐다 — 수납 [수정] · [삭제]를 막는다(서버도 409). 2026-12-12 */
+      settled: found.settled,
       lines: found.lines.map((line) => ({
         invoiceLineId: line.invoice_line_id,
         seq: line.seq,
@@ -804,6 +818,11 @@ export function registerBillingRoutes(app: FastifyInstance): void {
          *     남는다 — 즉 **합계만 늘고 아무도 못 알아채는** 상태가 된다. 그래서 막는다.
          */
         if (invoice.status === 'C') return { kind: 'cancelled' as const };
+        // ★ 정산이 처리된 계약의 청구서에는 새 수납도 넣지 않는다(대표 결정 2026-12-12).
+        //   정산 처리가 넣는 환불 수납은 이 길이 아니다(`insertPayment` 를 직접 부른다).
+        if (invoice.contract_id && (await isContractSettled(client, invoice.contract_id))) {
+          return { kind: 'settled' as const };
+        }
 
         const paymentId = randomUUID();
         await insertPayment(client, {
@@ -826,6 +845,7 @@ export function registerBillingRoutes(app: FastifyInstance): void {
           message: '취소된 청구서에는 수납할 수 없습니다',
         });
       }
+      if (result.kind === 'settled') return settledLocked(reply);
       return reply.code(201).send({ paymentId: result.paymentId });
     },
   );
@@ -847,6 +867,7 @@ export function registerBillingRoutes(app: FastifyInstance): void {
     const result = await withCompanyScope(scopeOf(session), async (client) => {
       const payment = await findPayment(client, req.params.id);
       if (!payment) return { kind: 'not_found' as const };
+      if (payment.settled) return { kind: 'settled' as const };
 
       await updatePayment(client, {
         paymentId: payment.payment_id,
@@ -858,6 +879,7 @@ export function registerBillingRoutes(app: FastifyInstance): void {
     });
 
     if (result.kind === 'not_found') return notFound(reply, '수납 내역');
+    if (result.kind === 'settled') return settledLocked(reply);
     return reply.send({ paymentId: req.params.id });
   });
 
@@ -871,6 +893,7 @@ export function registerBillingRoutes(app: FastifyInstance): void {
     const result = await withCompanyScope(scopeOf(session), async (client) => {
       const payment = await findPayment(client, req.params.id);
       if (!payment) return { kind: 'not_found' as const };
+      if (payment.settled) return { kind: 'settled' as const };
 
       await deletePayment(client, payment.payment_id);
       // ★ 지운 뒤에 다시 센다. 빼먹으면 지운 돈이 합계에 남아 완납으로 보인다.
@@ -879,6 +902,7 @@ export function registerBillingRoutes(app: FastifyInstance): void {
     });
 
     if (result.kind === 'not_found') return notFound(reply, '수납 내역');
+    if (result.kind === 'settled') return settledLocked(reply);
     return reply.send({ ok: true });
   });
 }

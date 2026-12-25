@@ -100,8 +100,8 @@ export async function billOnConfirm(
     paymentMethod: contract.payment_method ?? '',
     contractDate: contract.contract_day,
     /*
-     * ★★ 무상 달은 0원 청구서가 되고, 첫 달이 무상이면 **확정 시 수납을 만들지
-     *    않는다.** 그 규칙은 전부 `planInvoices` 안에 있다.
+     * ★★ 무상은 유료 기간 **뒤**에 붙는 0원 청구서가 된다(월납). 첫 장은 언제나
+     *    유료라 확정 때 받는다. 그 규칙은 전부 `planInvoices` 안에 있다.
      */
     freeMonths: contract.free_months,
     spaces: spaces.map((row) => ({
@@ -201,6 +201,11 @@ export async function depositOnConfirm(
 
 export type SettleOnTerminateResult =
   | { kind: 'settled'; changes: TerminationChanges }
+  /**
+   * 무상 달 만기 — 유료 기간을 다 채우고 무상 달에 끝냈다. 아직 시작하지 않은 무상
+   * 청구서만 취소했다. 환수·정산 원장·일할은 없다(중도해지가 아니다).
+   */
+  | { kind: 'free_tail'; cancelledCount: number }
   /** 종료일자가 원래 종료일과 같다 — 기간 만료·재계약이다. 청구서를 손대지 않는다. */
   | { kind: 'untouched' }
   /**
@@ -241,10 +246,11 @@ export async function settleOnTerminate(
     terminatedDate: requireDay(terminatedDay, '종료일자'),
     paymentMethod: contract.payment_method ?? '',
     /*
-     * ★★★ 무상은 **두 곳에 동시에** 걸린다. 실이용료에서 무상 달이 빠지고
-     *    (`computeTerminationSettlement`), 그 달은 무상 환수로 받는다
-     *    (`computeClawback`). 둘 중 하나만 빠지면 같은 달을 두 번 받거나 아예 못 받는다.
+     * ★★★ 기간 칸은 **유료** 개월이고 무상은 그 뒤에 붙는다(대표 결정 2026-12-12).
+     *    유료 끝날 이후의 종료는 만기(`expiredInFree`)라 무상 장만 취소하고,
+     *    그 전의 종료는 중도해지다 — 실이용료는 시작일부터 세고 무상 환수는 0 이다.
      */
+    periodMonths: contract.period_months ?? 0,
     freeMonths: contract.free_months,
     spaces: spaces.map(toAmounts),
     totalPaid,
@@ -258,6 +264,11 @@ export async function settleOnTerminate(
   if (changes.untouched) return { kind: 'untouched' };
 
   await cancelInvoices(client, { invoiceIds: changes.cancelInvoiceIds, actor });
+
+  // ★ 무상 달 만기 — 시작 안 한 무상 장만 취소하고 끝난다. 정산 원장을 남기지 않는다.
+  if (changes.expiredInFree) {
+    return { kind: 'free_tail', cancelledCount: changes.cancelInvoiceIds.length };
+  }
 
   if (changes.prorate) {
     const lines = await listInvoiceLines(client, changes.prorate.invoiceId);

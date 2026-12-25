@@ -77,12 +77,21 @@ export interface Space {
   liveContracts: number;
   /** 종료·취소까지 포함한 **이력 전체**. ★ 0 이 아니면 지울 수 없다. */
   allContracts: number;
+  /**
+   * ★ 2026-12-13 대표 결정 — 목록 「예치금」 · 「주소제공」 표시용(`@swonbiz/shared/domain/space-list-display`).
+   *   지금 계약(확정) 수 · 그 계약이 하나일 때의 이 호실 줄 예치금 · 계약구분. 호실 자료가 아니다.
+   */
+  currentContracts: number;
+  currentDeposit: number | null;
+  currentRoomType: string | null;
 }
 
 export interface MeetingRoom {
   facilityId: string;
   floorId: string | null;
   name: string;
+  /** 회의실 번호(052) — 필수 · 전체 회의실 안에서 중복 불가(서버가 막는다). 052 전 회의실은 null. */
+  facilityNo: string | null;
   capacity: number | null;
   halfHourFee: number | null;
   openTime: string | null;
@@ -196,6 +205,35 @@ export const removeSpace = (spaceId: string) =>
 
 export const removeMeetingRoom = (facilityId: string) =>
   call<{ deleted: boolean }>(`/api/facility/facilities/${encodeURIComponent(facilityId)}`, { method: 'DELETE' });
+
+// =============================================================================
+// 현황판 등록 기기(052 · 회의실 상세)
+// =============================================================================
+
+/** 등록 기기 한 줄. ★ 출입증 값은 화면에 오지 않는다. */
+export interface KioskDevice {
+  deviceId: string;
+  deviceName: string;
+  /** ISO */
+  createdAt: string;
+  createdByName: string | null;
+  /** ISO · 한 번도 안 열었으면 null */
+  lastOpenedAt: string | null;
+}
+
+const devicesPath = (facilityId: string) => `/api/facility/facilities/${encodeURIComponent(facilityId)}/devices`;
+
+export const loadKioskDevices = (facilityId: string) => call<{ devices: KioskDevice[] }>(devicesPath(facilityId));
+
+/**
+ * [이 기기를 현황판으로 등록] — 성공하면 이 브라우저의 ERP 로그인은 끊겨 있다(web 이 세션 쿠키를 지우고
+ * 출입증 쿠키를 실었다). 부른 쪽은 바로 `/kiosk` 로 넘긴다.
+ */
+export const registerKioskDevice = (facilityId: string, deviceName: string) =>
+  call<{ ok: true }>(devicesPath(facilityId), json({ deviceName }, 'POST'));
+
+export const removeKioskDevice = (facilityId: string, deviceId: string) =>
+  call<{ deleted: boolean }>(`${devicesPath(facilityId)}/${encodeURIComponent(deviceId)}`, { method: 'DELETE' });
 
 // =============================================================================
 // 문구

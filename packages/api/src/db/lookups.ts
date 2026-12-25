@@ -95,6 +95,9 @@ export interface CodeSpec {
  *
  * ★ 건물이 하나뿐이라(`우리빌딩`) `build_id` 로 거르지 않는다. 건물이 늘면 거르는
  *   조건이 필요해진다 — 그때는 계약의 건물을 받아 여기로 넘긴다.
+ *
+ * ★ 숨김 분류(`tb_s080_code_masters.is_hidden`, 2026-12-13 코드관리 통일화)의 줄은 내주지 않는다 —
+ *   서버만 읽는 분류(JWT 만료 등)다.
  */
 export async function listCodes(client: ScopedClient, specs: readonly CodeSpec[]): Promise<CodeRow[]> {
   const { rows } = await q<CodeRow>(
@@ -104,6 +107,8 @@ export async function listCodes(client: ScopedClient, specs: readonly CodeSpec[]
        JOIN unnest($1::text[], $2::text[]) AS w(category, use_tp)
          ON w.category = l.category AND w.use_tp = l.use_tp
       WHERE l.is_active = true
+        AND NOT EXISTS (SELECT 1 FROM public.tb_s080_code_masters m
+                         WHERE m.build_id = l.build_id AND m.category = l.category AND m.is_hidden)
       ORDER BY l.category, l.sort_order, l.code`,
     [specs.map((s) => s.category), specs.map((s) => s.useTp)],
   );

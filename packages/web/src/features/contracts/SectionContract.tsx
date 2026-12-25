@@ -132,7 +132,7 @@ export function SectionContract({
   const firstPayment = firstPaymentOf(totals, terms.paymentMethod, terms.months, terms.freeMonths);
   // ★ 무상 검사 문구는 `freeMonthsError` 한 곳에서 나온다. 서버도 같은 규칙을 본다.
   const freeError = freeMonthsError(terms.months, terms.freeMonths);
-  const endDate = endDateOf(terms.startDate, terms.months);
+  const endDate = endDateOf(terms.startDate, terms.months, terms.freeMonths);
   const discount = discountLabel(totals.standardFee, totals.monthlyFee);
 
   const roomTypes = codesOf(codes, 'ROOM_TP');
@@ -189,9 +189,8 @@ export function SectionContract({
         <div className={styles.titleWithBadge}>
           <h2>계약정보</h2>
           {locked ? (
-            <span className={styles.lockBadge}>
-              <Icon name="lock" size={12} />
-              확정됨
+            <span className={styles.titleNote}>
+              (계약 조건은 확정 후 변경할 수 없습니다. 변경이 필요하면 종료 후 재계약해 주세요.)
             </span>
           ) : null}
         </div>
@@ -237,12 +236,6 @@ export function SectionContract({
         )}
       </div>
       <div className={styles.sectionRule} />
-
-      {locked ? (
-        <p className={styles.sectionNote}>
-          계약 조건은 확정 후 변경할 수 없습니다. 변경이 필요하면 종료 후 재계약해 주세요.
-        </p>
-      ) : null}
 
       {/* ─ 1블록 · 계약 항목 테이블 ─ */}
       <div className={styles.sectionHeader} style={{ marginBottom: 10 }}>
@@ -489,6 +482,11 @@ export function SectionContract({
 
       {/* ─ 3블록 · 계약 조건 ─ 전부 계약당 1개 값 ─ */}
       <div className={styles.grid4} style={{ marginTop: 18 }}>
+        {/*
+          ★ 2026-12-05 계약 조건 칸 배치(자리 · 이름표만 바꿈 — 동작 · 필수(*) · 저장 값 그대로)
+            1행 계약호실 · 기간(월) · 시작일자 · 종료일자 / 2행 계약일자 · 납부방법 · 첫달납부액 · 무상기간 / 3행 접근경로
+            (특기사항은 그대로 맨 아래 4칸 폭)
+        */}
         <div className={styles.field}>
           <span className={styles.label}>계약호실</span>
           <div className={styles.inlineRow}>
@@ -522,6 +520,56 @@ export function SectionContract({
           </div>
         </div>
 
+        <div className={styles.field}>
+          <span className={styles.label}>
+            기간(월) <span className={styles.req}>*</span>
+          </span>
+          <span className={styles.suffixWrap}>
+            <input
+              className={`${styles.input} ${styles.inputMoney}${invalidCls('months')}`}
+              inputMode="numeric"
+              style={{ paddingRight: 44 }}
+              value={terms.months}
+              disabled={locked}
+              // 숫자 3자리까지만 받는다(명세 05-logic §5).
+              onChange={(e) => onTerms({ months: e.target.value.replace(/\D/g, '').slice(0, 3) })}
+            />
+            <span className={styles.suffix}>개월</span>
+          </span>
+        </div>
+
+        <label className={styles.field}>
+          <span className={styles.label}>
+            시작일자 <span className={styles.req}>*</span>
+          </span>
+          <input
+            type="date"
+            className={`${styles.input}${invalidCls('startDate')}`}
+            value={terms.startDate}
+            disabled={locked}
+            onChange={(e) => onTerms({ startDate: e.target.value })}
+          />
+        </label>
+
+        <label className={styles.field}>
+          <span className={styles.label}>종료일자</span>
+          {/* ★ 시작일 + 기간 − 1일. 말일 처리는 shared 안에 있다. */}
+          <input className={`${styles.input} ${styles.tabular}`} readOnly value={endDate} />
+        </label>
+
+        <label className={styles.field}>
+          <span className={styles.label}>
+            계약일자 <span className={styles.req}>*</span>
+          </span>
+          <input
+            type="date"
+            className={`${styles.input}${invalidCls('contractDate')}`}
+            value={terms.contractDate}
+            disabled={locked}
+            onChange={(e) => onTerms({ contractDate: e.target.value })}
+          />
+        </label>
+
         <label className={styles.field}>
           <span className={styles.label}>
             납부방법 <span className={styles.req}>*</span>
@@ -543,78 +591,31 @@ export function SectionContract({
           </span>
         </label>
 
+        {/*
+          ★ 2026-12-05 일시불 산식 — 칸 아래에서 이름표 옆 괄호로(작은 글 · 보통 굵기 · 회색).
+            「원」 · +/× 앞뒤 띄어쓰기를 뺀다 — 예 (예치금+12개월×1,100,000). 조건 · 값은 그대로.
+            이름표 줄은 한 줄 고정(2행 줄 맞춤) — 넘치면 끝을 「…」로 자르고 마우스를 올리면 전체(title)(대표 정함).
+        */}
         <div className={`${styles.field} ${styles.firstPay}`}>
-          <span className={styles.label}>첫달납부액</span>
+          {terms.paymentMethod === LUMP_SUM && toNumber(terms.months) > 0 && totals.monthlyPayment > 0 ? (
+            <FormulaLabel text={`(예치금+${toNumber(terms.months)}개월×${comma(totals.monthlyPayment)})`} />
+          ) : (
+            <span className={styles.label}>첫달납부액</span>
+          )}
           <input
             className={`${styles.input} ${styles.inputMoney}`}
             readOnly
             value={firstPayment === null ? '' : comma(firstPayment)}
           />
-          {terms.paymentMethod === LUMP_SUM && toNumber(terms.months) > 0 && totals.monthlyPayment > 0 ? (
-            <span className={styles.formula}>
-              예치금 + {toNumber(terms.months)}개월 × {comma(totals.monthlyPayment)}원
-            </span>
-          ) : null}
-        </div>
-
-        <label className={styles.field}>
-          <span className={styles.label}>접근경로</span>
-          <span className={styles.selectWrap}>
-            <select
-              className={styles.select}
-              value={terms.accessRoute}
-              disabled={locked}
-              onChange={(e) => onTerms({ accessRoute: e.target.value })}
-            >
-              <option value="">선택</option>
-              {accessRoutes.map((c) => (
-                <option key={c.code} value={c.code}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-          </span>
-        </label>
-
-        <label className={styles.field}>
-          <span className={styles.label}>
-            계약일자 <span className={styles.req}>*</span>
-          </span>
-          <input
-            type="date"
-            className={`${styles.input}${invalidCls('contractDate')}`}
-            value={terms.contractDate}
-            disabled={locked}
-            onChange={(e) => onTerms({ contractDate: e.target.value })}
-          />
-        </label>
-
-        <div className={styles.field}>
-          <span className={styles.label}>
-            기간(월) <span className={styles.req}>*</span>
-          </span>
-          <span className={styles.suffixWrap}>
-            <input
-              className={`${styles.input} ${styles.inputMoney}${invalidCls('months')}`}
-              inputMode="numeric"
-              style={{ paddingRight: 44 }}
-              value={terms.months}
-              disabled={locked}
-              // 숫자 3자리까지만 받는다(명세 05-logic §5).
-              onChange={(e) => onTerms({ months: e.target.value.replace(/\D/g, '').slice(0, 3) })}
-            />
-            <span className={styles.suffix}>개월</span>
-          </span>
         </div>
 
         {/*
-          ★ 무상 개월수 — 기간 바로 옆이다. 기간과 한 쌍으로 읽혀야 「12개월 중 1개월
-            무상」이 한눈에 들어온다.
+          ★ 무상 개월수 — 2026-12-05 배치 변경으로 2행 끝(첫달납부액 다음)에 둔다. 이름표 「무상」 → 「무상기간」.
           ★★ **계약 개월수보다 작아야 한다.** 화면이 먼저 막고 서버도 막는다
              (`requireFreeMonths`). 판정 문구는 `freeMonthsError` 한 곳에서 나온다.
         */}
         <div className={styles.field}>
-          <span className={styles.label}>무상</span>
+          <span className={styles.label}>무상기간</span>
           <span className={styles.suffixWrap}>
             <input
               className={`${styles.input} ${styles.inputMoney}${freeError ? ` ${styles.isInvalid}` : ''}`}
@@ -636,28 +637,31 @@ export function SectionContract({
         </div>
 
         <label className={styles.field}>
-          <span className={styles.label}>
-            시작일 <span className={styles.req}>*</span>
+          <span className={styles.label}>접근경로</span>
+          <span className={styles.selectWrap}>
+            <select
+              className={styles.select}
+              value={terms.accessRoute}
+              disabled={locked}
+              onChange={(e) => onTerms({ accessRoute: e.target.value })}
+            >
+              <option value="">선택</option>
+              {accessRoutes.map((c) => (
+                <option key={c.code} value={c.code}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
           </span>
-          <input
-            type="date"
-            className={`${styles.input}${invalidCls('startDate')}`}
-            value={terms.startDate}
-            disabled={locked}
-            onChange={(e) => onTerms({ startDate: e.target.value })}
-          />
-        </label>
-
-        <label className={styles.field}>
-          <span className={styles.label}>종료일</span>
-          {/* ★ 시작일 + 기간 − 1일. 말일 처리는 shared 안에 있다. */}
-          <input className={`${styles.input} ${styles.tabular}`} readOnly value={endDate} />
         </label>
 
         <label className={`${styles.field} ${styles.span4}`}>
-          <span className={styles.label}>특기사항</span>
-          {/* ★ 자동 줄은 둘이다 — 할인 → 무상 순으로 맨 위에 얹힌다(`withAutoLines`). */}
-          <span className={styles.hint}>할인·무상이 있으면 맨 위에 자동 기재됩니다</span>
+          {/* ★ 자동 줄은 둘이다 — 할인 → 무상 순으로 맨 위에 얹힌다(`withAutoLines`).
+                안내 괄호 글 = 첫달납부액 괄호 글과 같은 모양(.labelFormula · 13px — 대표 정함 2026-12-06) */}
+          <span className={styles.label}>
+            특기사항
+            <span className={styles.labelFormula}>(할인·무상이 있으면 맨 위에 자동 기재됩니다)</span>
+          </span>
           <textarea
             className={styles.textarea}
             rows={2}
@@ -668,6 +672,16 @@ export function SectionContract({
         </label>
       </div>
     </section>
+  );
+}
+
+/** 「첫달납부액 (산식)」 이름표 — 한 줄 고정 · 괄호 글만 넘치면 「…」, 전체는 title */
+function FormulaLabel({ text }: { text: string }) {
+  return (
+    <span className={`${styles.label} ${styles.labelLine}`} title={`첫달납부액 ${text}`}>
+      첫달납부액
+      <span className={styles.labelFormula}>{text}</span>
+    </span>
   );
 }
 

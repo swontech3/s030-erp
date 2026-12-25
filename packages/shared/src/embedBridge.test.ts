@@ -14,7 +14,12 @@ import {
   EMBED_READY,
   acceptLogin,
   embedLoginTarget,
+  embedPersonDiffers,
+  embedPersonOf,
+  loginHrefFor,
   isEmbedded,
+  isKioskQrRedirect,
+  loginToSignIn,
   parseAllowedOrigins,
   shouldAnswerReady,
   startEmbedInner,
@@ -188,5 +193,104 @@ describe('startEmbedInner — 「준비됨」 다시 보내기 (바깥이 늦게
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('loginHrefFor — 세션이 죽어 로그인으로 보낼 때도 원래 가려던 곳을 싣는다 (2026-11-30 에스원 틀 첫 열기)', () => {
+  it('ERP 안 주소면 redirect 로 싣고, 그 주소를 embedLoginTarget 이 그대로 돌려준다', () => {
+    const href = loginHrefFor('/billing?tab=settle&contract=7');
+    expect(href).toBe('/login?redirect=%2Fbilling%3Ftab%3Dsettle%26contract%3D7');
+    expect(embedLoginTarget(href.slice('/login'.length), '/dashboard')).toBe('/billing?tab=settle&contract=7');
+  });
+  it('없거나 「/」면 redirect 없이 /login (홈으로) — proxy.ts 와 같은 규칙', () => {
+    expect(loginHrefFor(null)).toBe('/login');
+    expect(loginHrefFor('')).toBe('/login');
+    expect(loginHrefFor('/')).toBe('/login');
+  });
+  it('바깥 주소는 싣지 않는다', () => {
+    expect(loginHrefFor('//evil.example/x')).toBe('/login');
+    expect(loginHrefFor('https://evil.example/x')).toBe('/login');
+  });
+});
+
+describe('embedPersonOf · embedPersonDiffers — 틀 안 사람 바뀜(s1m · s1o, 2026-12-06)', () => {
+  const session = { s020MemberId: 1, s020OrgId: 1 };
+  it('같은 사람이면 그대로', () => {
+    expect(embedPersonDiffers(embedPersonOf('/contracts/mine?s1m=1&s1o=1'), session)).toBe(false);
+  });
+  it('다른 회원 · 다른 단체면 다르다', () => {
+    expect(embedPersonDiffers(embedPersonOf('/contracts/mine?s1m=2&s1o=1'), session)).toBe(true);
+    expect(embedPersonDiffers(embedPersonOf('/contracts/mine?s1m=1&s1o=2'), session)).toBe(true);
+    expect(embedPersonDiffers(embedPersonOf('?s1m=2&s1o=2'), session)).toBe(true);
+  });
+  it('번호가 없으면 지금처럼(다르지 않다)', () => {
+    expect(embedPersonOf('/contracts/mine')).toEqual({ member: null, org: null });
+    expect(embedPersonDiffers(embedPersonOf('/contracts/mine'), session)).toBe(false);
+    expect(embedPersonDiffers(embedPersonOf(null), session)).toBe(false);
+  });
+  it('숫자가 아니면 그 칸은 무시', () => {
+    expect(embedPersonOf('?s1m=abc&s1o=-1')).toEqual({ member: null, org: null });
+    expect(embedPersonOf('?s1m=2x&s1o=1.5')).toEqual({ member: null, org: null });
+    expect(embedPersonDiffers(embedPersonOf('?s1m=abc&s1o=1'), session)).toBe(false);
+    expect(embedPersonDiffers(embedPersonOf('?s1m=abc&s1o=9'), session)).toBe(true);
+  });
+  it('다시 로그인 뒤 같으면 그대로 — 새 세션이 회원 2', () => {
+    expect(embedPersonDiffers(embedPersonOf('/contracts/mine?s1m=2&s1o=2'), { s020MemberId: 2, s020OrgId: 2 })).toBe(false);
+  });
+});
+
+describe('현황판 QR 로그인 — QR(src=kiosk)로 들어온 경우만 ERP 로그인 폼 (2026-12-22 erp-kiosk-qr-return 대표 결정)', () => {
+  const HOME = '/dashboard';
+  const SIGN_IN = 'https://bbiyong.example/SignIn';
+  const QR = '/booking?room=fac-1&src=kiosk';
+  /** 로그인 화면 주소의 검색 부분 → redirect 값(로그인 화면 page.tsx 가 받는 값) */
+  const redirectOf = (href: string) => new URLSearchParams(href.slice('/login'.length)).get('redirect');
+
+  it('★ QR 주소 · 로그인 안 됨 → ERP 폼 → 로그인 → 그 회의실 예약 화면', () => {
+    // ① proxy.ts · loginHref 가 원래 주소를 싣는다
+    const href = loginHrefFor(QR);
+    expect(href).toBe('/login?redirect=%2Fbooking%3Froom%3Dfac-1%26src%3Dkiosk');
+    // ② 로그인 화면 — QR 이라 에스원으로 넘기지 않고 ERP 폼
+    expect(isKioskQrRedirect(redirectOf(href))).toBe(true);
+    expect(loginToSignIn({ inApp: false, signInUrl: SIGN_IN, redirect: redirectOf(href) })).toBe(false);
+    // ③ ERP 폼 로그인 뒤 — redirect 로 돌아간다(회의실 미리 고르기는 예약 화면이 ?room= 으로 한다)
+    expect(embedLoginTarget(href.slice('/login'.length), HOME)).toBe(QR);
+  });
+
+  it('src=kiosk 의 앞뒤 순서 · 다른 칸이 붙어도 QR 이다', () => {
+    expect(isKioskQrRedirect('/booking?src=kiosk&room=fac-1')).toBe(true);
+    expect(isKioskQrRedirect('/booking?room=fac-1&src=kiosk&day=2026-12-22')).toBe(true);
+  });
+
+  it('★ QR 아닌 주소는 지금처럼 에스원 로그인으로(11-27 결정 그대로)', () => {
+    for (const r of [null, '', '/booking?room=fac-1', '/booking', '/booking/mine?src=kiosk', '/billing?src=kiosk', '/booking?src=app', '/dashboard']) {
+      expect(isKioskQrRedirect(r)).toBe(false);
+      expect(loginToSignIn({ inApp: false, signInUrl: SIGN_IN, redirect: r })).toBe(true);
+    }
+  });
+
+  it('★ 밖 주소 redirect 는 QR 로 보지 않고(에스원으로) · 로그인 뒤에도 기본 화면', () => {
+    for (const bad of [
+      '//evil.test/booking?room=fac-1&src=kiosk',
+      'https://evil.test/booking?room=fac-1&src=kiosk',
+      'http:/evil.test/booking?src=kiosk',
+      '/\\evil.test/booking?src=kiosk',
+      '/\t/evil.test/booking?src=kiosk',
+      'javascript:alert(1)//booking?src=kiosk',
+    ]) {
+      expect(isKioskQrRedirect(bad)).toBe(false);
+      expect(loginToSignIn({ inApp: false, signInUrl: SIGN_IN, redirect: bad })).toBe(true);
+      expect(embedLoginTarget('?redirect=' + encodeURIComponent(bad), HOME)).toBe(HOME);
+    }
+  });
+
+  it('글자가 아닌 값(같은 이름 칸 여럿 → 배열)은 QR 로 보지 않는다', () => {
+    expect(isKioskQrRedirect([QR, '//evil.test/x'])).toBe(false);
+    expect(isKioskQrRedirect(undefined)).toBe(false);
+  });
+
+  it('앱 웹뷰 · 에스원 주소가 빈 계통은 지금처럼 ERP 폼(QR 여부와 상관없이)', () => {
+    expect(loginToSignIn({ inApp: true, signInUrl: SIGN_IN, redirect: '/dashboard' })).toBe(false);
+    expect(loginToSignIn({ inApp: false, signInUrl: '', redirect: '/dashboard' })).toBe(false);
   });
 });

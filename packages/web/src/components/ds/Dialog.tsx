@@ -20,7 +20,11 @@ import styles from './Dialog.module.css';
 export interface DialogProps {
   open: boolean;
   onClose?: () => void;
-  title: string;
+  /**
+   * ★ 2026-12-05 string → ReactNode(대표 정함) — 계약호실 확인 창이 제목 옆에 작은 괄호 글을 붙인다.
+   *   글자를 넘기는 다른 화면은 그대로다. 모양(24px/600 · 흰 글자)은 h3 가 그대로 준다.
+   */
+  title: ReactNode;
   description?: ReactNode;
   /** 아래 단추 줄(가운데). [저장/확인](주) 먼저 · [취소](보통) 나중 */
   footer?: ReactNode;

@@ -1,0 +1,222 @@
+/*
+ * 법인 설립 화면 보완(2026-12-23) — 카드 · 칸 · 표는 corp-change-detail.module.css(법인변경과 같이 쓴다)를 그대로 쓰고,
+ * 여기에는 새로 생긴 모양(유형 고르기 · 도움 질문 · 안내 · 경고 · 동의)만 둔다. ★ 색은 토큰만.
+ */
+
+/* 하나만 고르는 이어진 단추 — 도움 질문의 답 */
+.seg {
+  display: inline-flex;
+  flex: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: var(--surface);
+}
+
+.segBtn {
+  height: 30px;
+  padding: 0 12px;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: var(--text-micro-size);
+  font-weight: 600;
+  color: var(--text-body);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.segBtn + .segBtn {
+  border-left: 1px solid var(--border);
+}
+
+.segBtn:hover {
+  background: var(--surface-alt);
+}
+
+.segOn,
+.segOn:hover {
+  background: var(--color-primary);
+  color: var(--text-on-primary);
+}
+
+.segBtn:focus-visible,
+.choice:focus-within {
+  outline: 2px solid var(--color-primary);
+  outline-offset: -2px;
+}
+
+/* ── ① 회사 유형 ── */
+.choices {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.choice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 52px;
+  padding: 0 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  font-size: var(--text-body-lg-size);
+  font-weight: 700;
+  color: var(--text-heading);
+  cursor: pointer;
+}
+
+.choice:hover {
+  background: var(--surface-alt);
+}
+
+.choice input {
+  accent-color: var(--color-primary);
+}
+
+.choiceOn,
+.choiceOn:hover {
+  border-color: var(--color-primary);
+  background: var(--color-accent-bg);
+}
+
+.choiceTag {
+  margin-left: auto;
+}
+
+/* 도움 질문 — 펼치면 고르는 칸 아래에 */
+.help {
+  margin-top: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-alt);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.question {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  font-size: var(--text-body-size);
+  color: var(--text-heading);
+}
+
+.recommend {
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  background: var(--color-accent-bg);
+  font-size: var(--text-body-size);
+  line-height: 1.6;
+  color: var(--text-heading);
+}
+
+.recommend strong {
+  display: block;
+  color: var(--color-primary);
+}
+
+/* ── ⑤ 상호 · ③ 자본 ── */
+.span3 {
+  grid-column: span 3;
+}
+
+/* [안내] 가 붙는 이름표 줄 — 옆 칸 이름표와 높이를 맞춘다 */
+.labelRow {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+}
+
+.withButton {
+  display: flex;
+  gap: 8px;
+}
+
+.auto {
+  margin-left: 6px;
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+.warn {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: var(--text-micro-size);
+  line-height: 1.5;
+  color: var(--color-warning-text);
+}
+
+.warn svg {
+  flex: none;
+  margin-top: 1px;
+}
+
+@media (max-width: 900px) {
+  .span3 {
+    grid-column: span 1;
+  }
+}
+
+/* ── 공통 [안내] 팝업 ── */
+.guideBlock + .guideBlock {
+  margin-top: 16px;
+}
+
+.guideBlock strong {
+  display: block;
+  margin-bottom: 4px;
+  font-size: var(--text-body-size);
+  color: var(--text-heading);
+}
+
+.guideBlock p {
+  margin: 0;
+  font-size: var(--text-body-size);
+  line-height: 1.7;
+  color: var(--text-body);
+  word-break: keep-all;
+}
+
+.noticeGap {
+  margin-top: 12px;
+}
+
+/* ── 개인정보 동의 — 발기인 표 위 ── */
+.consent {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-bottom: 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-alt);
+  color: var(--text-muted);
+}
+
+.consentOn {
+  border-color: var(--color-secondary);
+  background: var(--color-accent-bg);
+  color: var(--color-primary);
+}
+
+/* 동의 글 — 단추 줄 위 한 줄 통째로 */
+.consentText {
+  flex: 1 1 100%;
+  margin: 0;
+  font-size: var(--text-micro-size);
+  line-height: 1.6;
+  color: var(--text-body);
+  word-break: keep-all;
+}

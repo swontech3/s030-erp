@@ -21,25 +21,37 @@
  * ★ 2026-11-25 센터·기준관리 일관성 — 공통 팝업(`Dialog` · 아쿠아 제목줄 · 아래 가운데 [저장](주) [취소](보통)).
  *   종전 껍데기(facility ModalShell)의 [닫기] 는 [취소] 로 · 순서는 확인 먼저. 안내(blocked) · 오류는 본문 맨 위
  *   (codes.module.css 의 .blocked · .error). 바탕 누름 · ESC 로 닫힌다(저장 중에는 막는다 — closeDisabled).
+ *
+ * ★ 2026-12-13 코드관리 통일화 — 「업무구분」 칸(에스원 · ERP · 공통). **등록 때만** 고르고 수정에서는 읽기 전용이다.
+ *   선택지는 공통 코드 CODE_BIZ_TP(`codeBizTpOptions`) — 못 읽었으면 코드값(BBIYONG · ERP · COMMON)을 그대로 보인다.
  */
 import { useState } from 'react';
 import { Button, Dialog } from '@/components/ds';
 import { Field, cf } from '@/features/facility/ModalShell';
-import { CodesError, createMaster, saveMaster, type CodeMaster } from './codes-model';
+import { CODE_BIZ_TP_CODES } from '@swonbiz/shared/domain/code-biz-tp';
+import { CodesError, createMaster, saveMaster, type BizTpOption, type CodeMaster } from './codes-model';
 import styles from './codes.module.css';
 
 interface Props {
   /** `null` 이면 신규다. */
   master: CodeMaster | null;
+  /** 업무구분 선택지(`GET /codes` 의 CODE_BIZ_TP). */
+  bizTpOptions: readonly BizTpOption[];
   onClose: () => void;
   onSaved: () => void;
 }
 
-export function MasterDialog({ master, onClose, onSaved }: Props) {
+export function MasterDialog({ master, bizTpOptions, onClose, onSaved }: Props) {
+  /* 선택지를 못 읽었으면 코드값 셋을 그대로 — 저장은 코드값으로 하므로 고를 수는 있어야 한다. */
+  const bizTpChoices =
+    bizTpOptions.length > 0
+      ? bizTpOptions.map((o) => ({ code: o.code, name: o.name }))
+      : Object.values(CODE_BIZ_TP_CODES).map((c) => ({ code: c, name: c }));
   const [form, setForm] = useState({
     category: master?.category ?? '',
     name: master?.name ?? '',
     description: master?.description ?? '',
+    bizTp: master?.bizTp ?? CODE_BIZ_TP_CODES.erp,
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -61,6 +73,7 @@ export function MasterDialog({ master, onClose, onSaved }: Props) {
           category: form.category.trim().toUpperCase(),
           name: form.name,
           description: form.description,
+          bizTp: form.bizTp,
         });
       }
       onSaved();
@@ -105,6 +118,22 @@ export function MasterDialog({ master, onClose, onSaved }: Props) {
         </p>
       ) : null}
       <div className={styles.grid2}>
+        <Field label="업무구분">
+          <select
+            className={cf.input}
+            value={form.bizTp}
+            onChange={set('bizTp')}
+            /* ★ 업무구분은 만들 때만 정한다 — 수정에서는 읽기 전용. */
+            disabled={master !== null}
+          >
+            {bizTpChoices.some((c) => c.code === form.bizTp) ? null : <option value={form.bizTp}>{form.bizTp}</option>}
+            {bizTpChoices.map((c) => (
+              <option key={c.code} value={c.code}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+        </Field>
         <Field label="분류코드">
           <input
             className={cf.input}

@@ -22,7 +22,12 @@ describe('MockBbiyongAuth.myMenus', () => {
       screens: ['S021100021'],
       keys: { S021100021: ['F002'] },
     });
-    expect(await auth.myMenus(mockAccess('tenant@test.com'))).toEqual({ kind: 'ok', screens: [] });
+    // 입주사 계정(2026-12-06)은 「내 계약」과 그 수정 키(F002)만 — 입주 사용자 [수정] 확인용.
+    expect(await auth.myMenus(mockAccess('tenant@test.com'))).toEqual({
+      kind: 'ok',
+      screens: ['S030200100'],
+      keys: { S030200100: ['F002'] },
+    });
   });
   it('mock 토큰 모양이 아니거나 없는 계정이면 rejected', async () => {
     const auth = new MockBbiyongAuth();

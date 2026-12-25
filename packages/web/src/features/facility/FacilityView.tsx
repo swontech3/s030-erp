@@ -6,6 +6,10 @@
  * ★ 구성은 레거시 `/admin/spaces` 를 따른다: 건물 ▸ 층 ▸ {호실관리, 회의실관리} 트리와,
  *   고른 노드에 따라 갈리는 우측 4종(건물 정보 · 층 정보 · 호실 목록 · 회의실 목록).
  *
+ * ★★★ 2026-12-22 — 우측 4종을 **건물 한 화면**으로 모았다 : 기본 정보 → 층별 현황(층 탭 · 층 정보 · 호실 · 회의실).
+ *    트리에서 건물 · 층 · 호실관리 · 회의실관리 무엇을 골라도 이 화면이고, 고른 층의 탭이 켜진다(건물이면 첫 층).
+ *    묶음은 카드 네 장(건물 · 층별 현황 · 호실관리 · 회의실관리)이고, 트리를 누르면 그 카드로 내려간다.
+ *
  * ★★ **시안이 없다.** 모양은 기존 ERP 화면과 같은 디자인 토큰으로 맞췄다
  *    (`facility.module.css` 머리말). 레거시의 드래그 폭 조절은 ERP 어느 화면에도 없는
  *    상호작용이라 넣지 않았다 — 고정 2단이다.
@@ -35,10 +39,11 @@
  *    그대로 보이다가 바뀌었고, 회의실이 1개인데 「0개 · 등록된 회의실이 없습니다」가
  *    잠깐 떴다 — **거짓을 보여 준 것**이지 늦게 보여 준 것이 아니다.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button, Icon, Table, TableHead, TableRow, tableCell, type IconName } from '@/components/ds';
 import { BTN_XS } from '@/features/billing/BillingTable';   // ★ 2026-11-25 정한 것 5 — 줄 안 작은 단추 30px(코드 관리와 같은 방식)
 import { LoadingBar } from '@/components/patterns/LoadingBar';
+import { listBizAddrOf, listDepositOf } from '@swonbiz/shared/domain/space-list-display';
 import {
   FacilityError,
   area,
@@ -66,10 +71,11 @@ import { BuildingDialog } from './BuildingDialog';
 import { FloorDialog } from './FloorDialog';
 import { SpaceDialog } from './SpaceDialog';
 import { MeetingRoomDialog } from './MeetingRoomDialog';
+import { KioskDeviceDialog } from './KioskDeviceDialog';
 import { DeleteFacilityDialog, type DeleteKind } from './DeleteFacilityDialog';
 import styles from './facility.module.css';
 
-/** 트리에서 고른 것. 우측이 무엇을 그릴지 이 값이 정한다. */
+/** 트리에서 고른 것. 우측은 그 건물 한 화면이고, 층이 있으면 그 층 탭이 켜진다. */
 type Node =
   | { kind: 'building'; buildingId: string }
   | { kind: 'floor'; buildingId: string; floorId: string }
@@ -82,6 +88,7 @@ type Dialog =
   | { kind: 'floor'; buildingId: string; floor: Floor | null }
   | { kind: 'space'; floorId: string; space: Space | null }
   | { kind: 'facility'; floorId: string; room: MeetingRoom | null }
+  | { kind: 'kiosk'; facilityId: string; roomName: string }
   | { kind: 'delete'; what: DeleteKind; label: string; blocked: string | null; run: () => Promise<void> };
 
 export function FacilityView() {
@@ -95,13 +102,11 @@ export function FacilityView() {
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  /**
-   * 호실·회의실을 **받아 오는 중**인가.
-   *
-   * ★★ 이 깃발이 없으면 화면이 거짓말을 한다 — 받아 오기 전의 빈 배열을 그대로 그려
-   *    「등록된 회의실이 없습니다」라고 적는다(2026-10-03 캡처에서 실제로 그랬다).
-   */
-  const [leafBusy, setLeafBusy] = useState(false);
+  /** 지금 `spaces` · `rooms` 가 어느 층의 것인가. 보고 있는 층과 다르면 받아 오는 중이다(아래 `leafBusy`). */
+  const [loadedFloorId, setLoadedFloorId] = useState<string | null>(null);
+  /** 트리를 눌러 내려갈 카드. 내려간 뒤 비운다. */
+  const jumpTo = useRef<Node['kind'] | null>(null);
+  const sectionsRef = useRef<HTMLElement | null>(null);
 
   const refreshTree = useCallback(async () => {
     try {
@@ -131,30 +136,71 @@ export function FacilityView() {
     });
   }, [refreshTree]);
 
-  /** 고른 층의 호실·회의실. ★ 층을 옮길 때만 받는다 — 트리에 전부 싣지 않는다. */
-  const refreshLeaf = useCallback(async (n: Node | null) => {
-    if (n === null || (n.kind !== 'spaces' && n.kind !== 'facilities')) return;
-    /*
-     * ★ 먼저 **지난 층의 것을 비운다.** 안 비우면 받아 오는 동안 다른 층의 호실이
-     *   이 층의 것인 양 남아 있다 — 늦은 것보다 틀린 것이 나쁘다.
-     */
-    setLeafBusy(true);
-    if (n.kind === 'spaces') setSpaces([]);
-    if (n.kind === 'facilities') setRooms([]);
-    try {
-      if (n.kind === 'spaces') setSpaces((await loadSpaces(n.floorId)).spaces);
-      if (n.kind === 'facilities') setRooms((await loadMeetingRooms(n.floorId)).facilities);
-      setError(null);
-    } catch (err) {
-      setError(err instanceof FacilityError ? err.message : '불러오지 못했습니다');
-    } finally {
-      setLeafBusy(false);
-    }
+  /**
+   * 우측이 보여 주는 층 — 트리에서 고른 층, 건물만 골랐으면 그 건물의 첫 층. 층이 없으면 null.
+   * ★ 지워진 층을 가리키고 있어도 첫 층으로 떨어진다.
+   */
+  const nodeFloors = node === null ? [] : floors.filter((f) => f.buildingId === node.buildingId);
+  const activeFloor =
+    nodeFloors.find((f) => node !== null && node.kind !== 'building' && f.floorId === node.floorId) ??
+    nodeFloors[0] ??
+    null;
+  const activeFloorId = activeFloor?.floorId ?? null;
+  /**
+   * 호실·회의실을 **받아 오는 중**인가.
+   *
+   * ★★ 이 값이 없으면 화면이 거짓말을 한다 — 받아 오기 전의 빈 배열이나 지난 층의 목록을 이 층의 것으로
+   *    그린다(2026-10-03 캡처에서 실제로 그랬다). 늦은 것보다 틀린 것이 나쁘다.
+   */
+  const leafBusy = activeFloorId !== null && loadedFloorId !== activeFloorId;
+
+  /** 마지막에 부른 것만 받아들인다 — 탭을 빨리 옮기면 앞 층의 늦은 답이 뒤 층에 그려진다. */
+  const leafSeq = useRef(0);
+
+  /** 그 층의 호실 · 회의실을 함께 받는다. ★ 층을 옮길 때만 받는다 — 트리에 전부 싣지 않는다. */
+  const refreshLeaf = useCallback(async (floorId: string, sameFloor: boolean) => {
+    const seq = (leafSeq.current += 1);
+    const [s, r] = await Promise.allSettled([loadSpaces(floorId), loadMeetingRooms(floorId)]);
+    if (seq !== leafSeq.current) return;
+    // ★ 못 받았으면 비운다 — 지난 층의 목록이 남지 않게. 같은 층을 다시 받던 것이면 보던 목록을 둔다
+    if (s.status === 'fulfilled') setSpaces(s.value.spaces);
+    else if (!sameFloor) setSpaces([]);
+    if (r.status === 'fulfilled') setRooms(r.value.facilities);
+    else if (!sameFloor) setRooms([]);
+    const failed = s.status === 'rejected' ? s : r.status === 'rejected' ? r : null;
+    if (failed) setError(failed.reason instanceof FacilityError ? failed.reason.message : '불러오지 못했습니다');
+    else setError(null);
+    setLoadedFloorId(floorId);
   }, []);
 
   useEffect(() => {
-    void refreshLeaf(node);
-  }, [node, refreshLeaf]);
+    if (activeFloorId === null) {
+      leafSeq.current += 1; // 가고 있던 답을 버린다
+      return;
+    }
+    void refreshLeaf(activeFloorId, false);
+  }, [activeFloorId, refreshLeaf]);
+
+  /** 트리에서 골랐다 — 그 카드로 내려간다. 층 탭은 `setNode` 만 부른다(보던 자리 그대로). */
+  const pick = (n: Node) => {
+    jumpTo.current = n.kind;
+    setNode(n);
+  };
+
+  /*
+   * 고른 카드의 머리를 우측 칸 맨 위로. ★ `scrollIntoView` 는 바깥(셸)까지 굴려서 쓰지 않는다.
+   * ★ 회의실관리는 그 위의 호실 표 길이가 정해진 **뒤에** 내려간다 — 먼저 가면 표가 그려지며 밀려난다.
+   */
+  useEffect(() => {
+    const box = sectionsRef.current;
+    const kind = jumpTo.current;
+    if (!box || kind === null || (kind === 'facilities' && leafBusy)) return;
+    const card = box.querySelector<HTMLElement>(`[data-section="${kind}"]`);
+    if (!card) return;
+    jumpTo.current = null;
+    const top = kind === 'building' ? 0 : box.scrollTop + card.getBoundingClientRect().top - box.getBoundingClientRect().top;
+    box.scrollTo({ top, behavior: 'smooth' });
+  }, [node, leafBusy]);
 
   const toggle = (id: string) =>
     setExpanded((prev) => {
@@ -168,12 +214,37 @@ export function FacilityView() {
   const afterWrite = async () => {
     setDialog(null);
     await refreshTree();
-    await refreshLeaf(node);
+    // ★ 같은 층이라 비우지 않고 바꿔 끼운다 — 비우면 긴 화면이 줄어 보던 자리를 잃는다
+    if (activeFloorId !== null) await refreshLeaf(activeFloorId, true);
   };
 
   const buildingOf = (id: string) => buildings.find((b) => b.buildId === id) ?? null;
   const floorOf = (id: string) => floors.find((f) => f.floorId === id) ?? null;
   const floorsOf = (buildingId: string) => floors.filter((f) => f.buildingId === buildingId);
+  const building = node === null ? null : buildingOf(node.buildingId);
+
+  /** 층 탭 — 층이 하나면 없다. */
+  const floorTabs =
+    nodeFloors.length > 1 ? (
+      <div className={styles.tabs} role="tablist" aria-label="층">
+        {nodeFloors.map((f) => (
+          <button
+            key={f.floorId}
+            type="button"
+            role="tab"
+            aria-selected={f.floorId === activeFloorId}
+            className={`${styles.tab}${f.floorId === activeFloorId ? ` ${styles.tabOn}` : ''}`}
+            onClick={() => {
+              // 트리가 접혀 있으면 펼친다 — 고른 층이 왼쪽에서도 켜져 보이게
+              setExpanded((prev) => new Set(prev).add(f.buildingId));
+              setNode({ kind: 'floor', buildingId: f.buildingId, floorId: f.floorId });
+            }}
+          >
+            {floorOnce(f)}
+          </button>
+        ))}
+      </div>
+    ) : null;
 
   return (
     <div className={styles.page}>
@@ -216,7 +287,7 @@ export function FacilityView() {
                 className={`${styles.node} ${node?.kind === 'building' && node.buildingId === b.buildId ? styles.nodeOn : ''}`}
                 onClick={() => {
                   toggle(b.buildId);
-                  setNode({ kind: 'building', buildingId: b.buildId });
+                  pick({ kind: 'building', buildingId: b.buildId });
                 }}
               >
                 <Icon name={open ? 'chevron-down' : 'chevron-right'} size={12} />
@@ -237,7 +308,7 @@ export function FacilityView() {
                           className={`${styles.node} ${node?.kind === 'floor' && node.floorId === f.floorId ? styles.nodeOn : ''}`}
                           onClick={() => {
                             toggle(f.floorId);
-                            setNode({ kind: 'floor', buildingId: b.buildId, floorId: f.floorId });
+                            pick({ kind: 'floor', buildingId: b.buildId, floorId: f.floorId });
                           }}
                         >
                           <Icon name={fOpen ? 'chevron-down' : 'chevron-right'} size={12} />
@@ -252,7 +323,7 @@ export function FacilityView() {
                             <button
                               type="button"
                               className={`${styles.leaf} ${node?.kind === 'spaces' && node.floorId === f.floorId ? styles.nodeOn : ''}`}
-                              onClick={() => setNode({ kind: 'spaces', buildingId: b.buildId, floorId: f.floorId })}
+                              onClick={() => pick({ kind: 'spaces', buildingId: b.buildId, floorId: f.floorId })}
                             >
                               <Icon name="package-open" size={12} />
                               <span className={styles.nodeLabel}>호실관리</span>
@@ -261,7 +332,7 @@ export function FacilityView() {
                             <button
                               type="button"
                               className={`${styles.leaf} ${node?.kind === 'facilities' && node.floorId === f.floorId ? styles.nodeOn : ''}`}
-                              onClick={() => setNode({ kind: 'facilities', buildingId: b.buildId, floorId: f.floorId })}
+                              onClick={() => pick({ kind: 'facilities', buildingId: b.buildId, floorId: f.floorId })}
                             >
                               <Icon name="door-open" size={12} />
                               <span className={styles.nodeLabel}>회의실관리</span>
@@ -281,117 +352,147 @@ export function FacilityView() {
       </aside>
 
       {/* ── 우측 내용 ───────────────────────────────────────────────────── */}
-      <section className={styles.panel}>
-        {error ? (
-          <p className={styles.error} role="alert">
-            {error}
-          </p>
-        ) : null}
+      {building === null ? (
+        <section className={styles.panel}>
+          {error ? (
+            <p className={styles.error} role="alert">
+              {error}
+            </p>
+          ) : null}
+          {node === null ? (
+            <PanelEmpty icon="mouse-pointer-click" lead="왼쪽에서 건물 · 층을 골라 주세요" />
+          ) : loading ? null : (
+            <p className={styles.hint}>건물을 찾을 수 없습니다.</p>
+          )}
+        </section>
+      ) : (
+        /* ★ 카드마다 따로 구르지 않고 이 칸 하나가 구른다. 건물을 바꾸면 맨 위부터(key) */
+        <section key={building.buildId} ref={sectionsRef} className={styles.sections}>
+          {error ? (
+            <p className={styles.error} role="alert">
+              {error}
+            </p>
+          ) : null}
 
-        {node === null ? (
-          <PanelEmpty icon="mouse-pointer-click" lead="왼쪽에서 건물 · 층을 골라 주세요" />
-        ) : null}
+          <div className={styles.sectionCard} data-section="building">
+            <BuildingPanel
+              building={building}
+              floorCount={nodeFloors.length}
+              onEdit={(b) => setDialog({ kind: 'building', building: b })}
+              onAddFloor={(id) => setDialog({ kind: 'floor', buildingId: id, floor: null })}
+              onDelete={(b) =>
+                setDialog({
+                  kind: 'delete',
+                  what: 'building',
+                  label: b.name,
+                  /* ★ 층이 있으면 미리 막는다. 입주사·계약은 서버만 아는 값이라 거기서 센다. */
+                  blocked:
+                    b.floorCount > 0
+                      ? `층 ${b.floorCount}개가 이 건물에 있어 지울 수 없습니다. 먼저 정리해 주세요`
+                      : null,
+                  run: async () => {
+                    await removeBuilding(b.buildId);
+                    setNode(null);
+                    setDialog(null);
+                    await refreshTree();
+                  },
+                })
+              }
+            />
+          </div>
 
-        {node?.kind === 'building' ? (
-          <BuildingPanel
-            building={buildingOf(node.buildingId)}
-            floorCount={floorsOf(node.buildingId).length}
-            onEdit={(b) => setDialog({ kind: 'building', building: b })}
-            onAddFloor={(id) => setDialog({ kind: 'floor', buildingId: id, floor: null })}
-            onDelete={(b) =>
-              setDialog({
-                kind: 'delete',
-                what: 'building',
-                label: b.name,
-                /* ★ 층이 있으면 미리 막는다. 입주사·계약은 서버만 아는 값이라 거기서 센다. */
-                blocked:
-                  b.floorCount > 0
-                    ? `층 ${b.floorCount}개가 이 건물에 있어 지울 수 없습니다. 먼저 정리해 주세요`
-                    : null,
-                run: async () => {
-                  await removeBuilding(b.buildId);
-                  setNode(null);
-                  await afterWrite();
-                },
-              })
-            }
-          />
-        ) : null}
+          <div className={styles.sectionCard} data-section="floor">
+            {activeFloor === null ? (
+              <>
+                <h2 className={styles.panelTitle}>층별 현황</h2>
+                <p className={styles.noFloor}>등록된 층이 없습니다</p>
+              </>
+            ) : (
+              <FloorPanel
+                floor={activeFloor}
+                buildingName={building.name}
+                tabs={floorTabs}
+                onEdit={(f) => setDialog({ kind: 'floor', buildingId: f.buildingId, floor: f })}
+                onDelete={(f) =>
+                  setDialog({
+                    kind: 'delete',
+                    what: 'floor',
+                    label: floorLabel(f),
+                    blocked:
+                      f.spaceCount > 0 || f.facilityCount > 0
+                        ? `호실 ${f.spaceCount}실 · 회의실 ${f.facilityCount}개가 이 층에 있어 지울 수 없습니다. 먼저 정리해 주세요`
+                        : null,
+                    run: async () => {
+                      await removeFloor(f.floorId);
+                      // ★ 층을 지워도 건물 화면에 남는다 — 트리를 먼저 받아 지운 층을 다시 부르지 않는다
+                      setDialog(null);
+                      await refreshTree();
+                      setNode({ kind: 'building', buildingId: f.buildingId });
+                    },
+                  })
+                }
+              />
+            )}
+          </div>
 
-        {node?.kind === 'floor' ? (
-          <FloorPanel
-            floor={floorOf(node.floorId)}
-            buildingName={buildingOf(node.buildingId)?.name ?? ''}
-            onEdit={(f) => setDialog({ kind: 'floor', buildingId: f.buildingId, floor: f })}
-            onDelete={(f) =>
-              setDialog({
-                kind: 'delete',
-                what: 'floor',
-                label: floorLabel(f),
-                blocked:
-                  f.spaceCount > 0 || f.facilityCount > 0
-                    ? `호실 ${f.spaceCount}실 · 회의실 ${f.facilityCount}개가 이 층에 있어 지울 수 없습니다. 먼저 정리해 주세요`
-                    : null,
-                run: async () => {
-                  await removeFloor(f.floorId);
-                  setNode(null);
-                  await afterWrite();
-                },
-              })
-            }
-          />
-        ) : null}
-
-        {node?.kind === 'spaces' ? (
-          <SpacePanel
-            /* ★ 층이 바뀌면 검색 조건을 초기화한다 — 빈 표를 고장으로 읽지 않게. */
-            key={node.floorId}
-            floor={floorOf(node.floorId)}
-            codes={codes}
-            spaces={spaces}
-            busy={leafBusy}
-            onAdd={(floorId) => setDialog({ kind: 'space', floorId, space: null })}
-            onEdit={(s) => setDialog({ kind: 'space', floorId: s.floorId, space: s })}
-            onDelete={(s) =>
-              setDialog({
-                kind: 'delete',
-                what: 'space',
-                label: s.roomName ?? '호실',
-                blocked: spaceBlockReason(s),
-                run: async () => {
-                  await removeSpace(s.spaceId);
-                  await afterWrite();
-                },
-              })
-            }
-          />
-        ) : null}
-
-        {node?.kind === 'facilities' ? (
-          <MeetingRoomPanel
-            floor={floorOf(node.floorId)}
-            rooms={rooms}
-            busy={leafBusy}
-            onAdd={(floorId) => setDialog({ kind: 'facility', floorId, room: null })}
-            onEdit={(r) => setDialog({ kind: 'facility', floorId: r.floorId ?? '', room: r })}
-            onDelete={(r) =>
-              setDialog({
-                kind: 'delete',
-                what: 'facility',
-                label: r.name,
-                blocked: meetingRoomBlockReason(r),
-                run: async () => {
-                  await removeMeetingRoom(r.facilityId);
-                  await afterWrite();
-                },
-              })
-            }
-          />
-        ) : null}
-      </section>
+          {activeFloor !== null ? (
+            <>
+              <div className={styles.sectionCard} data-section="spaces">
+                <SpacePanel
+                  /* ★ 층이 바뀌면 검색 조건을 초기화한다 — 빈 표를 고장으로 읽지 않게. */
+                  key={activeFloor.floorId}
+                  floor={activeFloor}
+                  codes={codes}
+                  spaces={spaces}
+                  busy={leafBusy}
+                  onAdd={(floorId) => setDialog({ kind: 'space', floorId, space: null })}
+                  onEdit={(s) => setDialog({ kind: 'space', floorId: s.floorId, space: s })}
+                  onDelete={(s) =>
+                    setDialog({
+                      kind: 'delete',
+                      what: 'space',
+                      label: s.roomName ?? '호실',
+                      blocked: spaceBlockReason(s),
+                      run: async () => {
+                        await removeSpace(s.spaceId);
+                        await afterWrite();
+                      },
+                    })
+                  }
+                />
+              </div>
+              {/* ★ 마지막 카드도 머리가 맨 위까지 올라오도록 자리(칸 높이)를 잡아 둔다 */}
+              <div className={styles.lastSection}>
+                <div className={styles.sectionCard} data-section="facilities">
+                  <MeetingRoomPanel
+                    floor={activeFloor}
+                    rooms={rooms}
+                    busy={leafBusy}
+                    onAdd={(floorId) => setDialog({ kind: 'facility', floorId, room: null })}
+                    onEdit={(r) => setDialog({ kind: 'facility', floorId: r.floorId ?? '', room: r })}
+                    onKiosk={(r) => setDialog({ kind: 'kiosk', facilityId: r.facilityId, roomName: r.name })}
+                    onDelete={(r) =>
+                      setDialog({
+                        kind: 'delete',
+                        what: 'facility',
+                        label: r.name,
+                        blocked: meetingRoomBlockReason(r),
+                        run: async () => {
+                          await removeMeetingRoom(r.facilityId);
+                          await afterWrite();
+                        },
+                      })
+                    }
+                  />
+                </div>
+              </div>
+            </>
+          ) : null}
+        </section>
+      )}
       </div>
 
-      {/* ── 팝업 5종 ────────────────────────────────────────────────────── */}
+      {/* ── 팝업 6종 ────────────────────────────────────────────────────── */}
       {dialog?.kind === 'building' ? (
         <BuildingDialog building={dialog.building} onClose={() => setDialog(null)} onSaved={afterWrite} />
       ) : null}
@@ -417,11 +518,14 @@ export function FacilityView() {
       {dialog?.kind === 'facility' ? (
         <MeetingRoomDialog
           floorId={dialog.floorId}
-          floorLabel={labelOfFloor(floorOf(dialog.floorId), buildings)}
+          floorLabel={placeOfFloor(floorOf(dialog.floorId), buildings)}
           room={dialog.room}
           onClose={() => setDialog(null)}
           onSaved={afterWrite}
         />
+      ) : null}
+      {dialog?.kind === 'kiosk' ? (
+        <KioskDeviceDialog facilityId={dialog.facilityId} roomName={dialog.roomName} onClose={() => setDialog(null)} />
       ) : null}
       {dialog?.kind === 'delete' ? (
         <DeleteFacilityDialog
@@ -443,8 +547,18 @@ function labelOfFloor(floor: Floor | null, buildings: readonly Building[]): stri
   return b ? `${b.name} · ${floorLabel(floor)}` : floorLabel(floor);
 }
 
+/**
+ * 「우리빌딩 · 3층」 — 회의실 창 제목 옆 괄호(2026-12-22 erp-kiosk-one 대표 결정 「위치 한 번만」).
+ * ★ 층 이름 괄호를 붙이지 않는다 — 「3층 (3층)」처럼 층이 두 번 나오던 줄을 없앴다.
+ */
+function placeOfFloor(floor: Floor | null, buildings: readonly Building[]): string {
+  if (!floor) return '';
+  const b = buildings.find((x) => x.buildId === floor.buildingId);
+  return b ? `${b.name} · ${floor.floorNo}층` : `${floor.floorNo}층`;
+}
+
 // =============================================================================
-// 우측 4종 — **읽는 자리**다. 고치는 것은 팝업이 한다.
+// 우측 묶음 — **읽는 자리**다. 고치는 것은 팝업이 한다.
 // =============================================================================
 
 /**
@@ -466,7 +580,7 @@ function PanelEmpty({ icon, lead, sub }: { icon: IconName; lead: string; sub?: s
 }
 
 /**
- * 상세 한 칸.
+ * 정보 표 한 쌍(이름표 | 값) — ★ 2026-12-22 한 줄에 두 쌍. `wide` 는 한 줄 전체 폭(긴 값 · 짝이 없는 칸).
  *
  * =============================================================================
  * ★★★ `<dt>`·`<dd>` 를 **`<div>` 하나로 묶는다** — 묶지 않으면 라벨과 값이 어긋난다
@@ -475,11 +589,21 @@ function PanelEmpty({ icon, lead, sub }: { icon: IconName; lead: string; sub?: s
  * 떨어져** 「건물주」 다음 칸에 값이 아니라 다음 라벨이 왔다(2026-10-03 캡처).
  * HTML5 는 `dl > div > (dt, dd)` 를 허용한다 — 격자 칸은 이제 쌍 하나다.
  */
-function Row({ label, value }: { label: string; value: string | null }) {
+function Row({
+  label,
+  value,
+  wide = false,
+  memo = false,
+}: {
+  label: string;
+  value: string | null;
+  wide?: boolean;
+  memo?: boolean;
+}) {
   return (
-    <div className={styles.def}>
-      <dt className={styles.defLabel}>{label}</dt>
-      <dd className={styles.defValue}>{dash(value)}</dd>
+    <div className={`${styles.info}${wide || memo ? ` ${styles.infoWide}` : ''}${memo ? ` ${styles.infoMemo}` : ''}`}>
+      <dt className={styles.infoLabel}>{label}</dt>
+      <dd className={styles.infoValue}>{dash(value)}</dd>
     </div>
   );
 }
@@ -491,20 +615,19 @@ function BuildingPanel({
   onAddFloor,
   onDelete,
 }: {
-  building: Building | null;
+  building: Building;
   floorCount: number;
   onEdit: (b: Building) => void;
   onAddFloor: (buildingId: string) => void;
   onDelete: (b: Building) => void;
 }) {
-  if (!building) return <p className={styles.hint}>건물을 찾을 수 없습니다.</p>;
   return (
     <>
       <div className={styles.panelHead}>
         <div>
           <h2 className={styles.panelTitle}>{building.name}</h2>
           <p className={styles.panelSub}>
-            {building.address ?? '주소 없음'} · 층 {floorCount}개
+            층 {floorCount}개
           </p>
         </div>
         {/* ★ 2026-11-25 센터·기준관리 일관성 — 등록 · 수정 = 보통, 삭제 = 지우기(상세 제목 줄 오른쪽 그대로) */}
@@ -514,24 +637,26 @@ function BuildingPanel({
             층 추가
           </Button>
           <Button size="sm" variant="ghost" onClick={() => onEdit(building)}>
-            수정
+            건물 수정
           </Button>
           <Button size="sm" variant="danger" onClick={() => onDelete(building)}>
-            삭제
+            건물 삭제
           </Button>
         </div>
       </div>
 
-      <dl className={styles.defs}>
+      <dl className={styles.infoTable}>
         <Row label="건물주" value={building.ownerName} />
         <Row label="건물주 연락처" value={building.ownerPhone} />
         <Row label="사업자등록번호" value={building.bizRegNo} />
         <Row label="센터장" value={building.centerManager} />
-        <Row label="임대 계약기간" value={[building.contractFrom, building.contractTo].filter(Boolean).join(' ~ ')} />
-        <Row label="비고" value={building.memo} />
+        <Row label="임대 계약기간" value={[building.contractFrom, building.contractTo].filter(Boolean).join(' ~ ')} wide />
+        <Row label="주소" value={building.address} wide />
         <Row label="은행명" value={building.bankName} />
         <Row label="계좌번호" value={building.bankAccount} />
-        <Row label="예금주" value={building.accountHolder} />
+        <Row label="예금주" value={building.accountHolder} wide />
+        {/* ★ 2026-12-22 — 비고는 맨 아래 한 줄 전체 폭 · 4줄 높이 */}
+        <Row label="비고" value={building.memo} memo />
       </dl>
     </>
   );
@@ -540,15 +665,17 @@ function BuildingPanel({
 function FloorPanel({
   floor,
   buildingName,
+  tabs,
   onEdit,
   onDelete,
 }: {
-  floor: Floor | null;
+  floor: Floor;
   buildingName: string;
+  /** 층 탭 — 제목 줄과 층 정보 표 사이 */
+  tabs: ReactNode;
   onEdit: (f: Floor) => void;
   onDelete: (f: Floor) => void;
 }) {
-  if (!floor) return <p className={styles.hint}>층을 찾을 수 없습니다.</p>;
   const facilities = [
     floor.hasLounge ? '라운지' : null,
     floor.hasMeetingRoom ? '회의실' : null,
@@ -559,23 +686,25 @@ function FloorPanel({
     <>
       <div className={styles.panelHead}>
         <div>
-          <h2 className={styles.panelTitle}>{floorLabel(floor)}</h2>
+          <h2 className={styles.panelTitle}>층별 현황</h2>
           <p className={styles.panelSub}>
-            {buildingName} · 호실 {floor.spaceCount}실 · 회의실 {floor.facilityCount}개
+            {buildingName} · {floorOnce(floor)} · 호실 {floor.spaceCount}실 · 회의실 {floor.facilityCount}개
           </p>
         </div>
         <div className={styles.actions}>
           <Button size="sm" variant="ghost" onClick={() => onEdit(floor)}>
-            수정
+            층 수정
           </Button>
           {/* ★ 2026-11-25 센터·기준관리 일관성 — 삭제 = 지우기 */}
           <Button size="sm" variant="danger" onClick={() => onDelete(floor)}>
-            삭제
+            층 삭제
           </Button>
         </div>
       </div>
 
-      <dl className={styles.defs}>
+      {tabs}
+
+      <dl className={styles.infoTable}>
         {/* ★ `37.00` 이 아니라 `37` 이다 — DB 가 numeric 이라 꼬리에 0 이 붙어 온다. */}
         <Row label="평수" value={area(floor.areaSqm)} />
         <Row label="월임대료" value={money(floor.monthlyRent)} />
@@ -594,11 +723,6 @@ function FloorPanel({
  */
 const SPACE_COLS =
   'minmax(80px, 1.2fr) minmax(72px, 1fr) minmax(64px, 0.8fr) 72px minmax(88px, 1fr) minmax(88px, 1fr) 88px 72px';
-
-/**
- * 회의실 표 칸 폭 — 위와 같은 방식. 수용인원 80 · 예약 96 = 「받지 않음」 뱃지 · 걸린 예약 80 · 삭제 72.
- */
-const ROOM_COLS = 'minmax(120px, 1.4fr) 80px minmax(96px, 1fr) minmax(112px, 1fr) 96px 80px 72px';
 
 function SpacePanel({
   floor,
@@ -646,8 +770,7 @@ function SpacePanel({
       */}
       <div className={styles.panelHead}>
         <div>
-          <h2 className={styles.panelTitle}>호실관리</h2>
-          <p className={styles.panelSub}>{floorLabel(floor)}</p>
+          <h2 className={styles.panelTitle}>호실관리 · {floorOnce(floor)}</h2>
         </div>
       </div>
 
@@ -734,7 +857,7 @@ function SpacePanel({
                 <span>호실상태</span>
                 <span className={tableCell.center}>주소제공</span>
                 <span className={tableCell.right}>월임대료</span>
-                <span className={tableCell.right}>보증금</span>
+                <span className={tableCell.right}>예치금</span>
                 <span className={tableCell.center}>사용</span>
                 {/*
                   ★★★ 계약 수를 적는 칸은 **없다**(결정 2026-10-03). 호실 관리는
@@ -759,13 +882,16 @@ function SpacePanel({
                   <span className={tableCell.ellipsis}>{codeName(codes, 'ROOM_TP', s.roomType)}</span>
                   <span className={tableCell.ellipsis}>{codeName(codes, 'ROOM_ST', s.status)}</span>
                   <span className={tableCell.center}>
-                    {/* ★ 날값 Y/N 이 아니다 — 같은 표의 「사용」과 같은 태그로 그린다. */}
-                    <span className={`${styles.tag} ${s.bizAddrAvailable ? styles.tagOn : styles.tagOff}`}>
-                      {s.bizAddrAvailable ? '제공' : '안 함'}
+                    {/* ★ 날값 Y/N 이 아니다 — 같은 표의 「사용」과 같은 태그로 그린다.
+                        ★ 2026-12-13 대표 결정 — 입주 + 지금 계약이 비상주면 「제공」, 그 밖은 호실 체크 값(`listBizAddrOf`) */}
+                    <span className={`${styles.tag} ${listBizAddrOf(s) ? styles.tagOn : styles.tagOff}`}>
+                      {listBizAddrOf(s) ? '제공' : '안 함'}
                     </span>
                   </span>
                   <span className={`${tableCell.right} ${styles.num}`}>{money(s.standardFee)}</span>
-                  <span className={`${tableCell.right} ${styles.num}`}>{money(s.deposit)}</span>
+                  {/* ★ 2026-12-13 대표 결정 — 입주 호실은 지금 계약의 예치금, 아니면 빈칸(`listDepositOf`).
+                      호실의 `deposit`(계약 기본값)은 호실 등록 창에서만 보인다 */}
+                  <span className={`${tableCell.right} ${styles.num}`}>{money(listDepositOf(s))}</span>
                   <span className={tableCell.center}>
                     <span className={`${styles.tag} ${s.isActive ? styles.tagOn : styles.tagOff}`}>
                       {s.isActive ? '사용' : '사용 안 함'}
@@ -786,12 +912,19 @@ function SpacePanel({
   );
 }
 
+/** 층 이름이 층 번호와 같으면(「3층」 · 「3」) 한 번만, 다르면 「3층 (라운지)」. */
+function floorOnce(floor: Floor): string {
+  const name = floor.name?.trim();
+  return name === `${floor.floorNo}층` || name === floor.floorNo ? `${floor.floorNo}층` : floorLabel(floor);
+}
+
 function MeetingRoomPanel({
   floor,
   rooms,
   busy,
   onAdd,
   onEdit,
+  onKiosk,
   onDelete,
 }: {
   floor: Floor | null;
@@ -799,6 +932,7 @@ function MeetingRoomPanel({
   busy: boolean;
   onAdd: (floorId: string) => void;
   onEdit: (r: MeetingRoom) => void;
+  onKiosk: (r: MeetingRoom) => void;
   onDelete: (r: MeetingRoom) => void;
 }) {
   if (!floor) return <p className={styles.hint}>층을 찾을 수 없습니다.</p>;
@@ -806,72 +940,69 @@ function MeetingRoomPanel({
     <>
       {/* ★ 받아 오는 동안 칸 맨 위에 막대(공통 로딩바 · 2026-11-15) */}
       {busy ? <LoadingBar /> : null}
-      {/*
-        ★ 2026-11-25 센터·기준관리 일관성 — [회의실 추가] 는 표 위 왼쪽 단추 줄(보통 단추)로 옮겼다.
-          검색 줄이 없어 「n개」는 제목 아래 그대로 둔다.
-      */}
+      {/* ★ 2026-12-22 — 층은 제목에 한 번만(「회의실관리 · 3층」 · 이름이 다르면 「· 3층 (라운지)」). 추가는 맨 끝 점선 카드가 연다 */}
       <div className={styles.panelHead}>
         <div>
-          <h2 className={styles.panelTitle}>회의실관리</h2>
-          <p className={styles.panelSub}>
-            {floorLabel(floor)}
-            {busy ? null : ` · ${rooms.length}개`}
-          </p>
+          <h2 className={styles.panelTitle}>회의실관리 · {floorOnce(floor)}</h2>
+          {busy ? null : <p className={styles.panelSub}>{rooms.length}개</p>}
         </div>
       </div>
 
-      <div className={styles.listBar}>
-        <Button size="sm" variant="ghost" onClick={() => onAdd(floor.floorId)}>
-          <Icon name="plus" size={16} />
-          회의실 추가
-        </Button>
-      </div>
-
-      {busy ? null : rooms.length === 0 ? (
-        <PanelEmpty icon="door-open" lead="등록된 회의실이 없습니다" sub="[회의실 추가] 로 만들어 주세요" />
-      ) : (
-        <div className={styles.tableWrap}>
-          {/* ★ 2026-11-25 센터·기준관리 일관성 — 공통 표(Table · 머리글 아쿠아). 칸 폭은 ROOM_COLS 주석 */}
-          <Table cols={ROOM_COLS}>
-            <TableHead sticky>
-              <span>회의실명</span>
-              <span className={tableCell.right}>수용인원</span>
-              <span className={tableCell.right}>30분당 요금</span>
-              <span>운영시간</span>
-              <span className={tableCell.center}>예약</span>
-              <span className={tableCell.center}>걸린 예약</span>
-              <span />
-            </TableHead>
-            {rooms.map((r) => (
-              <TableRow key={r.facilityId} muted={!r.isReservable}>
-                <span className={tableCell.ellipsis}>
-                  <button type="button" className={styles.rowBtn} onClick={() => onEdit(r)}>
-                    {r.name}
-                  </button>
+      {/*
+        ★ 2026-12-22 표 → 카드(한 줄 3장). 카드 어디를 눌러도 수정 창이 열린다 — 카드 안에 [삭제] 단추가 있어 카드 자체는
+          단추로 만들지 않고(단추 안에 단추를 넣을 수 없다), 키보드는 이름 단추가 맡는다(누름이 카드로 올라간다).
+        ★ 회의실이 없어도 점선 카드는 늘 있다. 받아 오는 동안은 그리지 않는다(이전 층 것이 보이지 않게).
+      */}
+      {busy ? null : (
+        <div className={styles.roomCards}>
+          {rooms.map((r) => (
+            <div key={r.facilityId} className={styles.roomCard} onClick={() => onEdit(r)}>
+              <div className={styles.roomCardHead}>
+                <button type="button" className={styles.roomCardName} title={r.name}>
+                  {r.name}
+                </button>
+                <span className={`${styles.tag} ${r.isReservable ? styles.tagOn : styles.tagOff}`}>
+                  {r.isReservable ? '예약 받음' : '받지 않음'}
                 </span>
-                <span className={`${tableCell.right} ${styles.num}`}>{r.capacity ?? '—'}</span>
-                <span className={`${tableCell.right} ${styles.num}`}>{money(r.halfHourFee)}</span>
-                <span className={tableCell.ellipsis}>{[r.openTime, r.closeTime].filter(Boolean).join(' ~ ') || '—'}</span>
-                <span className={tableCell.center}>
-                  <span className={`${styles.tag} ${r.isReservable ? styles.tagOn : styles.tagOff}`}>
-                    {r.isReservable ? '받음' : '받지 않음'}
-                  </span>
-                </span>
-                <span className={tableCell.center}>
-                  {r.liveReservations > 0 ? (
-                    <span className={`${styles.tag} ${styles.tagWarn}`}>{r.liveReservations}건</span>
-                  ) : (
-                    '—'
-                  )}
-                </span>
-                <span className={tableCell.center}>
+              </div>
+              <dl className={styles.roomCardRows}>
+                <div>
+                  <dt>수용</dt>
+                  <dd>{r.capacity === null ? '—' : `${r.capacity}인`}</dd>
+                </div>
+                <div>
+                  <dt>요금</dt>
+                  <dd>{r.halfHourFee === null ? '—' : `${money(r.halfHourFee)} / 30분`}</dd>
+                </div>
+                <div>
+                  <dt>운영</dt>
+                  <dd>{[r.openTime, r.closeTime].filter(Boolean).join(' – ') || '—'}</dd>
+                </div>
+              </dl>
+              <div className={styles.roomCardFoot}>
+                <span>걸린 예약 {r.liveReservations}건</span>
+                {/* 여기 누름은 카드 누름(수정 창)으로 올라가지 않는다 — 막힌 [현황판] 위를 눌러도 같다 */}
+                <span className={styles.roomCardBtns} onClick={(e) => e.stopPropagation()}>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    style={BTN_XS}
+                    disabled={!r.facilityNo?.trim()}
+                    onClick={() => onKiosk(r)}
+                  >
+                    현황판
+                  </Button>
                   <Button size="sm" variant="danger" style={BTN_XS} onClick={() => onDelete(r)}>
                     삭제
                   </Button>
                 </span>
-              </TableRow>
-            ))}
-          </Table>
+              </div>
+            </div>
+          ))}
+          <button type="button" className={styles.roomCardAdd} onClick={() => onAdd(floor.floorId)}>
+            <Icon name="plus" size={16} />
+            회의실 추가
+          </button>
         </div>
       )}
     </>

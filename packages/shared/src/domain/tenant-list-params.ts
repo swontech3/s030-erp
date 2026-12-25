@@ -33,6 +33,8 @@ import type { TenantFilterKey } from './tenant-status';
 export const TENANT_LIST_PARAM = {
   chips: 'chips',
   keyword: 'q',
+  /** ★ 2026-12-03 — 대표자명 검색(회사명 `q` 와 따로) */
+  ceoKeyword: 'ceo',
   company: 'companyId',
   tab: 'tab',
 } as const;
@@ -47,7 +49,13 @@ export const CHIP_ORDER: readonly TenantFilterKey[] = ['active', 'soon', 'expire
 
 export interface TenantListState {
   chips: readonly TenantFilterKey[];
+  /** 회사명 검색어(`q`). ★ 2026-12-03 — 회사명 · 대표자 한 칸이던 것을 둘로 나눴다. 이제 회사명만 본다 */
   keyword: string;
+  /**
+   * 대표자명 검색어(`ceo`) — 회사명과 따로 거른다(둘 다 있으면 둘 다 맞아야 한다).
+   * ★ `tab` 과 같이 비면 주소에 적지 않고 읽을 때도 `undefined` 다 — 그전 주소 · 시험이 같은 상태로 읽힌다.
+   */
+  ceoKeyword?: string;
   companyId: string | null;
   /**
    * 오른쪽 패널의 탭 — 「계약 | 청구」. 없으면 계약이다.
@@ -101,7 +109,8 @@ export function parseTenantListParams(
   }
 
   const tab = params.get(TENANT_LIST_PARAM.tab) === 'billing' ? ('billing' as const) : undefined;
-  return { chips, keyword: params.get(TENANT_LIST_PARAM.keyword) ?? '', companyId, tab };
+  const ceoKeyword = params.get(TENANT_LIST_PARAM.ceoKeyword) || undefined;
+  return { chips, keyword: params.get(TENANT_LIST_PARAM.keyword) ?? '', ceoKeyword, companyId, tab };
 }
 
 /**
@@ -114,8 +123,52 @@ export function tenantListSearch(state: TenantListState): string {
   const sp = new URLSearchParams();
   sp.set(TENANT_LIST_PARAM.chips, state.chips.length ? sortChips(state.chips).join(',') : ALL_CHIPS);
   if (state.keyword !== '') sp.set(TENANT_LIST_PARAM.keyword, state.keyword);
+  if (state.ceoKeyword) sp.set(TENANT_LIST_PARAM.ceoKeyword, state.ceoKeyword);
   if (state.companyId) sp.set(TENANT_LIST_PARAM.company, state.companyId);
   if (state.tab === 'billing') sp.set(TENANT_LIST_PARAM.tab, 'billing');
   const s = sp.toString();
   return s ? `?${s}` : '';
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+   ★ 2026-12-06 (erp-contract-back-list2) 계약 폼 [이전] — 목록 조건을 **주소 한 칸으로** 넘긴다
+   ══════════════════════════════════════════════════════════════════════════
+   [이전] 은 브라우저 기록(뒤로 가기)을 쓰지 않는다 — 에스원 틀 안에서는 뒤로 가기가 틀 바깥의 기록까지
+   되돌려 청구 · 수납 · 문의상담관리 등으로 갔다. 대신 목록이 계약 상세 · 신규 등록 · 재계약으로 갈 때
+   자기 주소 조건(`tenantListSearch`)을 `?list=` 한 칸에 실어 보내고, [이전] 은 그 조건으로 목록을 연다.
+   ★ 그 칸에서는 목록 조건(`TENANT_LIST_PARAM`)만 꺼낸다 — 길은 늘 `TENANT_LIST_PATH` 다(다른 주소로 가지 않는다).
+*/
+
+/** 입주사·계약 목록 주소 */
+export const TENANT_LIST_PATH = '/tenants/contracts';
+
+/** 계약 폼 주소에 목록 조건을 싣는 칸 이름 */
+export const TENANT_LIST_BACK_PARAM = 'list';
+
+/**
+ * 계약 폼으로 가는 주소에 목록 조건을 한 칸으로 싣는다.
+ * `listSearch` 는 목록 주소의 조건(앞의 `?` 는 있어도 없어도 된다). 비면 주소를 그대로 둔다.
+ */
+export function withTenantListBack(href: string, listSearch: string | null | undefined): string {
+  const value = (listSearch ?? '').replace(/^\?/, '');
+  if (!value) return href;
+  return `${href}${href.includes('?') ? '&' : '?'}${TENANT_LIST_BACK_PARAM}=${encodeURIComponent(value)}`;
+}
+
+/**
+ * [이전] 이 여는 목록 주소.
+ *   · 실린 목록 조건이 있으면 그 조건 그대로(목록 조건 칸만 꺼낸다)
+ *   · 없으면 그 계약의 회사를 골라 둔 목록(`?companyId=`)
+ *   · 회사도 없으면 목록 처음 상태
+ */
+export function tenantListBackHref(listValue: string | null | undefined, companyId: string | null | undefined): string {
+  const kept = new URLSearchParams();
+  const from = new URLSearchParams((listValue ?? '').replace(/^\?/, ''));
+  for (const name of Object.values(TENANT_LIST_PARAM)) {
+    const v = from.get(name);
+    if (v !== null && v !== '') kept.set(name, v);
+  }
+  const s = kept.toString();
+  if (s) return `${TENANT_LIST_PATH}?${s}`;
+  return companyId ? `${TENANT_LIST_PATH}?${TENANT_LIST_PARAM.company}=${encodeURIComponent(companyId)}` : TENANT_LIST_PATH;
 }

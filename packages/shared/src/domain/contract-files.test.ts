@@ -8,14 +8,18 @@ import { describe, expect, it } from 'vitest';
 import {
   ALLOWED_MIME_TYPES,
   DOC_DEFS,
+  DOC_NAME_MAX,
   FILE_PURPOSES,
   MAX_FILE_BYTES,
+  docNameFor,
   docRuleFor,
   isFilePurpose,
+  isStackedPurpose,
   missingDocsMessage,
   missingRequiredDocs,
   offRuleDocs,
   offRuleNote,
+  rejectDocName,
   rejectUpload,
   storagePathFor,
   visibleDocs,
@@ -26,8 +30,8 @@ const SOLE = 'P'; // 개인사업자
 const INDIV = 'Z'; // 개인
 
 describe('서류 종류', () => {
-  it('4종이고 DOC_DEFS 와 같은 집합이다', () => {
-    expect(FILE_PURPOSES).toHaveLength(4);
+  it('5종(옛 4종 + 기타)이고 DOC_DEFS 와 같은 집합이다', () => {
+    expect(FILE_PURPOSES).toHaveLength(5);
     expect(DOC_DEFS.map((d) => d.purpose).sort()).toEqual([...FILE_PURPOSES].sort());
   });
 
@@ -64,29 +68,34 @@ describe('표시·필수 규칙', () => {
     expect(docRuleFor('BIZ_REG', '').required).toBe(false);
   });
 
-  it('법인등기부등본은 법인에만 보이고, 보여도 선택이다', () => {
-    expect(docRuleFor('CORP_REG', CORP)).toEqual({ show: true, required: false });
-    expect(docRuleFor('CORP_REG', SOLE).show).toBe(false);
-    expect(docRuleFor('CORP_REG', INDIV).show).toBe(false);
-    expect(docRuleFor('CORP_REG', '').show).toBe(false);
-  });
-
-  it('기존 이용계약서는 항상 보이고 항상 선택이다', () => {
+  it('★ 2026-12-05 법인등기부등본 · 기존 이용계약서는 어느 회원구분에서도 더 받지 않는다(필수였던 적 없음)', () => {
     for (const mt of [CORP, SOLE, INDIV, '']) {
-      expect(docRuleFor('EXISTING_CONTRACT', mt)).toEqual({ show: true, required: false });
+      expect(docRuleFor('CORP_REG', mt)).toEqual({ show: false, required: false });
+      expect(docRuleFor('EXISTING_CONTRACT', mt)).toEqual({ show: false, required: false });
     }
   });
 
-  it('visibleDocs — 법인은 4장, 그 외는 3장', () => {
-    expect(visibleDocs(CORP)).toHaveLength(4);
-    expect(visibleDocs(SOLE)).toHaveLength(3);
-    expect(visibleDocs(INDIV)).toHaveLength(3);
-    expect(visibleDocs('')).toHaveLength(3);
+  it('★ 2026-12-05 기타는 항상 보이고 항상 선택이다', () => {
+    for (const mt of [CORP, SOLE, INDIV, '']) {
+      expect(docRuleFor('OTHER', mt)).toEqual({ show: true, required: false });
+    }
+  });
+
+  it('visibleDocs — 신분증 · 사업자등록증 · 기타 셋', () => {
+    for (const mt of [CORP, SOLE, INDIV, '']) {
+      expect(visibleDocs(mt).map((d) => d.purpose)).toEqual(['CEO_ID', 'BIZ_REG', 'OTHER']);
+    }
   });
 
   it('앞뒤 공백이 붙은 코드도 같게 본다', () => {
-    expect(docRuleFor('CORP_REG', ' R ').show).toBe(true);
     expect(docRuleFor('BIZ_REG', ' Z ').required).toBe(false);
+    expect(docRuleFor('BIZ_REG', ' R ').required).toBe(true);
+  });
+
+  it('★ 필수 검사는 그대로 — 신분증 · 사업자등록증만 · 기타는 세지 않는다', () => {
+    expect(missingDocsMessage(CORP, ['OTHER', 'OTHER'])).toBe('계약을 확정하려면 대표자 신분증 · 사업자등록증이 필요합니다');
+    expect(missingDocsMessage(CORP, ['CEO_ID', 'BIZ_REG'])).toBeNull();
+    expect(missingDocsMessage(INDIV, ['CEO_ID'])).toBeNull();
   });
 });
 
@@ -125,15 +134,31 @@ describe('업로드 검사', () => {
   });
 
   it('★ 숨긴 카드로는 올릴 수 없다 — 화면을 우회한 요청을 서버가 막는 자리다', () => {
-    expect(rejectUpload({ ...ok, purpose: 'CORP_REG', memberType: SOLE })).toMatch(/회원구분/);
-    expect(rejectUpload({ ...ok, purpose: 'CORP_REG', memberType: INDIV })).toMatch(/회원구분/);
-    // 법인이면 같은 요청이 통과한다 — 막는 것이 종류가 아니라 조합임을 보인다
-    expect(rejectUpload({ ...ok, purpose: 'CORP_REG', memberType: CORP })).toBeNull();
+    // ★ 2026-12-05 — 법인등기부등본 · 기존 이용계약서는 법인이라도 더 받지 않는다(기타로 받는다)
+    for (const mt of [CORP, SOLE, INDIV]) {
+      expect(rejectUpload({ ...ok, purpose: 'CORP_REG', memberType: mt })).toMatch(/회원구분/);
+      expect(rejectUpload({ ...ok, purpose: 'EXISTING_CONTRACT', memberType: mt })).toMatch(/회원구분/);
+      expect(rejectUpload({ ...ok, purpose: 'OTHER', memberType: mt })).toBeNull();
+    }
+  });
+
+  it('★ 2026-12-05 기타의 서류 이름 — 꼭 있어야 하고 100자까지 · 다른 종류는 이름을 보지 않는다', () => {
+    expect(rejectDocName('OTHER', '임대차 확인서')).toBeNull();
+    expect(rejectDocName('OTHER', '  ')).toBe('서류 이름을 적어 주세요');
+    expect(rejectDocName('OTHER', undefined)).toBe('서류 이름을 적어 주세요');
+    expect(rejectDocName('OTHER', 'ㄱ'.repeat(DOC_NAME_MAX))).toBeNull();
+    expect(rejectDocName('OTHER', 'ㄱ'.repeat(DOC_NAME_MAX + 1))).toMatch(/100자/);
+    expect(rejectDocName('CEO_ID', undefined)).toBeNull();
+    expect(docNameFor('OTHER', ' 임대차 확인서 ')).toBe('임대차 확인서');
+    expect(docNameFor('OTHER', '   ')).toBeNull();
+    expect(docNameFor('CEO_ID', '무시')).toBeNull();
+    expect(isStackedPurpose('OTHER')).toBe(true);
+    expect(isStackedPurpose('BIZ_REG')).toBe(false);
   });
 });
 
 describe('규칙 밖 서류 — 회원구분을 바꾼 뒤 남는 것', () => {
-  it('★ 법인으로 올린 등기부등본은 개인사업자로 바뀌면 규칙 밖이 된다', () => {
+  it('★ 옛 등기부등본 기록은 어느 회원구분에서도 규칙 밖이다(보여 주고 지우게 한다)', () => {
     // 올리는 길은 막혀 있다. 그래도 이 상태는 **회원구분을 바꾸면** 생긴다.
     expect(
       rejectUpload({ purpose: 'CORP_REG', mimeType: 'image/jpeg', size: 1024, memberType: SOLE }),
@@ -143,12 +168,15 @@ describe('규칙 밖 서류 — 회원구분을 바꾼 뒤 남는 것', () => {
     expect(offRuleDocs('', ['CORP_REG']).map((d) => d.purpose)).toEqual(['CORP_REG']);
   });
 
-  it('법인에게는 규칙 밖이 아니다 — 대조군', () => {
-    expect(offRuleDocs(CORP, ['CORP_REG'])).toEqual([]);
+  it('★ 2026-12-05 법인에게도 옛 등기부등본 · 기존 이용계약서는 규칙 밖이다', () => {
+    expect(offRuleDocs(CORP, ['CORP_REG', 'EXISTING_CONTRACT']).map((d) => d.purpose)).toEqual([
+      'CORP_REG',
+      'EXISTING_CONTRACT',
+    ]);
   });
 
   it('보이는 칸에 붙은 서류는 규칙 밖이 아니다', () => {
-    expect(offRuleDocs(SOLE, ['CEO_ID', 'BIZ_REG', 'EXISTING_CONTRACT'])).toEqual([]);
+    expect(offRuleDocs(SOLE, ['CEO_ID', 'BIZ_REG', 'OTHER', 'OTHER'])).toEqual([]);
   });
 
   it('안 붙어 있으면 규칙 밖도 없다 — 빈 칸을 치우라고 하지 않는다', () => {

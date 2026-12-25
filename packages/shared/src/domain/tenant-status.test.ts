@@ -138,6 +138,46 @@ describe('deriveTenantStatus', () => {
     expect(s.label).toBe('종료');
   });
 
+  /* ★ 2026-12-12 — 종료 계약 + 계약대기(검토중) 계약이면 검토중이다(검토중을 종료보다 앞에). */
+  it('★ 종료 계약 + 계약대기 계약이면 「검토중」이다', () => {
+    const s = deriveTenantStatus({
+      contracts: [
+        { status: 'terminated', endDate: day('2026-09-10') },
+        { status: 'draft', endDate: day('2027-09-30') },
+      ],
+      today: TODAY,
+    });
+    expect(s.label).toBe('검토중');
+    expect(s.filters).toEqual(['review']);
+  });
+
+  it('계약대기만 있으면 「검토중」이다', () => {
+    const s = deriveTenantStatus({ contracts: [{ status: 'draft', endDate: day('2027-09-30') }], today: TODAY });
+    expect(s.label).toBe('검토중');
+    expect(s.filters).toEqual(['review']);
+  });
+
+  it('종료 계약만 있으면 「종료」다 — 취소가 같이 있어도', () => {
+    const s = deriveTenantStatus({
+      contracts: [
+        { status: 'terminated', endDate: day('2026-09-10') },
+        { status: 'cancelled', endDate: day('2027-09-30') },
+      ],
+      today: TODAY,
+    });
+    expect(s.label).toBe('종료');
+    expect(s.filters).toEqual(['ended']);
+  });
+
+  it('계약중 + 계약대기(재계약)이면 지금처럼 「계약중」이다', () => {
+    const s = deriveTenantStatus({
+      contracts: [confirmed('2027-01-14'), { status: 'draft', endDate: day('2028-01-14') }],
+      today: TODAY,
+    });
+    expect(s.label).toBe('계약중');
+    expect(s.filters).toEqual(['active']);
+  });
+
   it('★ 만료된 확정 계약 + 새 임시저장이면 「기간 만료」다 — 옛 계약을 아직 안 닫았다', () => {
     const s = deriveTenantStatus({
       contracts: [confirmed('2026-09-17'), { status: 'draft', endDate: day('2027-06-30') }],

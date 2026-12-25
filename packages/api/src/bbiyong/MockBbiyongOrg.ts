@@ -209,7 +209,8 @@ export class MockBbiyongOrg implements BbiyongOrg {
       orgId,
       orgCode: req.orgCode,
       orgName: req.orgName,
-      repName: null, // ★★ 빈칸 — 등록 요청에 `ceoName` 칸이 없다. `memberName` 은 운영자 이름이라 쓰지 않는다(2026-11-18)
+      // ★★ 대표자 = 등록 요청의 `ceoName`(2026-12-05 — 실연동과 같게). `memberName`(운영자)은 쓰지 않는다 · 비면 빈칸
+      repName: req.ceoName.trim() || null,
       status: MOCK_ORG_STATUS,
     });
     this.#createdModules.set(req.orgCode, [...req.moduleCodes]);
@@ -219,7 +220,8 @@ export class MockBbiyongOrg implements BbiyongOrg {
     console.log(
       `[bbiyong] MOCK 회사 등록 — orgCode=${req.orgCode} orgId=${orgId} 대표회원=${repMemberId}`,
     );
-    return { kind: 'created', orgId, orgCode: req.orgCode, memberId: repMemberId };
+    // ★ 2026-12-06 수락 대기 — 모의는 늘 거짓(수락 메일을 보내지 않는다)
+    return { kind: 'created', orgId, orgCode: req.orgCode, memberId: repMemberId, acceptPending: false };
   }
 
   /** 퇴실 — 이미 꺼져 있으면 삐용처럼 거부한다. */

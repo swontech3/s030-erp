@@ -13,6 +13,8 @@
  * ERP 바깥 : 내 안에 뜬 삐용이 「준비됨」 → ERP 서버에서 삐용 토큰을 받아(자기 쿠키) **저장하지 않고** 바로 넘긴다
  */
 
+import { KIOSK_QR_PATH, KIOSK_QR_SRC } from './domain/kiosk-device';
+
 export const EMBED_READY = 'embed-ready';
 export const EMBED_LOGIN = 'embed-login';
 
@@ -89,7 +91,25 @@ export function shouldAnswerReady(event: MessageEventLike, allowed: readonly str
 }
 
 /**
- * 안에서 로그인한 뒤 갈 곳 — 로그인 화면 주소의 `redirect`(proxy.ts 가 원래 가려던 곳을 싣는다)가
+ * proxy.ts 가 보호 화면 요청에 원래 주소(경로 + 검색)를 실어 두는 요청 머리 이름.
+ * 서버 컴포넌트는 지금 주소를 모르므로 세션이 죽었을 때 이것을 읽어 `loginHrefFor` 에 넘긴다.
+ * ★ proxy 가 언제나 덮어쓴다 — 브라우저가 보낸 같은 이름의 값은 쓰이지 않는다.
+ */
+export const ERP_PATH_HEADER = 'x-erp-path';
+
+/**
+ * 로그인 화면 주소 — 원래 가려던 ERP 안 주소가 있으면 `redirect` 로 싣는다(proxy.ts 와 같은 규칙: 없거나 「/」면 안 싣는다).
+ * (2026-11-30 — 쿠키는 남았는데 세션이 죽은 채 에스원 틀에서 처음 열면 원래 주소 없이 /login 으로 가
+ *  로그인 뒤 홈(대시보드)이 한 번 보이던 것)
+ * ★ 바깥 주소는 싣지 않는다 — 읽는 쪽(`embedLoginTarget`)도 다시 거른다.
+ */
+export function loginHrefFor(from: string | null | undefined): string {
+  if (!from || from === '/' || embedLoginTarget(`?redirect=${encodeURIComponent(from)}`, '') !== from) return '/login';
+  return `/login?redirect=${encodeURIComponent(from)}`;
+}
+
+/**
+ * 안에서 로그인한 뒤 갈 곳 —로그인 화면 주소의 `redirect`(proxy.ts 가 원래 가려던 곳을 싣는다)가
  * ERP 안 주소면 그곳, 아니면 `home`. (2026-10-24 삐용 연계 시험 — 삐용 틀에서 법무 화면을 처음 누르면 첫 화면이 뜨던 것)
  * ★ 오픈 리다이렉트 막기 — 「/」로 시작 · 「//」 아님 · 브라우저가 풀어 읽은 결과도 같은 사이트일 때만
  *   (역슬래시 · 탭이 낀 「/\\evil」 「/\t/evil」 을 브라우저는 「//evil」 로 읽는다)
@@ -104,6 +124,32 @@ export function embedLoginTarget(search: string, home: string): string {
   } catch {
     return home;
   }
+}
+
+/**
+ * 로그인 뒤 돌아갈 주소(로그인 화면 주소의 `redirect` 값)가 현황판 QR 예약 주소(`/booking?…&src=kiosk`)인가.
+ * (2026-12-22 erp-kiosk-qr-return 대표 결정 — 이 경우에만 에스원 /SignIn 으로 넘기지 않고 ERP 로그인 폼을 보인다)
+ * ★ 밖 주소 막기는 `embedLoginTarget` 한 곳 — 거기서 ERP 안 주소로 인정된 값만 본다(// · 프로토콜 · 역슬래시는 아니다).
+ * ★ 글자가 아니면(같은 이름 칸 여럿 → 배열 · 없음) 아니다.
+ */
+export function isKioskQrRedirect(redirect: unknown): boolean {
+  if (typeof redirect !== 'string' || redirect === '') return false;
+  const target = embedLoginTarget(`?redirect=${encodeURIComponent(redirect)}`, '');
+  if (!target) return false;
+  const u = new URL(target, 'http://erp.invalid');
+  return u.pathname === KIOSK_QR_PATH && u.searchParams.get('src') === KIOSK_QR_SRC;
+}
+
+/**
+ * 로그인 화면이 사람을 에스원 로그인(/SignIn)으로 넘길 차례인가 — 2026-11-27 결정(erp-login-redirect) 그대로에
+ * 2026-12-22 예외 하나(현황판 QR 예약으로 돌아갈 때는 ERP 폼).
+ *   · 앱 웹뷰 → ERP 폼 · 에스원 화면 주소가 비면 → ERP 폼(기본값 없음 · 결정 2026-10-05)
+ *   · 돌아갈 주소가 현황판 QR 예약 → ERP 폼
+ *   · 그 밖 → 에스원
+ * ★ 틀(iframe) 안인지는 서버가 모른다 — 그 판단은 부르는 쪽(LoginView)이 마운트 뒤에 그대로 한다.
+ */
+export function loginToSignIn(opts: { inApp: boolean; signInUrl: string; redirect: unknown }): boolean {
+  return !opts.inApp && opts.signInUrl !== '' && !isKioskQrRedirect(opts.redirect);
 }
 
 /**
@@ -183,4 +229,42 @@ export function startEmbedOuter(opts: {
   };
   win.addEventListener('message', onMessage);
   return () => win.removeEventListener('message', onMessage);
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+   ★ 2026-12-06 (erp-embed-user-switch) 틀 안 사람 바뀜 — 주소의 s1m · s1o
+   ══════════════════════════════════════════════════════════════════════════
+   에스원 웹 틀이 ERP 주소 끝에 지금 회원 번호(s1m) · 단체 번호(s1o)를 붙인다(수정방 2026-12-06).
+   같은 브라우저에 옛 사람의 erp_sid 가 남아 있으면 그 세션으로 열려 엉뚱한 사람으로 판정되므로,
+   세션 확인 자리(api `GET /auth/me`)가 이 번호를 세션의 에스원 회원 · 단체와 비교해 다르면 세션을 버린다.
+   ★ 번호는 **다시 로그인 신호로만** 쓴다 — 권한 판정 · 회사 범위에 쓰지 않는다. 숫자가 아니면 그 칸은 없는 것으로 본다. */
+
+/** 주소 칸 이름 — 에스원 웹 틀이 붙인다. */
+export const EMBED_MEMBER_PARAM = 's1m';
+export const EMBED_ORG_PARAM = 's1o';
+
+/** 칸 값 → 번호. 숫자(0 이상 정수)만 — 아니면 null(무시). */
+function embedNumber(raw: string | null | undefined): number | null {
+  if (typeof raw !== 'string' || !/^\d{1,15}$/.test(raw)) return null;
+  return Number(raw);
+}
+
+/** 주소의 검색 부분(`?s1m=2&s1o=2` 또는 경로째 `/x?s1m=2`) → 회원 · 단체 번호(없거나 숫자가 아니면 null). */
+export function embedPersonOf(pathOrSearch: string | null | undefined): { member: number | null; org: number | null } {
+  const text = pathOrSearch ?? '';
+  const q = text.indexOf('?');
+  const sp = new URLSearchParams(q >= 0 ? text.slice(q + 1) : '');
+  return { member: embedNumber(sp.get(EMBED_MEMBER_PARAM)), org: embedNumber(sp.get(EMBED_ORG_PARAM)) };
+}
+
+/**
+ * 주소가 말하는 사람과 세션의 사람이 다른가 — 있는 칸만 비교한다. 둘 다 없으면(틀 밖 · 아직 안 붙인 웹뷰) false(지금처럼).
+ */
+export function embedPersonDiffers(
+  person: { member: number | null; org: number | null },
+  session: { s020MemberId: number; s020OrgId: number },
+): boolean {
+  if (person.member !== null && person.member !== session.s020MemberId) return true;
+  if (person.org !== null && person.org !== session.s020OrgId) return true;
+  return false;
 }

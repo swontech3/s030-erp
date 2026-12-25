@@ -72,3 +72,32 @@ export function daysBetweenLocal(from: Date, to: Date): number {
   // 서머타임이 있는 지역에서는 나누어떨어지지 않는다 — 반올림으로 하루 단위를 지킨다.
   return Math.round((b - a) / 86_400_000);
 }
+
+/* ══════════════════════════════════════════════════════════════════════════
+   ★★★ 계약의 「+N개월」 — 이 함수 하나만 쓴다 (대표 결정 2026-12-18)
+   ══════════════════════════════════════════════════════════════════════════
+   종료일(`calcEndDate`) · 청구 장이 덮는 날(`invoice-plan.ts`) · 이용 기간 표시
+   (`usage-period.ts`) · 정산(`contract-settlement.ts` 의 `usagePeriod`)이 모두 이 함수로
+   센다. 두 벌로 두면 한쪽만 고쳐져 계약서 · 청구서 · 정산서가 서로 다른 기간을 말한다.
+   ══════════════════════════════════════════════════════════════════════════ */
+
+/**
+ * 시작일 + n개월 — n번째 달이 **시작하는 날**(기념일). `n = 0` 이면 시작일 그대로다.
+ *
+ *   · 보통 — 같은 날. 없는 날짜는 그 달 말일로 내린다(01-30 + 1개월 = 02-28)
+ *   · ★ **말일에 시작하면 말일 기준** — 달마다 말일에 끝나므로 다음 달은 그 다음 달 1일에
+ *     시작한다. 01-31 + 1개월 = 03-01(첫 달이 02-28 에 끝난다) ·
+ *     2028-02-29 + 12개월 = 2029-03-01(끝날 2029-02-28)
+ *
+ * UTC 날짜만 본다 — 시:분:초는 버린다. 시작일을 변형하지 않는다.
+ */
+export function monthAnniversary(start: Date, n: number): Date {
+  const y = start.getUTCFullYear();
+  const m = start.getUTCMonth();
+  const d = start.getUTCDate();
+  // Date.UTC 는 day=0 을 「전 달의 마지막 날」로 읽는다.
+  const startIsMonthEnd = d === new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+  if (n > 0 && startIsMonthEnd) return new Date(Date.UTC(y, m + n + 1, 1));
+  const last = new Date(Date.UTC(y, m + n + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(y, m + n, Math.min(d, last)));
+}

@@ -5,7 +5,7 @@
 /**
  * 회의실 등록·수정.
  *
- * ★ 칸은 레거시 `MeetingRoomGrid` 와 **같다** — 회의실명\* · 수용인원 · 30분당 요금 ·
+ * ★ 칸은 레거시 `MeetingRoomGrid` 와 **같다** — 회의실명\* · 수용인원 · 요금(30분당) ·
  *   운영시간 · 상태. 거기에 ERP 표가 가진 **최소·최대 예약시간**을 더했다(예약 화면이
  *   이미 읽는 값인데 지금까지 고칠 자리가 없었다).
  *
@@ -13,6 +13,9 @@
  *    정규식으로 검사했다. DB 는 `open_time`·`close_time` 두 칸이고, 한 칸으로 받으면
  *    「06:00~24:00」을 다시 쪼개야 한다 — 쪼개는 코드가 틀리면 예약이 안 되는 회의실이
  *    생긴다. `type="time"` 둘이면 브라우저가 모양을 지킨다.
+ *
+ * ★ 2026-12-19(052 · erp-kiosk-device) — 「회의실 번호」 칸(필수 · 전체 회의실 안에서 중복 불가 — 서버가 막는다)을
+ *   더했다. 현황판 기기 등록은 2026-12-22 따로 창(`KioskDeviceDialog` · 카드의 [현황판])으로 옮겼다. 052 전 회의실은 번호가 비어 있어 넣어야 저장된다.
  *
  * ★ `facility_type` 칸이 없다 — 이 화면이 다루는 것은 회의실이고 서버가 `'MEETING'` 으로
  *   넣는다(`db/facility.ts`). 다른 종류가 생기면 그때 칸을 만든다.
@@ -25,6 +28,7 @@ import styles from './facility.module.css';
 
 interface Props {
   floorId: string;
+  /** 「우리빌딩 · 3층」 — 제목 옆 괄호에 한 번만 쓴다(`FacilityView` 의 `placeOfFloor`). */
   floorLabel: string;
   /** `null` 이면 신규다. */
   room: MeetingRoom | null;
@@ -39,6 +43,7 @@ const DEFAULT_CLOSE = '23:59';
 export function MeetingRoomDialog({ floorId, floorLabel, room, onClose, onSaved }: Props) {
   const [form, setForm] = useState({
     name: room?.name ?? '',
+    facilityNo: room?.facilityNo ?? '',
     capacity: room?.capacity === null || room?.capacity === undefined ? '' : String(room.capacity),
     halfHourFee: moneyValue(room?.halfHourFee),
     /*
@@ -83,15 +88,24 @@ export function MeetingRoomDialog({ floorId, floorLabel, room, onClose, onSaved 
       open
       onClose={onClose}
       closeDisabled={busy}
-      title={room ? '회의실 수정' : '회의실 등록'}
-      description={floorLabel || undefined}
+      /*
+        ★ 2026-12-22(erp-kiosk-one 대표 결정) — 위치는 제목 옆 괄호로 한 번만(「회의실 수정 (우리빌딩 · 3층)」).
+          종전 본문 첫 줄(「우리빌딩 · 3층 (3층)」 — 층이 두 번)은 없앴다.
+      */
+      title={
+        <>
+          {room ? '회의실 수정' : '회의실 등록'}
+          {floorLabel ? <> <span className={styles.titleNote}>({floorLabel})</span></> : null}
+        </>
+      }
+      width={720}
       footer={
         <>
           <Button
             type="button"
             variant="primary"
             size="sm"
-            disabled={busy || form.name.trim() === ''}
+            disabled={busy || form.name.trim() === '' || form.facilityNo.trim() === ''}
             onClick={() => void submit()}
           >
             저장
@@ -109,13 +123,16 @@ export function MeetingRoomDialog({ floorId, floorLabel, room, onClose, onSaved 
         </p>
       ) : null}
       <div className={styles.grid2}>
-        <Field label="회의실명" full>
+        <Field label="회의실명">
           <input className={cf.input} value={form.name} onChange={set('name')} placeholder="회의실 A" autoFocus />
+        </Field>
+        <Field label="회의실 번호">
+          <input className={cf.input} value={form.facilityNo} onChange={set('facilityNo')} />
         </Field>
         <Field label="수용인원 (명)">
           <input className={cf.input} value={form.capacity} onChange={set('capacity')} inputMode="numeric" />
         </Field>
-        <Field label="30분당 요금 (원)">
+        <Field label="요금(30분당)">
           <MoneyInput value={form.halfHourFee} onChange={(v) => setForm((f) => ({ ...f, halfHourFee: v }))} />
         </Field>
         <Field label="운영 시작">
@@ -140,12 +157,9 @@ export function MeetingRoomDialog({ floorId, floorLabel, room, onClose, onSaved 
               checked={form.isReservable}
               onChange={(e) => setForm((f) => ({ ...f, isReservable: e.target.checked }))}
             />{' '}
-            예약 받음
+            예약 받음 (끄면 회의실 예약 화면에서 고를 수 없습니다.)
           </label>
         </div>
-        <p className={cf.modalDesc} style={{ marginTop: 8, textAlign: 'left' }}>
-          끄면 회의실 예약 화면에서 고를 수 없습니다. 이미 잡힌 예약은 그대로 남습니다.
-        </p>
         {blocked ? (
           <p className={styles.blocked} role="status">
             {blocked}

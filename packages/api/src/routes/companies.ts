@@ -46,7 +46,7 @@ import {
   type CompanyRow,
   type MemberRow,
 } from '../db/companies.ts';
-import { retryBbiyongForCompany } from '../companies/registerOrg.ts';
+import { syncGroupwareForCompany } from '../companies/registerOrg.ts';
 import { pushCompanyOrg, type CompanyOrgValues } from '../companies/companyOrgSync.ts';
 import { syncMembersForCompany } from '../companies/syncMembers.ts';
 import { needsHumanHand } from '../bbiyong/retryPolicy.ts';
@@ -74,7 +74,7 @@ function asBadRequest(err: unknown, reply: FastifyReply): FastifyReply | never {
 }
 
 /** 응답 모양 — DB 의 snake_case 를 그대로 내보내지 않는다. */
-function toCompany(row: CompanyRow) {
+export function toCompany(row: CompanyRow) {
   return {
     companyId: row.company_id,
     buildId: row.build_id,
@@ -100,18 +100,21 @@ function toCompany(row: CompanyRow) {
      *
      * ★ `linked` 판정은 `orgId` 로 한다 — `status` 는 「왜 아직 아닌가」를 말하는
      *   값이고, 둘이 어긋나면 `orgId` 를 믿는다(마이그레이션 031 주석).
+     * ★★ 2026-12-18 — 단, 번호가 있어도 `link_status` 가 `pending` 이면(퇴실 · 재입주 실패) `pending` 과 사유를 준다.
+     *    늘 `linked` 를 주면 계약 폼을 다시 열 때 배너가 사라져 [다시 시도]를 누를 길이 없다(굿피플디엑스).
      */
     bbiyong: {
       orgId: row.link_s020_org_id,
       orgCode: row.link_org_code,
-      status: row.link_s020_org_id !== null ? 'linked' : (row.link_status ?? null),
-      /** ★ 운영자에게 그대로 보여주는 문구다. 연결된 뒤에는 비어 있다. */
-      reason: row.link_s020_org_id !== null ? null : row.link_failed_reason,
+      status: row.link_s020_org_id !== null && row.link_status !== 'pending' ? 'linked' : (row.link_status ?? null),
+      /** ★ 운영자에게 그대로 보여주는 문구다. 연결된 뒤에는 비어 있다(대기 중이면 남긴다). */
+      reason: row.link_s020_org_id !== null && row.link_status !== 'pending' ? null : row.link_failed_reason,
     },
   };
 }
 
-function toMember(row: MemberRow) {
+/** ★ 2026-12-03 — 첫 등록(`POST /contracts` 가 회사 · 사용자도 받는 길)이 같은 모양으로 돌려준다 */
+export function toMember(row: MemberRow) {
   return {
     memberId: row.member_id,
     name: row.name,
@@ -133,7 +136,7 @@ function toMember(row: MemberRow) {
   };
 }
 
-interface CompanyBody {
+export interface CompanyBody {
   companyName?: string;
   bizNumber?: string | null;
   corpNumber?: string | null;
@@ -154,8 +157,33 @@ interface CompanyBody {
  *
  * ★ 문구가 아니라 **코드**로 본다. 메시지는 서버 로캘·버전에 따라 바뀐다.
  */
-const isUniqueViolation = (err: unknown): boolean =>
+export const isUniqueViolation = (err: unknown): boolean =>
   typeof err === 'object' && err !== null && (err as { code?: unknown }).code === '23505';
+
+/** `biz_number` UNIQUE 위반 때의 문구 — 새 입주사를 만드는 두 길(`POST /companies` · 첫 등록 `POST /contracts`)이 같이 쓴다 */
+export const DUPLICATE_BIZ_NUMBER_MESSAGE = '이미 등록된 사업자등록번호입니다. 입주사 목록에서 찾아 주세요';
+
+/**
+ * 새 입주사 본문 → `insertCompany` 의 patch. ★ 2026-12-03 `POST /companies` 에서 꺼냈다 —
+ * 첫 등록(`POST /contracts` 의 `company`)이 같은 규칙으로 읽는다(빈 글자는 null).
+ */
+export function newCompanyPatch(body: CompanyBody | undefined) {
+  return {
+    companyName: text(body?.companyName),
+    bizNumber: text(body?.bizNumber),
+    corpNumber: text(body?.corpNumber),
+    ceoName: text(body?.ceoName),
+    businessType: text(body?.businessType),
+    businessItem: text(body?.businessItem),
+    memberType: text(body?.memberType),
+    tel: text(body?.tel),
+    email: text(body?.email),
+    ceoZipCode: text(body?.ceoZipCode),
+    ceoAddress: text(body?.ceoAddress),
+    ceoAddressDetail: text(body?.ceoAddressDetail),
+    memo: text(body?.memo),
+  };
+}
 
 const text = (v: unknown): string | null => {
   if (typeof v !== 'string') return null;
@@ -244,6 +272,8 @@ export function registerCompanyRoutes(app: FastifyInstance): void {
         contractNo: k.contract_no,
         status: k.status,
         periodMonths: k.period_months,
+        /** 무상 개월수 — 유상 기간(`periodMonths`) 뒤에 붙는다. */
+        freeMonths: k.free_months,
         contractDate: k.contract_date,
         startDate: k.start_date,
         endDate: k.end_date,
@@ -375,21 +405,7 @@ export function registerCompanyRoutes(app: FastifyInstance): void {
           companyId,
           buildId,
           actor,
-          patch: {
-            companyName: text(req.body?.companyName),
-            bizNumber: text(req.body?.bizNumber),
-            corpNumber: text(req.body?.corpNumber),
-            ceoName: text(req.body?.ceoName),
-            businessType: text(req.body?.businessType),
-            businessItem: text(req.body?.businessItem),
-            memberType: text(req.body?.memberType),
-            tel: text(req.body?.tel),
-            email: text(req.body?.email),
-            ceoZipCode: text(req.body?.ceoZipCode),
-            ceoAddress: text(req.body?.ceoAddress),
-            ceoAddressDetail: text(req.body?.ceoAddressDetail),
-            memo: text(req.body?.memo),
-          },
+          patch: newCompanyPatch(req.body),
         });
         return 'ok' as const;
       });
@@ -594,8 +610,13 @@ export function registerCompanyRoutes(app: FastifyInstance): void {
     },
   );
 
-  // ── 삐용 연동 다시 시도 (3-2) ───────────────────────────────────────────
+  // ── 그룹웨어 동기화 (3-2 · 2026-12-18) ─────────────────────────────────
   /**
+   * ★★ 2026-12-18 대표 결정 — 계약 폼의 「연동 대기」 배너 · [다시 시도]를 지우고 [그룹웨어 동기화] 단추가
+   *    이 라우트를 부른다(`syncGroupwareForCompany`). 지금 ERP 상태에 그룹웨어를 맞춘다 — 연결 없음은 등록,
+   *    연결 있음은 회사 정보 다시 보내기 + 재입주 · 퇴실. 「고칠 것 없음」(`already`) 가드가 없다.
+   *    아래 옛 설명 중 [다시 시도]는 이 단추로 읽는다. 자동 재시도(`retrySweep`)는 그대로 `retryBbiyongForCompany`.
+   *
    * 실패한 삐용 연동을 **다시 시도한다** — 등록 · 퇴실 · 재입주.
    *
    * =============================================================================
@@ -633,7 +654,7 @@ export function registerCompanyRoutes(app: FastifyInstance): void {
     const session = requireSession(req);
     if (session.role !== OPERATOR) return forbidden(reply);
 
-    const result = await retryBbiyongForCompany({
+    const result = await syncGroupwareForCompany({
       companyId: req.params.id,
       session,
       actor: String(session.s020MemberId),

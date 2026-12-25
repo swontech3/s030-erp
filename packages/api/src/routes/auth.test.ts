@@ -160,3 +160,65 @@ describe('POST /auth/bbiyong-token — 내 화면에 삐용 토큰', () => {
     expect(res.statusCode).toBe(401);
   });
 });
+
+const sessionStore = await import('../session/store.ts');
+
+describe('GET /auth/me — 틀 안 사람 바뀜(s1m · s1o, 2026-12-06)', () => {
+  const revoke = sessionStore.revokeSession as unknown as ReturnType<typeof vi.fn>;
+  const SESSION = { erpSid: 'hash-1', s020MemberId: 1, s020OrgId: 1, companyId: 'c-1', role: 'operator', expiresAt: new Date('2030-01-01T00:00:00Z') };
+
+  async function me(query = '') {
+    const app = Fastify();
+    registerAuthRoutes(app);
+    await app.ready();
+    const res = await app.inject({ method: 'GET', url: `/auth/me${query}` });
+    await app.close();
+    return res;
+  }
+
+  beforeEach(() => {
+    requireSession.mockReset();
+    requireRawSid.mockReset();
+    revoke.mockReset();
+    requireSession.mockReturnValue(SESSION);
+    requireRawSid.mockReturnValue('raw-1');
+  });
+
+  it('같은 사람이면 그대로 — 세션을 버리지 않는다', async () => {
+    const res = await me('?s1m=1&s1o=1');
+    expect(res.statusCode).toBe(200);
+    expect(revoke).not.toHaveBeenCalled();
+  });
+
+  it('★★ 다른 회원이면 세션 기록 폐기 + 401 session_switched', async () => {
+    const res = await me('?s1m=2&s1o=1');
+    expect(res.statusCode).toBe(401);
+    expect(res.json().error).toBe('session_switched');
+    expect(revoke).toHaveBeenCalledWith('raw-1');
+  });
+
+  it('★★ 다른 단체여도 폐기', async () => {
+    const res = await me('?s1m=1&s1o=2');
+    expect(res.statusCode).toBe(401);
+    expect(revoke).toHaveBeenCalledWith('raw-1');
+  });
+
+  it('번호가 없으면 지금처럼', async () => {
+    const res = await me();
+    expect(res.statusCode).toBe(200);
+    expect(revoke).not.toHaveBeenCalled();
+  });
+
+  it('숫자가 아니면 무시 — 지금처럼', async () => {
+    const res = await me('?s1m=abc&s1o=-2');
+    expect(res.statusCode).toBe(200);
+    expect(revoke).not.toHaveBeenCalled();
+  });
+
+  it('다시 로그인 뒤(새 세션이 회원 2 · 단체 2) 같으면 그대로', async () => {
+    requireSession.mockReturnValue({ ...SESSION, s020MemberId: 2, s020OrgId: 2, role: 'tenant' });
+    const res = await me('?s1m=2&s1o=2');
+    expect(res.statusCode).toBe(200);
+    expect(revoke).not.toHaveBeenCalled();
+  });
+});

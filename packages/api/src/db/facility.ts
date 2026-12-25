@@ -318,6 +318,14 @@ export interface SpaceAdminRow {
    */
   live_contracts: number;
   all_contracts: number;
+  /**
+   * ★ 2026-12-13 대표 결정 — 호실관리 목록 「예치금」 · 「주소제공」 표시용(`domain/space-list-display`).
+   *   지금 계약 = 이 호실에 걸린 **확정(confirmed)** 계약(호실상태 「입주중」 규칙과 같다 — `spaceStatus.ts`).
+   *   예치금 · 계약구분은 그 계약이 **딱 하나**일 때만 그 계약의 이 호실 줄 값이고, 아니면 null 이다.
+   */
+  current_contracts: number;
+  current_deposit: number | null;
+  current_room_type: string | null;
 }
 
 /**
@@ -336,8 +344,17 @@ export async function listSpacesOfFloor(client: ScopedClient, floorId: string): 
                JOIN public.tb_s080_contracts k ON k.contract_id = cs.contract_id
               WHERE cs.space_id = s.space_id AND k.status = ANY($2::text[])) AS live_contracts,
             (SELECT count(*)::int FROM public.tb_s080_contract_spaces cs
-              WHERE cs.space_id = s.space_id) AS all_contracts
+              WHERE cs.space_id = s.space_id) AS all_contracts,
+            cur.current_contracts, cur.current_deposit, cur.current_room_type
        FROM public.tb_s080_spaces s
+       CROSS JOIN LATERAL (
+         SELECT count(DISTINCT cs.contract_id)::int AS current_contracts,
+                CASE WHEN count(DISTINCT cs.contract_id) = 1 THEN sum(cs.deposit)::int END AS current_deposit,
+                CASE WHEN count(DISTINCT cs.contract_id) = 1 THEN min(cs.room_type) END AS current_room_type
+           FROM public.tb_s080_contract_spaces cs
+           JOIN public.tb_s080_contracts k ON k.contract_id = cs.contract_id
+          WHERE cs.space_id = s.space_id AND k.status = 'confirmed'
+       ) cur
       WHERE s.floor_id = $1
       ORDER BY s.room_type, s.room_name NULLS LAST, s.space_id`,
     [floorId, LIVE_STATUSES],
@@ -473,6 +490,8 @@ export interface FacilityRow {
   floor_id: string | null;
   floor_no: string | null;
   name: string;
+  /** 회의실 번호(052). 052 전 회의실은 null. */
+  facility_no: string | null;
   facility_type: string;
   capacity: number | null;
   half_hour_fee: number | null;
@@ -494,7 +513,7 @@ export async function listFacilitiesOfFloor(client: ScopedClient, floorId: strin
      * ★ 「살아 있는 예약」은 `status <> 'cancelled'` 다. 취소된 예약만 있는 회의실은
      *   막지 않는다 — 다만 이력이 사라지므로 화면이 그 수를 함께 보여 준다.
      */
-    `SELECT c.facility_id, c.building_id, c.floor_id, c.floor_no, c.name, c.facility_type,
+    `SELECT c.facility_id, c.building_id, c.floor_id, c.floor_no, c.name, c.facility_no, c.facility_type,
             c.capacity, c.half_hour_fee, c.open_time, c.close_time,
             c.min_duration, c.max_duration, c.status, c.is_reservable,
             (SELECT count(*)::int FROM public.tb_s080_reservations r
@@ -511,6 +530,8 @@ export async function listFacilitiesOfFloor(client: ScopedClient, floorId: strin
 
 export interface FacilityPatch {
   name: string;
+  /** 회의실 번호(052) — 필수 · 중복 불가는 라우트와 DB 유일 색인이 막는다. */
+  facilityNo: string;
   capacity: number | null;
   halfHourFee: number | null;
   openTime: string | null;
@@ -543,13 +564,13 @@ export async function insertFacility(
     `INSERT INTO public.tb_s080_facilities
        (facility_id, building_id, floor_id, floor_no, name, facility_type,
         capacity, half_hour_fee, open_time, close_time, min_duration, max_duration,
-        status, is_reservable, created_at, updated_at, created_by, updated_by)
+        status, is_reservable, created_at, updated_at, created_by, updated_by, facility_no)
      VALUES ($1, $2, $3, $4, $5, 'MEETING', $6, $7, $8, $9, $10, $11, $12, $13,
-             now(), now(), $14, $14)`,
+             now(), now(), $14, $14, $15)`,
     [
       args.facilityId, args.buildingId, args.floorId, args.floorNo,
       p.name, p.capacity, p.halfHourFee, p.openTime, p.closeTime,
-      p.minDuration, p.maxDuration, p.status, p.isReservable, args.actor,
+      p.minDuration, p.maxDuration, p.status, p.isReservable, args.actor, p.facilityNo,
     ],
   );
 }
@@ -564,11 +585,11 @@ export async function updateFacility(
     `UPDATE public.tb_s080_facilities
         SET name = $2, capacity = $3, half_hour_fee = $4, open_time = $5, close_time = $6,
             min_duration = $7, max_duration = $8, status = $9, is_reservable = $10,
-            updated_at = now(), updated_by = $11
+            updated_at = now(), updated_by = $11, facility_no = $12
       WHERE facility_id = $1`,
     [
       args.facilityId, p.name, p.capacity, p.halfHourFee, p.openTime, p.closeTime,
-      p.minDuration, p.maxDuration, p.status, p.isReservable, args.actor,
+      p.minDuration, p.maxDuration, p.status, p.isReservable, args.actor, p.facilityNo,
     ],
   );
   return rowCount ?? 0;

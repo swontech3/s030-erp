@@ -38,7 +38,13 @@ interface Props {
    * 그 계약의 값 — 예치금(장부 잔액, 계약 없는 청구서는 null) · 이용 기간(2026-11-16 목록에서 옮김).
    * 목록 줄에서 넘겨받는다. 목록에 없으면(null) 「—」.
    */
-  contract: { deposit: number | null; usageStart: string | null; usageEnd: string | null } | null;
+  contract: {
+    deposit: number | null;
+    /** 예치금을 들고 있게 된 날 — 「2026.09.26 받음」(보유 중일 때만 · 2026-12-06 옛 입주사 청구 탭에서 옮김). */
+    depositNote?: string | null;
+    usageStart: string | null;
+    usageEnd: string | null;
+  } | null;
   /** 올리면 다시 받는다(버튼 줄 [수납] 뒤). */
   reloadKey: number;
   /** 수납이 바뀌었다 — 왼쪽 목록을 다시 받는다. */
@@ -178,6 +184,8 @@ export function InvoiceDetailPane({ invoiceId, companyName, roomNames, contract,
                 <div className={styles.factKey}>예치금</div>
                 <div className={styles.factValue}>
                   {contract && contract.deposit !== null ? won(contract.deposit) : '—'}
+                  {/* ★ 2026-12-06 받음 · 이월 날짜 — 옛 입주사 청구 탭 예치금 보유 줄의 뒤쪽 그대로(기존 .muted · 다듬기는 디자인 방) */}
+                  {contract?.depositNote ? <span className={styles.muted}> · {contract.depositNote}</span> : null}
                 </div>
               </div>
               <div className={`${styles.fact} ${styles.factRow2} ${styles.factSpan2}`}>
@@ -239,7 +247,7 @@ export function InvoiceDetailPane({ invoiceId, companyName, roomNames, contract,
                   size="sm"
                   style={BTN_XS}
                   iconLeft={<Icon name="plus" size={14} />}
-                  disabled={detail.status === 'C' || busy}
+                  disabled={detail.status === 'C' || detail.settled || busy}
                   onClick={() => setPaying('new')}
                 >
                   수납
@@ -275,11 +283,24 @@ export function InvoiceDetailPane({ invoiceId, companyName, roomNames, contract,
                         <span>{PAY_METHOD_LABEL[p.payMethod] ?? p.payMethod}</span>
                         <span />
                         <span className={styles.actions}>
-                          <Button variant="ghost" size="sm" style={BTN_XS} disabled={busy} onClick={() => setPaying(p)}>
+                          {/* ★ 2026-12-12 — 정산이 처리된 계약의 수납은 고칠 수 없다(서버도 409). 취소된 청구서의 [수납]처럼 누를 수 없게. */}
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            style={BTN_XS}
+                            disabled={busy || detail.settled}
+                            onClick={() => setPaying(p)}
+                          >
                             수정
                           </Button>
                           {/* ★ 2026-11-25 — 지우는 동작은 지우기 단추(danger). 두 번 눌러 지우는 동작은 그대로. */}
-                          <Button variant="danger" size="sm" style={BTN_XS} disabled={busy} onClick={() => void remove(p)}>
+                          <Button
+                            variant="danger"
+                            size="sm"
+                            style={BTN_XS}
+                            disabled={busy || detail.settled}
+                            onClick={() => void remove(p)}
+                          >
                             {confirmDelete === p.paymentId ? '삭제 확인' : '삭제'}
                           </Button>
                         </span>

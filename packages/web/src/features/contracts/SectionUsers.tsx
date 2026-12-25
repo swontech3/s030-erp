@@ -69,7 +69,7 @@ export function SectionUsers({
     <section className={styles.section}>
       <div className={styles.sectionHeader}>
         <div className={styles.titleWithBadge}>
-          <h2>입주자 사용자 정보</h2>
+          <h2>입주 사용자 정보</h2>
           {notSaveable ? (
             <span className={styles.lockBadge}>
               <Icon name="lock" size={12} />

@@ -174,7 +174,7 @@ export function SpaceDialog({ floorId, floorLabel, codes, space, onClose, onSave
         <Field label="월임대료 (원)">
           <MoneyInput value={form.standardFee} onChange={(v) => setForm((f) => ({ ...f, standardFee: v }))} />
         </Field>
-        <Field label="보증금 (원)">
+        <Field label="예치금 (원)">
           <MoneyInput value={form.deposit} onChange={(v) => setForm((f) => ({ ...f, deposit: v }))} />
         </Field>
         <Field label="평수">

@@ -9,7 +9,10 @@ import {
   ALL_CHIPS,
   parseTenantListParams,
   sortChips,
+  TENANT_LIST_BACK_PARAM,
+  tenantListBackHref,
   tenantListSearch,
+  withTenantListBack,
   type TenantListState,
 } from './tenant-list-params';
 import type { TenantFilterKey } from './tenant-status';
@@ -122,5 +125,47 @@ describe('왕복', () => {
   it('★★ [전체] 로 비운 상태가 왕복에서 기본 칩으로 되살아나지 않는다', () => {
     const emptied: TenantListState = { chips: [], keyword: '', companyId: null };
     expect(parse(tenantListSearch(emptied)).chips).toEqual([]);
+  });
+
+  it('★ 2026-12-03 대표자명 검색(`ceo`)은 회사명(`q`)과 따로 적히고 왕복에서 살아남는다', () => {
+    const s: TenantListState = { chips: ['active'], keyword: '마루', ceoKeyword: '홍길동', companyId: null };
+    expect(tenantListSearch(s)).toBe(`?chips=active&q=${encodeURIComponent('마루')}&ceo=${encodeURIComponent('홍길동')}`);
+    expect(parse(tenantListSearch(s))).toEqual(s);
+  });
+
+  it('대표자명 검색이 비면 주소에 적지 않는다 — 그전 주소와 같다', () => {
+    const s: TenantListState = { chips: ['active'], keyword: '', ceoKeyword: '', companyId: null };
+    expect(tenantListSearch(s)).toBe('?chips=active');
+    expect(parse('chips=active').ceoKeyword ?? '').toBe('');
+  });
+});
+
+describe('계약 폼 [이전] — 목록 조건 한 칸 (2026-12-06)', () => {
+  it('withTenantListBack — 조건을 list 한 칸으로 싣는다(? 있는 주소 · 없는 주소 · 빈 조건)', () => {
+    expect(withTenantListBack('/contracts/c1', '?chips=soon&q=%ED%95%9C')).toBe(
+      `/contracts/c1?list=${encodeURIComponent('chips=soon&q=%ED%95%9C')}`,
+    );
+    expect(withTenantListBack('/contracts/new?companyId=a', 'chips=all')).toBe('/contracts/new?companyId=a&list=chips%3Dall');
+    expect(withTenantListBack('/contracts/new', '')).toBe('/contracts/new');
+    expect(withTenantListBack('/contracts/new', null)).toBe('/contracts/new');
+  });
+
+  it('★ 실린 조건이 있으면 그 조건으로 목록(칩 · 회사명 · 대표자명 · 고른 회사 · 탭)', () => {
+    const listSearch = tenantListSearch({ chips: ['soon'], keyword: '한성', ceoKeyword: '김', companyId: 'co-1', tab: 'billing' });
+    const href = withTenantListBack('/contracts/c1', listSearch);
+    const list = new URL(href, 'http://x').searchParams.get(TENANT_LIST_BACK_PARAM);
+    expect(tenantListBackHref(list, 'other')).toBe(`/tenants/contracts${listSearch}`);
+  });
+
+  it('조건이 없으면 그 계약의 회사를 골라 둔 목록 · 회사도 없으면 목록 처음', () => {
+    expect(tenantListBackHref(null, 'co-9')).toBe('/tenants/contracts?companyId=co-9');
+    expect(tenantListBackHref('', null)).toBe('/tenants/contracts');
+    expect(tenantListBackHref(undefined, undefined)).toBe('/tenants/contracts');
+  });
+
+  it('★ 목록 조건 칸만 받는다 — 다른 주소 · 다른 칸으로 가지 않는다', () => {
+    expect(tenantListBackHref('https://evil.example/x?chips=soon', null)).toBe('/tenants/contracts');
+    expect(tenantListBackHref('//evil.example', 'co-1')).toBe('/tenants/contracts?companyId=co-1');
+    expect(tenantListBackHref('chips=soon&next=/billing&redirect=https://evil.example', null)).toBe('/tenants/contracts?chips=soon');
   });
 });

@@ -33,7 +33,7 @@ import { Field, cf } from '@/features/facility/ModalShell';
 import {
   CodesError,
   createPartition,
-  partitionBlockReason,
+  partitionDeleteReason,
   removePartition,
   savePartition,
   type CodePartition,
@@ -44,11 +44,13 @@ interface Props {
   category: string;
   /** `null` 이면 신규다. */
   partition: CodePartition | null;
+  /** 분류의 업무구분 — 그룹웨어 · 공통이면 사용타입 000 · APB 삭제를 잠근다(2026-12-13). 서버도 409 로 막는다. */
+  bizTp?: string | null;
   onClose: () => void;
   onSaved: () => void;
 }
 
-export function PartitionDialog({ category, partition, onClose, onSaved }: Props) {
+export function PartitionDialog({ category, partition, bizTp = null, onClose, onSaved }: Props) {
   const [form, setForm] = useState({
     useTp: partition?.useTp ?? '',
     name: partition?.name ?? '',
@@ -59,7 +61,7 @@ export function PartitionDialog({ category, partition, onClose, onSaved }: Props
   const [blocked, setBlocked] = useState<string | null>(null);
 
   /** 미리 아는 삭제 차단 사유. 서버가 다시 판정한다. */
-  const deleteWhy = partition ? partitionBlockReason(partition) : null;
+  const deleteWhy = partition ? partitionDeleteReason(bizTp, partition) : null;
 
   const set = (key: keyof typeof form) => (e: { target: { value: string } }) =>
     setForm((f) => ({ ...f, [key]: e.target.value }));
@@ -162,7 +164,7 @@ export function PartitionDialog({ category, partition, onClose, onSaved }: Props
             autoFocus={partition !== null}
           />
         </Field>
-        <Field label="설명 — 어느 화면이 쓰는가" full>
+        <Field label="비고" full>
           <input
             className={cf.input}
             value={form.description}
@@ -172,13 +174,7 @@ export function PartitionDialog({ category, partition, onClose, onSaved }: Props
         </Field>
       </div>
 
-      <p className={styles.formNote}>
-        사용타입 번호는 숫자 3자입니다(`000` 이 공통). 사용타입은 서로 <b>독립된 목록</b>이라{' '}
-        `001` 은 `000` 의 코드값을 물려받지 않습니다 — 필요한 코드값을 그 사용타입에 다시
-        넣어야 합니다. 이름은 <b>사용타입이 무엇인지</b>를, 설명은 <b>어느 화면이 쓰는지</b>를
-        적습니다.
-        {partition ? ' 사용타입 번호는 바꿀 수 없습니다.' : ''}
-      </p>
+      {/* ★ 2026-12-13 대표 결정 — 아래 안내 글(사용타입 번호는 숫자 3자 …)과 칸 이름 「설명 — 어느 화면이 쓰는가」→「비고」. */}
 
       {/*
         ★★ 삭제는 여기 있다 — 들어오는 길이 코드값 표의 사용타입 글자뿐이라

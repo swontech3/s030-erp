@@ -32,7 +32,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { DEPOSIT_ACCOUNT_MISSING, depositAccountOf, type DepositAccount } from '@swonbiz/shared/domain/deposit-account';
 import { settlementDirection } from '@swonbiz/shared/domain/settlement-view';
-import { usageChargeBreakdown, usedPeriodLabel } from '@swonbiz/shared/domain/usage-period';
+import { usageChargeBreakdown, usageChargeText, usedPeriodLabel } from '@swonbiz/shared/domain/usage-period';
 import { Button, Icon } from '@/components/ds';
 import docStyles from '@/features/contracts/contract-document.module.css';
 import styles from './billing.module.css';
@@ -100,13 +100,11 @@ export function SettlementDocument({ s, onClose }: { s: Settlement; onClose: () 
   const usage = usageChargeBreakdown({
     startDate: s.startDate,
     terminateDate: s.terminateDate,
-    freeMonths: s.freeMonths,
     monthlyTotal: s.monthlyTotal,
     usageCharge: s.usageCharge,
   });
-  const usageText =
-    `${usage.paidMonths}개월 ${usage.monthsAmount.toLocaleString('ko-KR')}원 + ` +
-    `일할 ${usage.usedDays}/${usage.monthDays}일 ${usage.daysAmount.toLocaleString('ko-KR')}원`;
+  // ★ 정산 처리 창과 같은 글이다(`usageChargeText`).
+  const usageText = usageChargeText(usage);
 
   const body = typeof document === 'undefined' ? null : document.body;
   if (!body) return null;
@@ -176,11 +174,7 @@ export function SettlementDocument({ s, onClose }: { s: Settlement; onClose: () 
             <div className={docStyles.table} data-doc-table="1">
               <Row th="예치금 반환" td={wonText(s.depositReturn)} wide />
               <Row th="할인 환수" td={`${wonText(-s.discountClawback)}  (근거: ${CLAWBACK_BASIS})`} wide />
-              <Row
-                th="무상 환수"
-                td={`${wonText(-s.freeClawback)}  (근거: ${FREE_CLAWBACK_BASIS})`}
-                wide
-              />
+              {/* ★ 2026-12-13 디자인 — 「무상 환수」 줄은 싣지 않는다(언제나 0원 · contract-clawback.ts). 값 · 합계는 그대로 */}
               {/*
                 ★★ 절사 줄 — 있을 때만 찍는다. 이 줄이 없으면 위 세 칸의 합과 아래 금액이
                    달라 보이고, 종이를 받은 입주사는 10원이 어디로 갔는지 알 수 없다.
@@ -191,28 +185,29 @@ export function SettlementDocument({ s, onClose }: { s: Settlement; onClose: () 
               <Row th={dir.label} td={dir.kind === 'none' ? '0원' : wonText(dir.amount)} wide strong />
             </div>
 
-            <Section>{dir.kind === 'charge' ? '입금 계좌' : '환불 계좌'}</Section>
-            <div className={docStyles.table} data-doc-table="1">
-              {dir.kind === 'charge' ? (
-                // ★ 추가로 받을 금액이면 **우리 입금 계좌** — 계약서에 찍힌 그 계좌다.
-                <Row
-                  th="입금 계좌"
-                  td={
-                    depositAccount === undefined
-                      ? ''
-                      : depositAccount
-                        ? `${depositAccount.account}  (예금주 ${depositAccount.holder})`
-                        : DEPOSIT_ACCOUNT_MISSING
-                  }
-                  wide
-                />
-              ) : s.refund ? (
-                <Row th="환불 계좌" td={`${s.refund.bank} ${s.refund.account}  (예금주 ${s.refund.holder})`} wide />
-              ) : (
-                // ★ 계좌를 지어내지 않는다 — 처리 전이라 비어 있으면 기입선을 그린다.
-                <Row th="환불 계좌" td="" wide />
-              )}
-            </div>
+            {/*
+              ★ 2026-12-12 디자인 — 「환불 계좌」 칸은 싣지 않는다(계좌는 정산 처리 창 비고에 적는다 · 비고도 싣지 않는다).
+                 환불 · 주고받을 금액 없음이면 이 묶음이 통째로 빠져 「정산」 표 다음이 바로 발행일이다.
+              ★ 추가로 받을 금액이면 **우리 입금 계좌** — 계약서에 찍힌 그 계좌다(그대로).
+            */}
+            {dir.kind === 'charge' ? (
+              <>
+                <Section>입금 계좌</Section>
+                <div className={docStyles.table} data-doc-table="1">
+                  <Row
+                    th="입금 계좌"
+                    td={
+                      depositAccount === undefined
+                        ? ''
+                        : depositAccount
+                          ? `${depositAccount.account}  (예금주 ${depositAccount.holder})`
+                          : DEPOSIT_ACCOUNT_MISSING
+                    }
+                    wide
+                  />
+                </div>
+              </>
+            ) : null}
 
             <p className={styles.docFoot}>
               발행일 {dotDate(localTodayIso())}

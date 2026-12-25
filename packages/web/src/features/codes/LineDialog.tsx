@@ -55,11 +55,16 @@ interface Props {
   partitions: readonly CodePartition[];
   /** `null` 이면 신규다. */
   line: CodeLine | null;
+  /**
+   * 에스원 · 공통 업무구분 분류인가(2026-12-13 코드관리 통일화) — 기존 코드값의 **코드값 칸**을 잠근다.
+   * 이름 · 순서 · 사용여부는 연다. 판정은 서버(`routes/codes.ts`)가 다시 한다.
+   */
+  bizLocked?: boolean;
   onClose: () => void;
   onSaved: () => void;
 }
 
-export function LineDialog({ category, partitions, line, onClose, onSaved }: Props) {
+export function LineDialog({ category, partitions, line, bizLocked = false, onClose, onSaved }: Props) {
   const [form, setForm] = useState({
     /* 신규는 공통(000)을 기본으로 — 24개 분류가 그것 하나뿐이다. */
     useTp: line?.useTp ?? partitions.find((p) => p.useTp === '000')?.useTp ?? partitions[0]?.useTp ?? '000',
@@ -75,7 +80,10 @@ export function LineDialog({ category, partitions, line, onClose, onSaved }: Pro
 
   /** 신규는 잠글 것이 없다. 수정이면 쓰임·앱 상수·시스템 여부로 잠근다. */
   const locked = line !== null && codeLocked(line);
+  /* ★ 2026-12-13 대표 결정 — 그룹웨어 · 공통 분류의 잠금 안내 띠는 뺐다(코드값 칸 잠금은 그대로). */
   const lockWhy = line !== null ? codeLockReason(line) : null;
+  /** 코드값 칸 — 쓰임 · 앱 상수에 더해 그룹웨어 · 공통 분류이면 잠근다. */
+  const codeFieldLocked = locked || (line !== null && bizLocked);
 
   const set = (key: 'code' | 'name' | 'description' | 'sortOrder') =>
     (e: { target: { value: string } }) =>
@@ -173,7 +181,7 @@ export function LineDialog({ category, partitions, line, onClose, onSaved }: Pro
             value={form.code}
             onChange={set('code')}
             placeholder="R1"
-            disabled={locked}
+            disabled={codeFieldLocked}
             autoFocus={line === null}
           />
         </Field>
@@ -220,15 +228,8 @@ export function LineDialog({ category, partitions, line, onClose, onSaved }: Pro
         </Field>
       </div>
 
-      {lockWhy ? (
-        <p className={styles.blocked}>{lockWhy}</p>
-      ) : (
-        <p className={styles.formNote}>
-          코드값은 공백 없이 1~20자입니다. <b>이름은 언제나 바꿀 수 있고</b>, 고치면 이 코드를
-          쓰는 화면에 바로 반영됩니다. 코드값과 사용여부는 업무 자료가 쓰고 있으면 바꿀 수
-          없습니다 — 자료가 코드값으로만 연결돼 있어서입니다.
-        </p>
-      )}
+      {/* ★ 2026-12-13 대표 결정 — 아래 안내 글(공백 없이 1~20자 …)은 뺐다. 잠금 까닭은 그대로 보인다. */}
+      {lockWhy ? <p className={styles.blocked}>{lockWhy}</p> : null}
     </Dialog>
   );
 }

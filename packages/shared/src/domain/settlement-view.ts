@@ -72,8 +72,10 @@ export function pendingKind(args: {
  *   여기는 코드값과 판정만 둔다. 「전체」는 화면에만 있다.
  *   · 구분 `SETTLE_TP`(000): EARLY 중도해지 · EXPIRE 기간만료
  *   · 상태 `SETTLE_ST`(000): WAIT 대기 · DONE 완료
- * ★ 중도해지 = 중도해지일이 **종료일보다 앞선다**. 같거나 뒤거나 없으면 기간만료다.
- * ★ 정산 기준일 = 중도해지면 중도해지일, 기간만료면 종료일 — 검색 기간이 이 날로 거른다.
+ * ★ 중도해지 = 중도해지일이 **유상 종료일보다 앞선다**. 같거나 뒤거나 없으면 기간만료다.
+ *   무상은 유상 기간 뒤에 붙으므로(대표 결정 2026-12-12) 무상 기간 안에 나가면 기간만료다.
+ * ★ 정산 기준일 = 중도해지일이 (무상 포함) 종료일보다 앞서면 중도해지일, 아니면 종료일 —
+ *   구분과 따로 정한다. 검색 기간이 이 날로 거른다.
  *   API 의 SQL(`listSettlementQueue`)도 같은 규칙으로 거른다 — 바꾸면 둘 다 바꾼다.
  */
 export const SETTLE_TYPE_CATEGORY = 'SETTLE_TP';
@@ -87,17 +89,63 @@ export type SettleStatusCode = 'WAIT' | 'DONE';
 export const SETTLE_TYPE_CODES: readonly SettleTypeCode[] = ['EARLY', 'EXPIRE'];
 export const SETTLE_STATUS_CODES: readonly SettleStatusCode[] = ['WAIT', 'DONE'];
 
-/** 구분 — `endDate` · `terminatedDate` 는 `YYYY-MM-DD`(중도해지일이 없으면 null). */
-export function settleTypeOf(endDate: string, terminatedDate: string | null): SettleTypeCode {
-  return terminatedDate !== null && terminatedDate < endDate ? 'EARLY' : 'EXPIRE';
+/**
+ * 구분 — `endDate` · `terminatedDate` · `paidEndDate` 는 `YYYY-MM-DD`(중도해지일이 없으면 null).
+ * `paidEndDate` 는 유상 종료일이다(무상이 없으면 종료일과 같다 — 그래서 기본값이 종료일).
+ */
+export function settleTypeOf(
+  endDate: string,
+  terminatedDate: string | null,
+  paidEndDate: string = endDate,
+): SettleTypeCode {
+  return terminatedDate !== null && terminatedDate < paidEndDate ? 'EARLY' : 'EXPIRE';
 }
 
-/** 정산 기준일 — 중도해지면 중도해지일, 기간만료면 종료일. */
+/**
+ * 정산 기준일 — 중도해지일이 종료일보다 앞서면 중도해지일, 아니면 종료일.
+ * ★ API 의 SQL(`listSettlementQueue`)과 같은 식이다 — 구분(유상 종료일 기준)과 묶지 않는다.
+ */
 export function settleBasisDate(endDate: string, terminatedDate: string | null): string {
-  return settleTypeOf(endDate, terminatedDate) === 'EARLY' ? (terminatedDate as string) : endDate;
+  return terminatedDate !== null && terminatedDate < endDate ? terminatedDate : endDate;
 }
 
 /** 상태 — 운영자가 할 일이 남았으면(`pendingKind`) 대기, 아니면 완료. */
 export function settleStatusOf(kind: PendingKind | null): SettleStatusCode {
   return kind === null ? 'DONE' : 'WAIT';
+}
+
+export type SettlementBreakdownRow = {
+  key: '받은 이용료' | '실제 이용료' | '예치금 반환' | '할인 환수' | '무상 환수' | '절사';
+  /** 환불액 쪽으로 더하는 부호 — 더하면 원장의 `netAmount` 가 된다. */
+  amount: number;
+};
+
+/**
+ * 환불액 계산 내역 — 정산서에 나오는 항목 그대로, **0 이 아닌 줄만.** 정산 처리 창이 쓴다.
+ *
+ *   받은 이용료 − 실제 이용료 + 예치금 반환 − 할인 환수 − 무상 환수 (− 절사) = netAmount
+ *
+ * ★ 금액을 다시 계산하지 않는다 — 원장의 값을 늘어놓을 뿐이다. 절사는 원장의 `netAmount` 와
+ *   위 줄들의 합의 차이로 낸다. 그래서 줄의 합은 언제나 원장과 같다(부호 · 방향과 무관).
+ * ★ 미납은 따로 줄이 없다 — 덜 낸 만큼 「받은 이용료」가 적다.
+ */
+export function settlementBreakdown(s: {
+  totalPaid: number;
+  usageCharge: number;
+  depositReturn: number;
+  discountClawback: number;
+  freeClawback: number;
+  netAmount: number;
+}): SettlementBreakdownRow[] {
+  const rows: SettlementBreakdownRow[] = [
+    { key: '받은 이용료', amount: s.totalPaid },
+    { key: '실제 이용료', amount: -s.usageCharge },
+    { key: '예치금 반환', amount: s.depositReturn },
+    { key: '할인 환수', amount: -s.discountClawback },
+    { key: '무상 환수', amount: -s.freeClawback },
+  ];
+  const raw = rows.reduce((sum, row) => sum + row.amount, 0);
+  rows.push({ key: '절사', amount: s.netAmount - raw });
+  // ★ 0 인 줄은 뺀다(`-0` 도 `!== 0` 에서 걸린다).
+  return rows.filter((row) => row.amount !== 0);
 }

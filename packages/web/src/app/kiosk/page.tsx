@@ -7,23 +7,24 @@
  * 시안: design/handoff/prototypes/s0300500060.html · 명세: room-booking/06-kiosk.md
  *
  * =============================================================================
- * ★★★ 로그인이 없다 — 050 공개 화면
+ * ★★★ 로그인이 없다 — 대신 **등록 기기만** 연다 (052 · ERP 방 2026-12-19 erp-kiosk-device)
  * =============================================================================
  * `(erp)` 그룹 **밖**에 있다. 셸도 사이드바도 세션도 없다. `proxy.ts` 의 matcher 에
- * `/kiosk` 가 없어서 로그인으로 튕기지 않고, Fastify 쪽 `/kiosk/board` 는
- * `config: { public: true }` 다 — **양쪽 모두** 공개라고 적어야 열린다.
+ * `/kiosk` 가 없어서 로그인으로 튕기지 않는다.
  *
- * ★★ 기기 토큰은 아직 없다. 시안 §7 이 제안한 `?token=` 은 발급·폐기 화면이
- *    회의실 설정(4차)에 들어간 뒤에 붙인다 — 발급 수단이 SQL 뿐인 토큰은 아무도
- *    폐기하지 않아 잠금 장치 노릇을 못 한다(2026-09-27 결정 · api/routes/kiosk.ts 머리말).
- *    지금 이 주소로 볼 수 있는 것은 **시각과 「예약됨」뿐**이다.
+ * 회의실은 주소가 아니라 **출입증 쿠키**로 찾는다. 운영사가 센터 관리 ▸ 회의실 상세에서
+ * [이 기기를 현황판으로 등록] 하면 그 브라우저에 출입증 쿠키가 생긴다. 여기서는 그 값을
+ * api 에 넘겨(`open=1` — 「마지막 연 시각」을 찍는다) 회의실을 받는다. 출입증이 없거나
+ * 해제됐으면 「등록된 기기가 아닙니다」만 보인다. `?room=` 으로 여는 길은 없앴다.
  *
  * ★ QR 은 **여기서 한 번** 만든다(06-kiosk §6 「서버에서 한 번 생성」). 주소가
  *   회의실마다 고정이라 30초마다 다시 만들 이유가 없다.
  */
 import QRCode from 'qrcode';
-import { KioskBoard } from '@/features/kiosk/KioskBoard';
-import styles from '@/features/kiosk/kiosk.module.css';
+import { cookies } from 'next/headers';
+import { KIOSK_COOKIE, KIOSK_TOKEN_HEADER } from '@swonbiz/shared/domain/kiosk-device';
+import { callApi } from '@/lib/api';
+import { KioskBoard, KioskNotDevice, KioskRetry } from '@/features/kiosk/KioskBoard';
 
 export const metadata = { title: '회의실 현황판' };
 
@@ -36,33 +37,26 @@ export const metadata = { title: '회의실 현황판' };
  */
 const QR_ORIGIN = process.env.ERP_PUBLIC_ORIGIN ?? 'https://erp.swonbiz.com';
 
-export default async function KioskPage({
-  searchParams,
-}: {
-  searchParams: Promise<{ room?: string }>;
-}) {
-  const { room } = await searchParams;
-  const roomId = (room ?? '').trim();
+export default async function KioskPage() {
+  const token = (await cookies()).get(KIOSK_COOKIE)?.value ?? '';
+  if (!token) return <KioskNotDevice />;
 
-  if (!roomId) {
-    // ★ 시안에 없는 화면이다 — 주소에 회의실이 없으면 빈 판 대신 그렇게 말한다.
-    //   벽에 걸고 나면 콘솔을 볼 사람이 없다.
-    return (
-      <div className={styles.stage}>
-        <div className={styles.board}>
-          <div className={styles.setup}>
-            <p className={styles.setupLead}>회의실이 지정되지 않았습니다</p>
-            <p className={styles.setupSub}>
-              주소 끝에 회의실을 붙여 주세요. 회의실 식별자는 운영자에게 받습니다.
-            </p>
-            <p className={styles.setupCode}>/kiosk?room=&#123;회의실 ID&#125;</p>
-          </div>
-        </div>
-      </div>
-    );
+  let roomId: string | null = null;
+  let missing = false;
+  try {
+    const res = await callApi<{ room?: { facilityId?: string } }>('/kiosk/board?open=1', {
+      headers: { [KIOSK_TOKEN_HEADER]: token },
+    });
+    if (res.status === 401) return <KioskNotDevice />;
+    missing = res.status === 404;
+    roomId = res.ok ? (res.body?.room?.facilityId ?? null) : null;
+  } catch (err) {
+    console.error('[kiosk] 현황판 열기 실패:', (err as Error).message);
   }
+  // ★ 서버가 안 붙거나 회의실이 사용 중이 아니다 — 시안의 「연결할 수 없습니다」 판을 두고 잠시 뒤 다시 연다.
+  if (!roomId) return <KioskRetry missing={missing} />;
 
-  /* ★ `room` 과 `src` 두 파라미터는 유지한다(06-kiosk §6) — 경로만 우리 라우트다. */
+  /* ★ `room` 과 `src` 두 파라미터는 유지한다(06-kiosk §6) — 경로만 우리 라우트다. QR 은 그대로. */
   const qrUrl = `${QR_ORIGIN}/booking?room=${encodeURIComponent(roomId)}&src=kiosk`;
   const qrSvg = await QRCode.toString(qrUrl, {
     type: 'svg',
@@ -71,5 +65,5 @@ export default async function KioskPage({
     color: { dark: '#0B1120', light: '#0000' },
   });
 
-  return <KioskBoard roomId={roomId} qrSvg={qrSvg} qrUrl={qrUrl} />;
+  return <KioskBoard qrSvg={qrSvg} qrUrl={qrUrl} />;
 }

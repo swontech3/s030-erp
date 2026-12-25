@@ -20,6 +20,7 @@ import { registerBillingRoutes } from './routes/billing.ts';
 import { registerLookupRoutes } from './routes/lookups.ts';
 import { registerBookingRoutes } from './routes/booking.ts';
 import { registerMyInvoicesRoutes } from './routes/myInvoices.ts';
+import { registerMyContractsRoutes } from './routes/myContracts.ts';
 import { registerKioskRoutes } from './routes/kiosk.ts';
 import { registerInquiryRoutes } from './routes/inquiry.ts';
 import { registerInquiryAdminRoutes } from './routes/inquiryAdmin.ts';
@@ -28,8 +29,8 @@ import { registerCompanyReceiveRoutes } from './routes/companyReceive.ts';
 import { registerFileRoutes } from './routes/files.ts';
 import { registerOcrRoutes } from './routes/ocr.ts';
 import { registerFacilityRoutes } from './routes/facility.ts';
+import { registerKioskDeviceRoutes } from './routes/kioskDevices.ts';
 import { registerCodeRoutes } from './routes/codes.ts';
-import { registerBbiyongCodeRoutes } from './routes/codesBbiyong.ts';
 import { registerFormTemplateRoutes } from './routes/formTemplates.ts';
 import { registerOrgLookupRoutes } from './routes/orgLookup.ts';
 import { registerCorpChangeRoutes } from './routes/corpChanges.ts';
@@ -128,6 +129,8 @@ registerContractRoutes(app);
 registerBillingRoutes(app);
 // ★ 내 청구서(s030200090 · 앱 1단계 7-나). **입주사 전용 · 보기만** — 쓰기는 위 청구 라우트(운영사)뿐이다.
 registerMyInvoicesRoutes(app);
+// ★ 내 계약(s030200100 · 2026-12-06). **입주사 전용** — 자기 회사 계약 보기 · 기존 입주 사용자 한 줄 수정만.
+registerMyContractsRoutes(app);
 registerLookupRoutes(app);
 // ★ 회의실 예약(s030600010). 조회는 입주사도 하고, 종료 처리만 운영사다.
 registerBookingRoutes(app);
@@ -153,13 +156,13 @@ registerOcrRoutes(app);
 // ★ 센터 관리(s030100010) — 건물·층·호실·회의실. **운영사 전용**이고 네 표에 FK 가 없어
 //   「쓰고 있는지」를 핸들러가 직접 센다(`db/facility.ts` 머리말).
 registerFacilityRoutes(app);
+// ★ 회의실 현황판 기기 등록 · 목록 · 해제(052) — 센터 관리 회의실 상세 · **운영사 전용**. 등록하면 그 브라우저의 ERP 세션을 끊는다.
+registerKioskDeviceRoutes(app);
 // ★ 코드 관리(s030100030) — 머리·파티션·값 3층. **운영사 전용**이고, 업무 표에서 코드표로
 //   오는 FK 가 0건이라 「쓰고 있는지」를 선언표(`domain/code-usage.ts`)로 센다.
 // ★★ 소비용 조회는 `registerLookupRoutes` 의 `GET /codes` 다 — 경로가 겹치지 않게 이쪽은
 //    `/codes-admin/**` 를 쓴다. 같은 접두사를 쓰면 `/codes/:category` 가 `/codes` 를 가린다.
 registerCodeRoutes(app);
-// ★ 코드 관리의 **삐용 주인 코드**(2026-11-18) — 삐용 화면 토큰 API 로 넘긴다. 권한은 삐용이 정한다(`routes/codesBbiyong.ts`).
-registerBbiyongCodeRoutes(app);
 // ★ 표양식 관리(s030100020) — 양식 등록·수정·삭제. **운영사 전용**. 등기 설정이 가리키는
 //   양식은 FK 가 없어 핸들러가 세어서 막는다(`db/formTemplates.ts` 머리말).
 registerFormTemplateRoutes(app);

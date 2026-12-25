@@ -285,8 +285,14 @@ export interface BbiyongOrgRequest {
   orgName: string;
   /** ★ `Z01`~`Z99`. 삐용이 이 Z 접두사로 「ERP 가 만든 회사」를 알아본다(회신 5). */
   orgCode: string;
-  /** 대표자명. 삐용 계정을 받는 사람이고 세금계산서에 찍는 이름이다(같은 사람으로 못 박았다). */
+  /** 대표자명. 삐용 계정을 받는 사람이고 세금계산서에 찍는 이름이다(같은 사람으로 못 박았다). 삐용의 「운영자」 칸이다. */
   memberName: string;
+  /**
+   * ★ 2026-12-05 대표자 — 삐용 단체의 「대표자」 칸(`RegisterOrgReqDto.ceoName` → org010.ceo_name, 삐용 명세 116 · 50자).
+   * **`memberName` 과 같은 값**(ERP 회사의 대표자명)을 싣는다 — 대표자와 운영자는 같은 사람으로 못 박았다(`tenant-registration` OWNER_FIELDS).
+   * ★ 등록(`erp-register-org`)에만 있다. 회사 수정(`erp-patch-org`)에는 이 칸이 아직 없어 보내지 않는다(에스원에 칸이 생긴 뒤 따로).
+   */
+  ceoName: string;
   /** 대표 휴대전화. **숫자만** 보낸다. */
   hpNo: string;
   /** 대표 이메일 = 로그인 아이디. */
@@ -347,6 +353,12 @@ export type CreateOrgOutcome =
        *   것이고, 그 사실은 대표 행의 실패 사유로 남는다.
        */
       memberId: number | null;
+      /**
+       * ★ 2026-12-06 수락 대기 — 등록 응답의 `data.acceptPending`(s02-back develop 01be9da). 대표 이메일이 다른 회사에서
+       * 쓰이고 있어 에스원이 그 이메일로 수락 메일을 보냈다 — 수락 전에는 이 회사로 로그인할 수 없다.
+       * ★ 칸이 없거나 참이 아니면 false(아무것도 안 한다). 등록 성공 · 연결은 그대로다.
+       */
+      acceptPending: boolean;
     }
   /**
    * 「이미 사용중인 단체코드입니다」 — 호출자가 **다음 번호로 다시 시도한다**.
@@ -386,8 +398,12 @@ export type CreateOrgOutcome =
  */
 export type OrgOpOutcome =
   | { kind: 'ok' }
-  /** `message` 는 **운영자에게 그대로 보여줄 문구**다. */
-  | { kind: 'rejected'; message: string; retryable: boolean };
+  /**
+   * `message` 는 **운영자에게 그대로 보여줄 문구**다.
+   * `notFound` — 그룹웨어가 「단체코드 … 인 회사가 없습니다」(404)로 거부했다. 삭제 표시된(퇴실된) 회사도
+   *   회사 수정 · 퇴실에서는 이렇게 온다. ★ [그룹웨어 동기화]만 「이미 퇴실」로 읽는다(대표 결정 2026-12-18).
+   */
+  | { kind: 'rejected'; message: string; retryable: boolean; notFound?: true };
 
 /**
  * 입주사 회사 정보 → 삐용 회사 수정(`erp-patch-org`, 결정 2026-10-23) — 회사명 · 사업자번호 · 법인번호 ·
@@ -538,6 +554,11 @@ export interface BbiyongMemberRequest {
   hpNo?: string;
   /** 운영자여부. ★ `I` 에서만 쓴다. ERP 가 보내는 `I` 는 직원뿐이라 늘 `'N'` 이다. */
   repYn?: 'Y' | 'N';
+  /**
+   * 요청한 사람 — ★ 에스원에 **보내지 않는다.** `U` 거절(403)의 문구만 가른다(2026-12-06 · erp-my-contract-perm):
+   * 입주사면 입주사 거절 문구, 그 밖(없음 · 운영사)은 지금 운영사 문구(`DENY_MESSAGE`) 그대로.
+   */
+  requester?: 'operator' | 'tenant';
 }
 
 /**

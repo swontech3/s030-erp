@@ -19,6 +19,7 @@ import { pool } from '../db/pool.ts';
 import { decrypt, encrypt, hashSessionId, newSessionId } from '../lib/crypto.ts';
 import { resolveCompanyId } from '../scope/resolveCompany.ts';
 import { env } from '../env.ts';
+import { sessionExpiresAt } from './expiry.ts';
 import { bbiyongAcl, type BbiyongLoginResult } from '../bbiyong/index.ts';
 
 /** 캐시에 담는 것 — 자주 바뀌지 않는 정체성만. 만료·폐기는 여기 넣지 않는다. */
@@ -60,7 +61,9 @@ export async function createSession(login: BbiyongLoginResult): Promise<CreatedS
   // ★ 스코프 역할은 어댑터(getScope)가 정한다 — 판정 자리가 둘이 되면 어느 날 하나만 고쳐진다.
   //   넘기는 것은 식별자뿐이다. org_tp 는 판정 입력이 아니다(회신 2026-09-12 §1·§2).
   const { role } = bbiyongAcl.getScope({ s020MemberId: login.memberId, s020OrgId: login.orgId }, companyId);
-  const expiresAt = new Date(Date.now() + env.sessionTtlMs);
+  // ★ 2026-12-05 — 7일과 에스원 긴 출입증(refresh) 만료 중 이른 쪽. 못 읽으면 7일(session/expiry.ts).
+  //   erp_sid 쿠키 만료도 이 값을 따른다(로그인 응답 expiresAt → web /api/auth/login 이 쿠키 expires 로).
+  const expiresAt = sessionExpiresAt(login.refreshToken, Date.now(), env.sessionTtlMs);
 
   await pool.query(
     `INSERT INTO public.tb_s080_auth_session

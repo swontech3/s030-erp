@@ -109,8 +109,15 @@ export function RoomPickerModal({ current, selfContractIds, onClose, onPick }: P
     <Dialog
       open
       onClose={onClose}
-      title="계약호실 확인"
-      description="국세청 신고용 대표 호실입니다. 계약중·계약대기 계약이 쓰고 있는 번호는 다시 쓸 수 없습니다."
+      /*
+        ★ 2026-12-05 안내 문구 — 본문(description)에서 빼서 제목 옆 괄호(작은 글 · 보통 굵기)로.
+          「국세청 신고용 대표 호실입니다.」는 지웠다(대표 지시 문구).
+      */
+      title={
+        <>
+          계약호실 확인 <span className={styles.roomTitleNote}>(계약중·계약대기 계약이 쓰고 있는 번호는 다시 쓸 수 없습니다.)</span>
+        </>
+      }
       width={720}
       footer={
         <>
@@ -148,28 +155,35 @@ export function RoomPickerModal({ current, selfContractIds, onClose, onPick }: P
         ) : (
           <Table cols={ROOM_COLS} dense>
             {/* ★ 2026-11-25 정한 것 10 — 호실 표 머리글(아쿠아) : 「회사 · 호실」 한 쌍 × PAIRS_PER_ROW */}
+            {/* ★ 2026-12-05 2열(회사 · 호실 한 쌍)마다 세로 구분선 — 둘째 · 셋째 쌍의 회사 칸 왼쪽(.roomPairEdge) */}
             <TableHead sticky>
               {Array.from({ length: PAIRS_PER_ROW }).map((_, k) => (
                 <Fragment key={`h-${k}`}>
-                  <span>회사</span>
+                  <span className={k > 0 ? `${styles.roomPairEdge} ${styles.roomPairEdgeHead}` : undefined}>회사</span>
                   <span>호실</span>
                 </Fragment>
               ))}
             </TableHead>
             {chunks.map((row, i) => (
               <TableRow key={i}>
-                {row.map((h) => (
-                  <RoomCells
-                    key={h.contractId}
-                    holder={h}
-                    picked={normalizeRoom(h.room) === typed}
-                    onPick={() => setValue(h.room)}
-                  />
-                ))}
-                {/* 마지막 줄이 짧으면 빈 칸으로 채운다 — 열 너비가 흔들리지 않게. */}
+                {row.map((h, k) => {
+                  const picked = normalizeRoom(h.room) === typed;
+                  return (
+                    <RoomCells
+                      key={h.contractId}
+                      holder={h}
+                      picked={picked}
+                      // ★ 2026-12-05 입력한 번호와 같은 **남의** 계약(자기 계약 selfContractIds 는 다시 쓸 수 있어 뺀다)만 붉게
+                      taken={picked && !selfContractIds.includes(h.contractId)}
+                      edge={k > 0}
+                      onPick={() => setValue(h.room)}
+                    />
+                  );
+                })}
+                {/* 마지막 줄이 짧으면 빈 칸으로 채운다 — 열 너비가 흔들리지 않게. 구분선은 빈 쌍에도 잇는다. */}
                 {Array.from({ length: PAIRS_PER_ROW - row.length }).map((_, k) => (
                   <Fragment key={`pad-${k}`}>
-                    <span />
+                    <span className={styles.roomPairEdge} />
                     <span />
                   </Fragment>
                 ))}
@@ -191,20 +205,30 @@ export function RoomPickerModal({ current, selfContractIds, onClose, onPick }: P
 function RoomCells({
   holder,
   picked,
+  taken,
+  edge,
   onPick,
 }: {
   holder: RoomHolder;
   picked: boolean;
+  /** 입력한 번호와 같은 남의 계약 — 회사 · 호실 둘 다 붉은 글자(.roomTaken) */
+  taken: boolean;
+  /** 둘째 · 셋째 쌍 — 회사 칸 왼쪽에 구분선(.roomPairEdge) */
+  edge: boolean;
   onPick: () => void;
 }) {
+  const takenCls = taken ? ` ${styles.roomTaken}` : '';
   return (
     <>
-      <span className={styles.roomCompany} title={holder.companyName}>
+      <span
+        className={`${styles.roomCompany}${edge ? ` ${styles.roomPairEdge}` : ''}${takenCls}`}
+        title={holder.companyName}
+      >
         <button type="button" className={styles.roomPick} onClick={onPick}>
           {holder.companyName}
         </button>
       </span>
-      <span className={`${styles.roomNo}${picked ? ` ${styles.roomNoOn}` : ''}`}>
+      <span className={`${styles.roomNo}${picked && !taken ? ` ${styles.roomNoOn}` : ''}${takenCls}`}>
         <button type="button" className={styles.roomPick} onClick={onPick}>
           {holder.room}
         </button>

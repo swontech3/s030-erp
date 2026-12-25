@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   INCORP_FIELD_DEFS,
-  INCORP_FOUNDER_MAX,
   INCORP_PURPOSE_MAX,
   checkIncorporationTransition,
   companyTypeOnComplete,
@@ -37,12 +36,14 @@ const OK: IncorporationContent = {
   },
   persons: [CEO],
 };
-const fields = (c: IncorporationContent) => validateIncorporation(c).map((e) => e.field);
+/** 발기인(사원) 최대 인원 — 실제 값은 공통 코드. */
+const MAX = 2;
+const fields = (c: IncorporationContent) => validateIncorporation(c, MAX).map((e) => e.field);
 const withInfo = (patch: Partial<IncorporationContent['info']>): IncorporationContent => ({ ...OK, info: { ...OK.info, ...patch } });
 
 describe('validateIncorporation', () => {
   it('정상이면 오류 없음 — 영문 상호 · 공고방법은 선택', () => {
-    expect(validateIncorporation(OK)).toEqual([]);
+    expect(validateIncorporation(OK, MAX)).toEqual([]);
   });
 
   it('필수 칸이 비면 칸마다 오류', () => {
@@ -86,24 +87,24 @@ describe('validateIncorporation', () => {
         { name: '박병철', isAuditor: true, unitsSubscribed: 1_000 },
       ],
     };
-    const e = validateIncorporation(c);
+    const e = validateIncorporation(c, MAX);
     expect(e.map((x) => x.field)).toEqual(['persons']);
     expect(e[0]!.message).toContain('합(9,000)');
   });
 
-  it(`★ 사업목적 ${INCORP_PURPOSE_MAX}줄 · 발기인 ${INCORP_FOUNDER_MAX}명까지 — 넘으면 거절`, () => {
+  it(`★ 사업목적 ${INCORP_PURPOSE_MAX}줄 · 발기인 ${MAX}명까지 — 넘으면 거절`, () => {
     const lines = (n: number) => Array.from({ length: n }, (_, i) => `목적 ${i + 1}`).join('\n');
     expect(fields(withInfo({ purposes: lines(INCORP_PURPOSE_MAX) }))).toEqual([]);
     expect(fields(withInfo({ purposes: lines(INCORP_PURPOSE_MAX + 1) }))).toEqual(['purposes']);
 
     const founders = (n: number): IncorporationPersonInput[] =>
       Array.from({ length: n }, (_, i) => ({ name: `발기인${i}`, isFounder: true, isRepresentative: i === 0, unitsSubscribed: i === 0 ? 10_000 : 0 }));
-    expect(fields({ ...OK, persons: founders(INCORP_FOUNDER_MAX) })).toEqual([]);
-    expect(fields({ ...OK, persons: founders(INCORP_FOUNDER_MAX + 1) })).toEqual(['persons']);
+    expect(fields({ ...OK, persons: founders(MAX) })).toEqual([]);
+    expect(fields({ ...OK, persons: founders(MAX + 1) })).toEqual(['persons']);
   });
 
   it('발기인 · 대표이사가 없으면 거절', () => {
-    expect(validateIncorporation({ ...OK, persons: [{ name: '김이사', isDirector: true }] }).map((e) => e.message)).toEqual([
+    expect(validateIncorporation({ ...OK, persons: [{ name: '김이사', isDirector: true }] }, MAX).map((e) => e.message)).toEqual([
       '발기인을 1명 이상 등록하세요',
       '대표이사를 1명 이상 등록하세요',
     ]);
@@ -154,8 +155,8 @@ describe('incorporationWarnings — 막지 않는다', () => {
 
 describe('checkIncorporationTransition — 법인변경과 같은 규칙', () => {
   it('P→E 는 저장될 내용으로 검증 · 내용이 없으면 거절', () => {
-    expect(checkIncorporationTransition({ from: 'P', to: 'E', role: 'tenant', content: OK })).toEqual({ ok: true });
-    expect(checkIncorporationTransition({ from: 'P', to: 'E', role: 'tenant', content: withInfo({ nameKo: '' }) })).toMatchObject({
+    expect(checkIncorporationTransition({ from: 'P', to: 'E', role: 'tenant', founderMax: MAX, content: OK })).toEqual({ ok: true });
+    expect(checkIncorporationTransition({ from: 'P', to: 'E', role: 'tenant', founderMax: MAX, content: withInfo({ nameKo: '' }) })).toMatchObject({
       ok: false,
       code: 'invalid',
       errors: [{ field: 'nameKo' }],
@@ -207,28 +208,28 @@ describe('유한회사 — 작성완료 검증', () => {
     info: { ...OK.info, nameKo: '유한회사 스원', capitalAmount: 20_000_000, parValue: 10_000, unitsAuthorized: null, unitsIssued: null },
     persons: [M1, M2],
   };
-  const ltdFields = (c: IncorporationContent) => validateIncorporation(c, 'A').map((e) => e.field);
+  const ltdFields = (c: IncorporationContent) => validateIncorporation(c, MAX, 'A').map((e) => e.field);
 
   it('사원 1명 · 2명 — 통과(수권 · 발행 주식 수 칸은 보지 않는다)', () => {
-    expect(validateIncorporation(LTD, 'A')).toEqual([]);
-    expect(validateIncorporation({ ...LTD, info: { ...LTD.info, capitalAmount: 10_000_000 }, persons: [M1] }, 'A')).toEqual([]);
+    expect(validateIncorporation(LTD, MAX, 'A')).toEqual([]);
+    expect(validateIncorporation({ ...LTD, info: { ...LTD.info, capitalAmount: 10_000_000 }, persons: [M1] }, MAX, 'A')).toEqual([]);
   });
   it('★ 자본금 ≠ 1좌의 금액 × 사원 출자좌수 합 — 거절', () => {
-    const e = validateIncorporation({ ...LTD, info: { ...LTD.info, capitalAmount: 30_000_000 } }, 'A');
+    const e = validateIncorporation({ ...LTD, info: { ...LTD.info, capitalAmount: 30_000_000 } }, MAX, 'A');
     expect(e.map((x) => x.field)).toEqual(['capitalAmount']);
     expect(e[0]!.message).toContain('10,000원 × 2,000좌 = 20,000,000원');
   });
   it('★ 사원 3명이면 거절 · 0명이면 거절 — 사원 말로', () => {
     const three = [M1, M2, { ...M2, name: '이영희' }];
-    expect(validateIncorporation({ ...LTD, info: { ...LTD.info, capitalAmount: 30_000_000 }, persons: three }, 'A').map((e) => e.message)).toEqual([
+    expect(validateIncorporation({ ...LTD, info: { ...LTD.info, capitalAmount: 30_000_000 }, persons: three }, MAX, 'A').map((e) => e.message)).toEqual([
       '사원은 2명까지입니다(지금 3명) — 유한회사 설립은 사원 1~2명이 대상입니다',
     ]);
-    expect(validateIncorporation({ ...LTD, persons: [{ name: '김이사', isDirector: true, isRepresentative: true }] }, 'A').map((e) => e.message)).toEqual([
+    expect(validateIncorporation({ ...LTD, persons: [{ name: '김이사', isDirector: true, isRepresentative: true }] }, MAX, 'A').map((e) => e.message)).toEqual([
       '사원을 1명 이상 등록하세요',
     ]);
   });
   it('역할 없는 사람 — 「사원 · 이사 · 감사 · 대표이사」', () => {
-    const e = validateIncorporation({ ...LTD, persons: [M1, M2, { name: '무역할' }] }, 'A');
+    const e = validateIncorporation({ ...LTD, persons: [M1, M2, { name: '무역할' }] }, MAX, 'A');
     expect(e.find((x) => x.field === 'persons.2.roles')?.message).toBe('사원 · 이사 · 감사 · 대표이사 중 하나 이상 체크하세요');
   });
   it('주식회사 판정은 형태를 안 주면 그대로', () => {
@@ -236,7 +237,7 @@ describe('유한회사 — 작성완료 검증', () => {
     expect(ltdFields(LTD)).toEqual([]);
   });
   it('전이 판정에 형태가 넘어간다', () => {
-    expect(checkIncorporationTransition({ from: 'P', to: 'E', role: 'tenant', content: LTD, entityType: 'A' })).toMatchObject({ ok: true });
+    expect(checkIncorporationTransition({ from: 'P', to: 'E', role: 'tenant', founderMax: MAX, content: LTD, entityType: 'A' })).toMatchObject({ ok: true });
     expect(checkIncorporationTransition({ from: 'P', to: 'E', role: 'tenant', content: LTD })).toMatchObject({ ok: false, code: 'invalid' });
   });
   it('경고 — 1좌 100원 미만 · 자본금 안 맞음(저장 때 알림) · 10억 이상. 감사 경고는 없다', () => {

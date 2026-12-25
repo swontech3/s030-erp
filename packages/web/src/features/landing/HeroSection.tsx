@@ -124,7 +124,7 @@ export function HeroSection() {
               href={inquiryHref('상담')}
               iconRight={<Icon name="arrow-right" size={18} />}
             >
-              무료 상담 신청
+              상담 신청
             </Button>
             <Button as="a" variant="ghost" href="#spaces" iconLeft={<Icon name="play" size={18} />}>
               공간 둘러보기

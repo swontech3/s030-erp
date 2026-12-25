@@ -51,6 +51,8 @@ export interface BillingFilterRow {
   status: string;
   paidAmount: number;
   totalAmount: number;
+  /** 그 청구서의 계약 — 계약 거르기(`contract`)에만 쓴다. 계약 없는 청구서는 null. */
+  contractId?: string | null;
 }
 
 /** 줄의 화면 상태 — `displayInvoiceStatus` 를 납부기한 로컬 자정으로 부른다. */
@@ -67,12 +69,14 @@ export function billingRowStatus(row: BillingFilterRow, asOf: Date): DisplayStat
 /**
  * 검색 조건에 맞는가 — 납부기한 From ~ To(빈 문자열 = 제한 없음) · 입주사/호실 글자 · 상태 코드(null = 전체).
  * ★ 글자는 대소문자를 가리지 않고 입주사 이름 · 호실 어느 쪽에 들어 있어도 맞다.
+ * ★ `contract`(2026-12-06) — 있으면 그 계약의 청구서만(청구 · 수납 화면 `?contractFilter=` · 엑셀 `?contract=`). 비면 제한 없음.
  */
 export function matchesBillingFilter(
   row: BillingFilterRow,
-  f: { from: string; to: string; q: string; st: string | null },
+  f: { from: string; to: string; q: string; st: string | null; contract?: string | null },
   asOf: Date,
 ): boolean {
+  if (f.contract && row.contractId !== f.contract) return false;
   if (f.from && row.dueDate < f.from) return false;
   if (f.to && row.dueDate > f.to) return false;
   const q = f.q.trim().toLowerCase();

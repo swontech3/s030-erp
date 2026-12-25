@@ -28,14 +28,14 @@ describe('usedPeriod', () => {
   });
 
   /*
-   * ★ 말일 규칙은 계약 종료일(`calcEndDate`)과 **같아야** 한다 — 01.31 시작 1개월 계약의
-   *   종료일은 02.27 이다(02.31 이 없어 02.28 로 맞춘 뒤 하루를 뺀다). 계약을 다 채우고 끝낸
+   * ★ 말일 규칙은 계약 종료일(`calcEndDate`)과 **같아야** 한다 — 말일에 시작하면 말일 기준이라
+   *   01.31 시작 1개월 계약의 종료일은 02.28 이다(대표 결정 2026-12-18). 계약을 다 채우고 끝낸
    *   사람의 실제 이용 기간이 「1개월」이 아니면 정산서가 계약서와 다른 말을 한다.
    */
-  it('★ 말일 시작 — 01.31 ~ 02.27 은 1개월 (계약 종료일 규칙과 같다)', () => {
-    expect(usedPeriod('2026-01-31', '2026-02-27')).toEqual({ months: 1, days: 0 });
-    expect(usedPeriod('2026-01-31', '2026-02-28')).toEqual({ months: 1, days: 1 });
-    expect(usedPeriod('2026-01-31', '2026-02-26')).toEqual({ months: 0, days: 27 });
+  it('★ 말일 시작 — 01.31 ~ 02.28 은 1개월 (계약 종료일 규칙과 같다)', () => {
+    expect(usedPeriod('2026-01-31', '2026-02-28')).toEqual({ months: 1, days: 0 });
+    expect(usedPeriod('2026-01-31', '2026-03-01')).toEqual({ months: 1, days: 1 });
+    expect(usedPeriod('2026-01-31', '2026-02-27')).toEqual({ months: 0, days: 28 });
   });
 
   it('★ 계약을 다 채우면 계약 개월수 그대로 — calcEndDate 와 왕복', async () => {
@@ -78,20 +78,21 @@ import { usageChargeBreakdown } from './usage-period.ts';
  * 여기서 다시 계산하지 않고 **나누어 보여 줄** 뿐이다. 나눈 둘의 합은 원장과 같아야 한다.
  */
 describe('usageChargeBreakdown', () => {
-  it('★ 무상 1 · 06.01 시작 · 08.15 해지 · 월 297,000 → 1개월 297,000 + 8월 15/31일 143,710', () => {
+  it('★ 06.01 시작 · 08.15 해지 · 월 297,000 → 2개월 594,000 + 8월 15/31일 143,710 (무상이 있어도 뺄 달이 없다)', () => {
+    // 무상은 유료 기간 뒤에 붙는다(2026-12-12) — 6·7월은 둘 다 유료 달이다.
     expect(
-      usageChargeBreakdown({ startDate: '2026-06-01', terminateDate: '2026-08-15', freeMonths: 1, monthlyTotal: 297_000, usageCharge: 440_710 }),
-    ).toEqual({ paidMonths: 1, monthsAmount: 297_000, usedDays: 15, monthDays: 31, daysAmount: 143_710 });
+      usageChargeBreakdown({ startDate: '2026-06-01', terminateDate: '2026-08-15', monthlyTotal: 297_000, usageCharge: 737_710 }),
+    ).toEqual({ paidMonths: 2, monthsAmount: 594_000, usedDays: 15, monthDays: 31, daysAmount: 143_710 });
   });
 
   it('첫 달 중간 해지 — 0개월 + 10/30일', () => {
     expect(
-      usageChargeBreakdown({ startDate: '2026-09-01', terminateDate: '2026-09-10', freeMonths: 0, monthlyTotal: 550_000, usageCharge: 183_333 }),
+      usageChargeBreakdown({ startDate: '2026-09-01', terminateDate: '2026-09-10', monthlyTotal: 550_000, usageCharge: 183_333 }),
     ).toEqual({ paidMonths: 0, monthsAmount: 0, usedDays: 10, monthDays: 30, daysAmount: 183_333 });
   });
 
   it('★ 두 금액의 합은 언제나 원장의 실이용료다 (일할 쪽이 나머지를 가진다)', () => {
-    const b = usageChargeBreakdown({ startDate: '2026-06-01', terminateDate: '2026-07-15', freeMonths: 0, monthlyTotal: 550_000, usageCharge: 816_129 });
+    const b = usageChargeBreakdown({ startDate: '2026-06-01', terminateDate: '2026-07-15', monthlyTotal: 550_000, usageCharge: 816_129 });
     expect(b.monthsAmount + b.daysAmount).toBe(816_129);
   });
 });

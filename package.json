@@ -32,6 +32,7 @@
     "verify:corp-change-detail": "tsx scripts/verify-corp-change-detail.js",
     "verify:corp-change-transition": "tsx scripts/verify-corp-change-transition.js",
     "verify:incorp-company-type": "tsx scripts/verify-incorp-company-type.js",
+    "verify:incorp-setup": "tsx scripts/verify-incorp-setup.js",
     "verify:corp-change-print": "tsx scripts/verify-corp-change-print.js",
     "verify:biz-purpose": "tsx scripts/verify-biz-purpose.js",
     "verify:tax-settings": "tsx scripts/verify-tax-settings.js",

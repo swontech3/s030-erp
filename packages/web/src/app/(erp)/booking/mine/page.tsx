@@ -10,13 +10,13 @@
  * ★ 앱 웹뷰 안이면 셸이 감춰진다(5-나 레이아웃 `inApp`) — 화면 모양에만 쓴다.
  */
 import { redirect } from 'next/navigation';
-import { getMe, verifyScreen } from '@/lib/session';
+import { getMe, loginHref, verifyScreen } from '@/lib/session';
 import { MyBookingsView } from '@/features/booking/MyBookingsView';
 
 export default async function MyBookingsPage() {
   await verifyScreen('s030600010', '/booking/mine');
   const me = await getMe();
-  if (!me) redirect('/login');
+  if (!me) redirect(await loginHref());
 
   return <MyBookingsView />;
 }

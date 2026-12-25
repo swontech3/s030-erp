@@ -108,7 +108,22 @@ export interface OrgLinkStore {
 }
 
 export type OrgLinkResult =
-  | { kind: 'linked'; orgId: number; orgCode: string }
+  | {
+      kind: 'linked';
+      orgId: number;
+      orgCode: string;
+      /**
+       * ★ 2026-12-05 등록 뒤 사업자 정보(사업자번호 · 법인번호 · 업태 · 종목)를 회사 수정(`erp-patch-org`)으로 한 번 보낸 결과.
+       * 등록(`erp-register-org`)은 이 넷을 받지 않는다(에스원 수정 방 답). null · 없음 = 보내지 않았다(실을 값이 없다).
+       * ★ 실패해도 등록 · 연동 상태는 그대로다 — 확정 응답의 `companySync` 로만 알린다(`companies/registerOrg.ts`).
+       */
+      companySync?: { kind: 'ok' } | { kind: 'failed'; reason: string } | null;
+      /**
+       * ★ 2026-12-06 등록 응답의 수락 대기(`CreateOrgOutcome.acceptPending`). 참이면 확정 응답의 `acceptPending` 으로
+       * 화면에 안내만 한다. 없음 · false = 안내 없음.
+       */
+      acceptPending?: boolean;
+    }
   /** 이미 연결돼 있었다. 아무것도 하지 않았다. */
   | { kind: 'already'; orgId: number }
   /** 계약은 확정됐고 연결만 아직이다. `reason` 이 화면에 뜬다. */
@@ -173,6 +188,8 @@ function requestFor(company: OrgLinkTarget, orgCode: string): BbiyongOrgRequest 
     orgName: (company.companyName ?? '').trim(),
     orgCode,
     memberName: (company.ceoName ?? '').trim(),
+    // ★ 2026-12-05 같은 대표자명을 삐용 단체의 「대표자」 칸에도 싣는다(전에는 운영자 칸에만 보내 대표자가 비었다).
+    ceoName: (company.ceoName ?? '').trim(),
     hpNo: digitsOf(company.tel ?? ''),
     email: (company.email ?? '').trim(),
     // ★ 운영자가 고르는 값이 아니다 — 항상 KR.
@@ -263,7 +280,7 @@ export async function linkOrg(
         orgCode: outcome.orgCode,
         repMemberId: outcome.memberId,
       });
-      return { kind: 'linked', orgId: outcome.orgId, orgCode: outcome.orgCode };
+      return { kind: 'linked', orgId: outcome.orgId, orgCode: outcome.orgCode, acceptPending: outcome.acceptPending };
     }
 
     if (outcome.kind === 'rejected') {

@@ -134,12 +134,36 @@ export function InquiryDetail({
           확인 창을 거친다. 보관 기간이 지나지 않은 글도 지울 수 있다(스팸 제거 —
           2026-09-28 결정, 03-thread §5 가 운영 판단으로 남긴 자리다).
       */}
-      {/* ★ 공통 Button 지우기(danger · 회색 테두리 빨간 글자 · 2026-11-25 입주관리 일관성). 자리는 그대로 */}
-      {showDelete ? (
-        <Button variant="danger" size="sm" data-delete="1" iconLeft={<Icon name="trash-2" size={16} />} onClick={onAskDelete}>
-          글 삭제
-        </Button>
-      ) : null}
+      {/*
+        ★ PC — [전화 답변] [답변 등록] [글 삭제] 한 줄(디자인 방 2026-12-13). 답변 두 단추는 답변 칸 아래에서 옮겨 왔다.
+          쓸 수 없는 상태(block)면 전처럼 두 단추를 그리지 않는다. 앱 안 묶음(rounds)은 종전 자리 그대로.
+      */}
+      <div className={styles.headActions}>
+        {!rounds && !block ? (
+          <>
+            {/* ★ 전화로 답변한 기록 — 본문이 없고 지울 수 없다. 전화 답변도 답변 1회로 센다 */}
+            <Button
+              variant="ghost"
+              size="sm"
+              data-phone-reply="1"
+              disabled={busy}
+              iconLeft={<Icon name="phone" size={16} />}
+              onClick={() => void onReply('phone', '')}
+            >
+              전화 답변
+            </Button>
+            <Button variant="primary" size="sm" data-reply-add="1" disabled={busy} onClick={() => void submitReply()}>
+              답변 등록
+            </Button>
+          </>
+        ) : null}
+        {/* ★ 공통 Button 지우기(danger · 회색 테두리 빨간 글자 · 2026-11-25 입주관리 일관성) */}
+        {showDelete ? (
+          <Button variant="danger" size="sm" data-delete="1" iconLeft={<Icon name="trash-2" size={16} />} onClick={onAskDelete}>
+            글 삭제
+          </Button>
+        ) : null}
+      </div>
     </div>
   );
 
@@ -248,7 +272,7 @@ export function InquiryDetail({
           disabled={busy}
           onClick={() => void onReply('phone', '')}
         >
-          전화로 답변함
+          전화 답변
         </button>
         <button
           type="button"
@@ -286,10 +310,13 @@ export function InquiryDetail({
                     <div>
                       <div className={styles.roundKey}>연락처</div>
                       <div className={`${styles.roundVal} ${styles.tabular}`}>
-                        <a className={styles.roundTel} href={`tel:${inquiry.phone.replace(/\D/g, '')}`}>
-                          <Icon name="phone" size={14} />
-                          {inquiry.phone}
-                        </a>
+                        {/* ★ 연락처 · 이메일은 선택이다(2026-12-13) — 비었으면 링크를 만들지 않는다 */}
+                        {inquiry.phone ? (
+                          <a className={styles.roundTel} href={`tel:${inquiry.phone.replace(/\D/g, '')}`}>
+                            <Icon name="phone" size={14} />
+                            {inquiry.phone}
+                          </a>
+                        ) : null}
                       </div>
                     </div>
                     <div>
@@ -299,7 +326,7 @@ export function InquiryDetail({
                     <div className={styles.roundWide}>
                       <div className={styles.roundKey}>이메일</div>
                       <div className={styles.roundVal}>
-                        <a href={`mailto:${inquiry.email}`}>{inquiry.email}</a>
+                        {inquiry.email ? <a href={`mailto:${inquiry.email}`}>{inquiry.email}</a> : null}
                       </div>
                     </div>
                   </div>
@@ -399,13 +426,13 @@ export function InquiryDetail({
             <div>
               <div className={styles.infoKey}>연락처</div>
               <div className={`${styles.infoVal} ${styles.tabular}`}>
-                <a href={`tel:${inquiry.phone.replace(/\D/g, '')}`}>{inquiry.phone}</a>
+                {inquiry.phone ? <a href={`tel:${inquiry.phone.replace(/\D/g, '')}`}>{inquiry.phone}</a> : null}
               </div>
             </div>
             <div>
               <div className={styles.infoKey}>이메일</div>
               <div className={styles.infoVal}>
-                <a href={`mailto:${inquiry.email}`}>{inquiry.email}</a>
+                {inquiry.email ? <a href={`mailto:${inquiry.email}`}>{inquiry.email}</a> : null}
               </div>
             </div>
             {/* ★ 회사명은 선택 항목이다 — 비었으면 칸을 **빼고** 그린다(고객 화면과 같다) */}
@@ -522,35 +549,7 @@ export function InquiryDetail({
               {draft.length} / {BODY_MAX}
             </span>
           </span>
-          <div className={styles.composeFoot}>
-            <span className={styles.composeNote}>
-              {/* ★ 알림 메일을 보내지 않는다 — 고객은 이 글에서 확인한다(01-flow.md) */}
-              등록하면 상태가 「답변완료」로 바뀝니다. 별도 알림 메일은 보내지 않습니다.
-            </span>
-            <div className={styles.composeActions}>
-              {/*
-                ★ 전화로 답변한 경우의 기록. 본문이 없고 **지울 수 없다**(개별 글 삭제가
-                  없다) — 그래서 무엇이 남는지 버튼 옆에 적는다.
-              */}
-              <Button
-                variant="ghost"
-                size="sm"
-                data-phone-reply="1"
-                disabled={busy}
-                iconLeft={<Icon name="phone" size={16} />}
-                onClick={() => void onReply('phone', '')}
-              >
-                전화로 답변함
-              </Button>
-              <Button variant="primary" size="sm" data-reply-add="1" disabled={busy} onClick={() => void submitReply()}>
-                답변 등록
-              </Button>
-            </div>
-          </div>
-          <p className={styles.composeNote} style={{ marginTop: 10 }}>
-            [전화로 답변함]은 고객 화면에 「전화로 답변드렸습니다 · {OPERATOR_DISPLAY_NAME}」으로 보입니다 — 본문은
-            없고, 기록은 지울 수 없습니다. ★ 전화 답변도 답변 1회로 셉니다.
-          </p>
+          {/* ★ 안내 글 둘(답변완료 · 알림 메일 없음 / 전화 답변 기록)은 지웠다 · 단추는 머리 줄로(디자인 방 2026-12-13) */}
         </div>
         )}
       </div>

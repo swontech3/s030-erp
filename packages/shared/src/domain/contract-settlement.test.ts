@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { SETTLE_TRIM_UNIT, computeTerminationSettlement, trimSettlementNet } from "./contract-settlement";
+import { SETTLE_TRIM_UNIT, computeTerminationSettlement, trimSettlementNet, usagePeriod } from "./contract-settlement";
 
 // 정상월액 = 1,000,000 + 100,000 = 1,100,000
 const RENT = 1_000_000;
@@ -20,11 +20,11 @@ describe("computeTerminationSettlement — 일시불(C)", () => {
       taxFee: TAX,
       deposit: 1_000_000,
       clawbackTotal: 100_000,
-      freeMonths: 0,
       totalRentPaid: MONTHLY * 12, // 일시불 전액 선납
     });
-    expect(r.fullUsedMonths).toBe(5);                 // 1~5월 온전 사용
-    expect(r.terminationMonthCharge).toBe(MONTHLY);   // 6월 30/30 = 전액
+    // ★ 2026-12-18 시작일 기준 달 — 06-30 은 6번째 기념일(07-01) 전날이라 6개월을 다 썼다
+    expect(r.fullUsedMonths).toBe(6);                 // 1~6월 온전 사용
+    expect(r.terminationMonthCharge).toBe(0);         // 남은 일수 0
     expect(r.usageCharge).toBe(MONTHLY * 6);          // 1~6월
     expect(r.rentNet).toBe(MONTHLY * 6);              // 13.2M − 6.6M
     expect(r.netAmount).toBe(MONTHLY * 6 + 1_000_000 - 100_000); // +예치금 −할인
@@ -40,7 +40,6 @@ describe("computeTerminationSettlement — 일시불(C)", () => {
       taxFee: TAX,
       deposit: 0,
       clawbackTotal: 2_000_000,
-      freeMonths: 0,
       totalRentPaid: MONTHLY * 12,
     });
     expect(r.usageCharge).toBe(MONTHLY * 11);
@@ -60,7 +59,6 @@ describe("computeTerminationSettlement — 월납(M)", () => {
       taxFee: TAX,
       deposit: 1_000_000,
       clawbackTotal: 100_000,
-      freeMonths: 0,
       totalRentPaid: MONTHLY, // 첫 달만
     });
     // 1월 31일 중 15일 사용
@@ -85,7 +83,6 @@ describe("computeTerminationSettlement — 월납(M)", () => {
       taxFee: TAX,
       deposit: 0,
       clawbackTotal: 0,
-      freeMonths: 0,
       totalRentPaid: MONTHLY, // 첫 달만
     });
     const termCharge = Math.round((MONTHLY * 20) / 31); // 3월 20/31
@@ -106,7 +103,6 @@ describe("computeTerminationSettlement — 경계", () => {
       taxFee: TAX,
       deposit: 0,
       clawbackTotal: 0,
-      freeMonths: 0,
       totalRentPaid: MONTHLY,
     });
     expect(r.fullUsedMonths).toBe(0);
@@ -123,10 +119,10 @@ describe("computeTerminationSettlement — 경계", () => {
       taxFee: TAX,
       deposit: 0,
       clawbackTotal: 0,
-      freeMonths: 0,
       totalRentPaid: MONTHLY, // 2월 한 달 완납
     });
-    expect(r.terminationMonthCharge).toBe(MONTHLY); // 28/28 전액
+    expect(r.fullUsedMonths).toBe(1);               // ★ 2026-12-18 — 02-28 은 기념일(03-01) 전날
+    expect(r.terminationMonthCharge).toBe(0);
     expect(r.usageCharge).toBe(MONTHLY);
     expect(r.netAmount).toBe(0);
     expect(r.settleType).toBe("none");
@@ -134,18 +130,16 @@ describe("computeTerminationSettlement — 경계", () => {
 });
 
 /* ══════════════════════════════════════════════════════════════════════════
-   ★★★ 무상 개월수 — **실이용료에서 빠져야 한다**
+   ★★★ 무상은 유료 기간 **뒤**에 붙는다 (대표 결정 2026-12-12)
    ══════════════════════════════════════════════════════════════════════════
-   무상 달은 0원으로 청구됐다. 실이용료가 그 달을 정상 월액으로 세면
-   `rentNet = 총수납 − 실이용료` 가 그만큼 더 마이너스가 되고, 거기에 **무상 환수**가
-   또 더해져 **같은 달을 두 번 받는다.**
-
-   무상 달은 실이용료에서 0 이고, 그 달의 값은 `contract-clawback.ts` 의 무상 환수가
-   따로 계산한다. 두 곳이 정확히 한 번씩 세는 것이 이 두 시험의 뜻이다.
+   중도해지는 언제나 유료 기간 안이라, 시작일부터 쓴 달이 전부 유료 달이다.
+   실이용료에서 뺄 무상 달이 없다 — 이 함수는 무상을 아예 모른다.
+   (유료 기간을 다 채우고 무상 달에 끝내는 것은 만기라 이 함수를 부르지 않는다 —
+    `invoice-termination.test.ts`.)
    ══════════════════════════════════════════════════════════════════════════ */
-describe("computeTerminationSettlement — 무상 개월수", () => {
-  it("★ 무상 달에 해지하면 실이용료가 0 이다", () => {
-    // 2026-01-01 시작, 1월이 무상. 1월 15일 해지 → 낼 것이 없다
+describe("computeTerminationSettlement — 무상은 뒤에 붙는다", () => {
+  it("★ 첫 달에 해지해도 그 달은 유료다 — 일할한다", () => {
+    // 2026-01-01 시작, 1월 15일 해지. 첫 달은 확정 때 받았다
     const r = computeTerminationSettlement({
       startDate: d(2026, 1, 1),
       terminateDate: d(2026, 1, 15),
@@ -153,20 +147,15 @@ describe("computeTerminationSettlement — 무상 개월수", () => {
       taxFee: TAX,
       deposit: 500_000,
       clawbackTotal: 0,
-      freeMonths: 1,
-      totalRentPaid: 0, // 무상이라 확정 때 수납이 없다
+      totalRentPaid: MONTHLY,
     });
-    expect(r.terminationMonthCharge).toBe(0);
-    expect(r.usageCharge).toBe(0);
-    expect(r.rentNet).toBe(0);
-    expect(r.netAmount).toBe(500_000); // 예치금만 돌려준다
-    expect(r.settleType).toBe("refund");
+    expect(r.terminationMonthCharge).toBe(532_258); // round(1,100,000 × 15/31)
+    expect(r.usageCharge).toBe(532_258);
+    expect(r.rentNet).toBe(MONTHLY - 532_258);
   });
 
-  it("★ 무상 1개월 — 온전히 쓴 달에서 무상 달만큼을 뺀다", () => {
-    // 2026-01-01 시작(1월 무상), 3월 15일 해지
-    //   온전히 쓴 달 = 1·2월 2개월 → 그중 1개월이 무상 → 유료 온전 1개월(2월)
-    //   3월 일할 = round(1,100,000 × 15/31) = 532,258
+  it("★ 온전히 쓴 달은 시작일부터 전부 센다", () => {
+    // 2026-01-01 시작, 3월 15일 해지 → 1·2월 온전 + 3월 일할
     const r = computeTerminationSettlement({
       startDate: d(2026, 1, 1),
       terminateDate: d(2026, 3, 15),
@@ -174,27 +163,12 @@ describe("computeTerminationSettlement — 무상 개월수", () => {
       taxFee: TAX,
       deposit: 0,
       clawbackTotal: 0,
-      freeMonths: 1,
-      totalRentPaid: MONTHLY, // 2월분만 받았다
+      totalRentPaid: MONTHLY * 2, // 1·2월분을 받았다
     });
-    expect(r.fullUsedMonths).toBe(2); // 실제로 지나간 달 수는 그대로 2 다
+    expect(r.fullUsedMonths).toBe(2);
     expect(r.terminationMonthCharge).toBe(532_258);
-    expect(r.usageCharge).toBe(MONTHLY + 532_258);
+    expect(r.usageCharge).toBe(MONTHLY * 2 + 532_258);
     expect(r.rentNet).toBe(-532_258);
-  });
-
-  it("무상 0 이면 실이용료가 예전 그대로다", () => {
-    const withFree = computeTerminationSettlement({
-      startDate: d(2026, 1, 1),
-      terminateDate: d(2026, 3, 15),
-      monthlyRent: RENT,
-      taxFee: TAX,
-      deposit: 0,
-      clawbackTotal: 0,
-      freeMonths: 0,
-      totalRentPaid: 0,
-    });
-    expect(withFree.usageCharge).toBe(MONTHLY * 2 + 532_258);
   });
 
   it("★ 환수 합계는 순정산금에서 빠진다", () => {
@@ -205,10 +179,10 @@ describe("computeTerminationSettlement — 무상 개월수", () => {
       taxFee: TAX,
       deposit: 1_000_000,
       clawbackTotal: 300_000,
-      freeMonths: 1,
-      totalRentPaid: 0,
+      totalRentPaid: MONTHLY,
     });
-    // 무상 달이라 실이용료 0, 총수납 0 → 예치금 1,000,000 − 환수 300,000
+    // 1월 31/31 = 월액 그대로, 총수납도 월액 → 예치금 1,000,000 − 환수 300,000
+    expect(r.usageCharge).toBe(MONTHLY);
     expect(r.netAmount).toBe(700_000);
   });
 });
@@ -233,7 +207,6 @@ describe("computeTerminationSettlement — 순정산금 절사", () => {
       taxFee: 100_000,
       deposit: 0,
       clawbackTotal: 0,
-      freeMonths: 0,
       totalRentPaid: MONTHLY, // 9월 한 달 완납 후 10일에 해지
     });
     // 9월 30일 중 10일 사용 → round(1,100,000 × 10/30) = 366,667
@@ -257,7 +230,6 @@ describe("computeTerminationSettlement — 순정산금 절사", () => {
       deposit: 0,
       // 실이용료만큼 받아 두었으니 rentNet 은 0 이다 — 환수가 그대로 추가청구가 된다
       clawbackTotal: 819_677,
-      freeMonths: 0,
       totalRentPaid: Math.round((MONTHLY * 15) / 31),
     });
     expect(r.netAmountRaw).toBe(-819_677);
@@ -275,7 +247,6 @@ describe("computeTerminationSettlement — 순정산금 절사", () => {
       taxFee: 100_000,
       deposit: 0,
       clawbackTotal: 0,
-      freeMonths: 0,
       totalRentPaid: MONTHLY + 7, // 7원 더 받았다
     });
     expect(r.netAmountRaw).toBe(7);
@@ -291,7 +262,6 @@ describe("computeTerminationSettlement — 순정산금 절사", () => {
       taxFee: 100_000,
       deposit: 500_000,
       clawbackTotal: 0,
-      freeMonths: 0,
       totalRentPaid: MONTHLY,
     });
     expect(r.netAmount).toBe(500_000);
@@ -317,5 +287,72 @@ describe("trimSettlementNet", () => {
 
   it("★ 절사 단위는 10원이다", () => {
     expect(SETTLE_TRIM_UNIT).toBe(10);
+  });
+});
+
+/* ══════════════════════════════════════════════════════════════════════════
+   ★★★ 이용 기간은 **시작일 기준 달**이다 (대표 결정 2026-12-18)
+   ══════════════════════════════════════════════════════════════════════════
+   온전한 달 = 시작일 + n개월 ≤ 해지 다음 날 · 일수 = 마지막 기념일부터 해지일까지 ·
+   일할 분모 = 그 청구 장이 덮는 기간의 일수. 달력 달로 세면 달 중간 시작 계약이
+   해지 달에 (시작일 − 1)일을 두 번 센다(2027-01-15 시작 · 2028-01-10 해지가 12개월 + 10일).
+   ══════════════════════════════════════════════════════════════════════════ */
+describe("usagePeriod — 시작일 기준 달", () => {
+  it("★ 01-15 시작 · 다음 해 01-10 해지 → 11개월 + 27/31 (12-15 ~ 01-14 장)", () => {
+    expect(usagePeriod({ startDate: d(2027, 1, 15), terminateDate: d(2028, 1, 10) })).toMatchObject({
+      fullUsedMonths: 11, usedDays: 27, monthDays: 31,
+    });
+  });
+
+  it("01-15 시작 · 06-10 해지 → 4개월 + 27/31 (05-15 ~ 06-14 장)", () => {
+    expect(usagePeriod({ startDate: d(2027, 1, 15), terminateDate: d(2027, 6, 10) })).toMatchObject({
+      fullUsedMonths: 4, usedDays: 27, monthDays: 31,
+    });
+  });
+
+  it("01-15 시작 · 06-20 해지 → 5개월 + 6/30 (06-15 ~ 07-14 장)", () => {
+    expect(usagePeriod({ startDate: d(2027, 1, 15), terminateDate: d(2027, 6, 20) })).toMatchObject({
+      fullUsedMonths: 5, usedDays: 6, monthDays: 30,
+    });
+  });
+
+  it("1일 시작은 달력 달과 같다 — 01-01 ~ 06-10 → 5개월 + 10/30", () => {
+    expect(usagePeriod({ startDate: d(2027, 1, 1), terminateDate: d(2027, 6, 10) })).toMatchObject({
+      fullUsedMonths: 5, usedDays: 10, monthDays: 30,
+    });
+  });
+
+  it("기념일 전날 해지 → 일수 0 (그 달을 다 썼다)", () => {
+    expect(usagePeriod({ startDate: d(2027, 1, 15), terminateDate: d(2027, 6, 14) })).toMatchObject({
+      fullUsedMonths: 5, usedDays: 0,
+    });
+  });
+
+  it("★ 말일 시작은 말일 기준 — 01-31 시작 · 03-10 해지 → 1개월(01-31 ~ 02-28) + 10/31", () => {
+    expect(usagePeriod({ startDate: d(2027, 1, 31), terminateDate: d(2027, 3, 10) })).toMatchObject({
+      fullUsedMonths: 1, usedDays: 10, monthDays: 31,
+    });
+  });
+
+  it("같은 날 해지 — 1일, 분모는 첫 장의 기간(12-12 ~ 01-11 = 31)", () => {
+    expect(usagePeriod({ startDate: d(2026, 12, 12), terminateDate: d(2026, 12, 12) })).toMatchObject({
+      fullUsedMonths: 0, usedDays: 1, monthDays: 31,
+    });
+  });
+
+  it("★ 실이용료 — 11개월 만액 + round(월액 × 27/31)", () => {
+    const r = computeTerminationSettlement({
+      startDate: d(2027, 1, 15),
+      terminateDate: d(2028, 1, 10),
+      monthlyRent: RENT,
+      taxFee: TAX,
+      deposit: 0,
+      clawbackTotal: 0,
+      totalRentPaid: MONTHLY * 12,
+    });
+    expect(r.fullUsedMonths).toBe(11);
+    expect(r.terminationMonthCharge).toBe(Math.round((MONTHLY * 27) / 31));
+    expect(r.usageCharge).toBe(MONTHLY * 11 + Math.round((MONTHLY * 27) / 31));
+    expect(r.settleType).toBe("refund");
   });
 });

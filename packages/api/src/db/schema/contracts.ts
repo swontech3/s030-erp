@@ -76,24 +76,32 @@ export const contracts = pgTable('tb_s080_contracts', {
   firstPayment: integer('first_payment').notNull().default(0),
 
   contractDate: date('contract_date'),
+  /**
+   * 기간(개월) — **유상** 개월수다(계약 폼의 「기간」 칸). 무상은 여기 들지 않는다.
+   * ★ 2026-12-12 대표 결정 — 무상은 유상 기간 **뒤에** 붙는다. 총 기간 = 이것 + `free_months`
+   *   (저장하지 않고 계산한다). 그 전에는 무상을 포함한 총 개월수였다.
+   */
   periodMonths: smallint('period_months'),
   startDate: timestamp('start_date', { mode: 'date' }).notNull(),
-  /** 시작일 + 기간(월) − 1일. */
+  /**
+   * 시작일 + (유상 + 무상)개월 − 1일 — 무상까지 포함한 끝날이다.
+   * 유상 끝날은 저장하지 않는다 — `paidEndDay`(shared contract-amounts)로 구한다.
+   */
   endDate: timestamp('end_date', { mode: 'date' }).notNull(),
 
   /** 청구 생성 기준일. `invoice-plan.ts` 가 읽는다. */
   billingDay: integer('billing_day').notNull().default(1),
 
   /**
-   * 무상 개월수 — 계약 시작월부터 이 달 수만큼 0원 청구다.
+   * 무상 개월수 — 유상 기간(`period_months`)이 끝난 **뒤에** 이 달 수만큼 0원으로 이용한다
+   * (대표 결정 2026-12-12). 그 전에는 계약 시작월부터였다.
    *
    * ★★ **계약 개월수보다 작아야 한다**(DB CHECK + `requireFreeMonths`).
-   *    같으면 계약 전체가 무상이고 그건 이용계약이 아니다.
+   *    같으면 무상이 유상만큼 길다 — 그 상한은 예전 그대로 둔다.
    *
-   * ★★ 무상은 **중도 해지 환수와 한 쌍이다.** 무상 달은 0원으로 청구되고, 중도
-   *    해지하면 `tb_s080_settlements.free_clawback` 으로 받는다. 그래서 실이용료
-   *    (`computeTerminationSettlement`)는 무상 달을 **세지 않는다** — 세면 같은 달을
-   *    두 번 받는다. 두 규칙을 따로 고치지 않는다.
+   * ★★ 유상 종료일 전에 중도 해지하면 무상 기간은 **제공하지 않는다** — 쓴 적이 없으니
+   *    환수할 것도 없다(`tb_s080_settlements.free_clawback` 은 0). 무상 기간 안에 나가면
+   *    기간만료로 본다(shared `settleTypeOf`).
    */
   freeMonths: smallint('free_months').notNull().default(0),
 
