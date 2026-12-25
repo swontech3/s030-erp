@@ -3,6 +3,7 @@
  * 부르는 방법은 doc/공통_AI서버_부르는_방법.md.
  *
  * 작업 설정의 PROVIDER 에 따라 Claude 나 로컬 LLM 한쪽으로만 보낸다. ★ 로컬이 실패해도 Claude 로 넘기지 않는다.
+ * 로컬 작업에서 도구 하나를 지정한 요청만 Ollama `/api/chat` 으로 바꿔 부른다(ollama.ts).
  *
  * ★ 보낸 내용 · 답 · 키는 표에도 로그에도 남기지 않는다. 그래서 오류 글(err.message)도 로그에 적지 않는다 —
  *   JSON 파서 · DB 오류 글에는 본문 조각이 섞일 수 있다. 종류(이름 · 코드)만 적는다.
@@ -12,6 +13,7 @@ import Fastify, { type FastifyError, type FastifyInstance, type FastifyReply, ty
 import { callClaude, MESSAGES_URL } from './claude.ts';
 import type { AiCall } from './db.ts';
 import { maskBody, maskText } from './mask.ts';
+import { chatUrl, isToolForced, toChatRequest, toClaudeAnswer } from './ollama.ts';
 import { parseLocalUrl, parseTaskSetting } from './settings.ts';
 
 export interface ServerDeps {
@@ -156,13 +158,21 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
       url = localUrl;
     }
 
-    const body = maskBody(req.body) as Record<string, unknown>;
+    let body = maskBody(req.body) as Record<string, unknown>;
     body.model = setting.model;
     // 숫자가 아니거나 없으면 그대로 보낸다 — Claude 가 제 말로 400 을 준다.
     if (typeof body.max_tokens === 'number') body.max_tokens = Math.min(body.max_tokens, setting.maxTokens);
 
+    let forcedTool: string | null = null;
+    if (local && isToolForced(body)) {
+      const chat = toChatRequest(body);
+      if ('unsupported' in chat) return refuse(400, 'unsupported_request', chat.unsupported);
+      forcedTool = chat.toolName;
+      body = chat.body;
+      url = chatUrl(url);
+    }
     // 로컬 모델은 thinking 을 안 적으면 생각을 길게 쓴다.
-    if (local) body.thinking ??= { type: 'disabled' };
+    else if (local) body.thinking ??= { type: 'disabled' };
 
     const version = req.headers['anthropic-version'];
     const result = await callClaude({
@@ -190,8 +200,16 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
       return reply.code(502).send(errorBody('api_error', `${target} 에 연결하지 못했습니다`));
     }
 
-    const { status, text } = result;
-    const answer = parseJson(text);
+    let { status, text } = result;
+    let answer = parseJson(text);
+    let failedAs: string | undefined;
+    if (forcedTool !== null && answer) {
+      const converted = toClaudeAnswer(status, answer, forcedTool, model);
+      status = converted.status;
+      answer = converted.body;
+      text = JSON.stringify(answer);
+      failedAs = converted.errorType;
+    }
     if (result.requestId) reply.header('request-id', result.requestId);
     if (result.retryAfter) reply.header('retry-after', result.retryAfter);
 
@@ -199,7 +217,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
       const type = isRecord(answer?.error) ? answer.error.type : null;
       // ★ 바깥에서 온 글이다 — 오류 종류처럼 생긴 것만 적는다.
       const known = typeof type === 'string' && /^[a-z_]{1,50}$/.test(type) ? type : null;
-      record(req, reply, { model, errorType: known ?? (status === 200 ? 'bad_response' : `http_${status}`) });
+      record(req, reply, { model, errorType: failedAs ?? known ?? (status === 200 ? 'bad_response' : `http_${status}`) });
       if (!answer) return reply.code(status === 200 ? 502 : status).send(errorBody('api_error', `${target} 의 답을 읽을 수 없습니다`));
       return reply.code(status).type('application/json').send(text);
     }
