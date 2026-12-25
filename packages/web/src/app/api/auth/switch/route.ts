@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { SESSION_COOKIE, loginHrefFor } from '@swonbiz/shared';
+import { logoutLocation } from '@swonbiz/shared/domain/logout-location';
 import { callApi } from '@/lib/api';
 import { readSid } from '@/lib/session';
 
@@ -33,12 +34,15 @@ export async function GET(request: Request) {
   }
 
   const login = loginHrefFor(from);
+  // ★ 이동 주소를 `request.url`(서버 자기 이름 localhost:3100)로 만들지 않는다 — 로그아웃과 같은 함수로 ERP 주소를 얻어
+  //   끝의 `/login` 만 뗀다. env 가 비었거나 모양이 틀리면 빈 글자라 같은 사이트 안 경로가 된다.
+  const origin = logoutLocation(process.env.ERP_PUBLIC_ORIGIN).slice(0, -'/login'.length);
   if (!dead) {
     // 살아 있는 세션 — 지우지 않는다. 원래 주소(ERP 안)로, 없으면 로그인 화면 주소 그대로.
     const target = login === '/login' ? '/' : decodeURIComponent(login.slice('/login?redirect='.length));
-    return NextResponse.redirect(new URL(target, request.url), { status: 303 });
+    return new NextResponse(null, { status: 303, headers: { Location: origin + target } });
   }
-  const res = NextResponse.redirect(new URL(login, request.url), { status: 303 });
+  const res = new NextResponse(null, { status: 303, headers: { Location: origin + login } });
   if (sid) res.cookies.delete(SESSION_COOKIE);
   return res;
 }
