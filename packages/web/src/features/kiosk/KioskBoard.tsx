@@ -9,9 +9,10 @@
  *   React 로 옮긴 것이다. 문구·치수·판정 순서를 시안에서 그대로 가져왔다.
  * ★★ 2026-12-22 — 세 줄 시간표 · 상태 배너 · 「다음 예약」 카드를 **12시간 원시계 하나와 그 위 큰 글자**로 바꿨다.
  *   12시 전에는 오전 예약, 12시부터는 오후 예약을 칠하고 저절로 바뀐다. 머리 · QR 은 그대로다.
- *   오전에만 오른쪽(QR 위)에 「오후 예약」 시간 목록이 있다.
  *   운영 시간은 이 화면에서 다루지 않는다(글자도, 어둡게 하기도 없다 — 늘 같은 밝기).
  *   같은 날 시계판을 미색 · 엷은 아쿠아 테로 바꾸고 문구는 왼쪽 위, 「오전」/「오후」는 시계 아래로 옮겼다.
+ * ★★ 2026-12-27 — 왼쪽(큰 글자 아래)에 「오늘 예약」 카드를 두고 오른쪽 「오후 예약」 목록을 뺐다.
+ *   「오전」/「오후」는 범례 맨 앞으로, 날짜는 카드 제목으로 옮겼다(머리에는 시분초만).
  *
  * =============================================================================
  * ★★★ 보여 주는 것은 **시각과 「예약됨」뿐이다**
@@ -46,8 +47,10 @@ const TICK_MS = 1_000;
 const STALE_MIN = 30;
 /** 원시계 한 바퀴 — 12시간(분). 오전 0 ~ 12시 · 오후 12 ~ 24시. */
 const HALF_DAY = 12 * 60;
-/** 「오후 예약」 목록에 적는 줄 수 — 넘치면 「외 n건」. */
-const LATER_MAX = 6;
+/** 오늘 예약 카드에 들어가는 줄 수 — 카드 높이 · 줄 높이(kiosk.module.css `.card` · `.cardRow`)에서 나온 값이다. */
+const CARD_ROWS = 10;
+/** 끊김 띠가 떠 카드 자리가 낮아진 동안. */
+const CARD_ROWS_OFFLINE = 8;
 
 interface Busy {
   startTime: string;
@@ -77,6 +80,8 @@ const pad2 = (n: number) => String(n).padStart(2, '0');
 const fmt = (m: number) => `${pad2(Math.floor(m / 60))}:${pad2(m % 60)}`;
 /** `HH:MM` → 분. */
 const toMin = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+/** 끝 시각 → 분. ★ 24:00 에 끝나는 예약은 서버가 `00:00` 으로 준다. */
+const endMin = (t: string) => toMin(t) || 2 * HALF_DAY;
 const WEEKDAY_SHORT = ['일', '월', '화', '수', '목', '금', '토'];
 
 export function KioskBoard({ qrSvg, qrUrl }: Props) {
@@ -244,10 +249,6 @@ export function KioskBoard({ qrSvg, qrUrl }: Props) {
 
   const live = busy.find((b) => nowMin >= toMin(b.startTime) && nowMin < toMin(b.endTime)) ?? null;
 
-  /** 오전에만 보이는 「오후 예약」. ★ 12시를 걸친 예약은 넣지 않는다 — 시계에 이미 보인다. */
-  const showLater = room !== null && !dayOver && half === 0;
-  const later = busy.filter((b) => toMin(b.startTime) >= HALF_DAY);
-
   if (notDevice) return <KioskNotDevice />;
 
   if (missing || (!board && failing && lastOk === null)) {
@@ -276,7 +277,7 @@ export function KioskBoard({ qrSvg, qrUrl }: Props) {
   else if (live) main = `사용 중 · ${live.endTime}까지`;
   const isLive = !stale && live !== null;
 
-  /* ★ 2026-12-20 「12월 20일(일)」 — 시계 왼쪽에 붙는다. 시각(HH:MM:SS)은 1초마다 바뀐다 */
+  /* 「12월 27일(일)」 — 오늘 예약 카드의 제목 */
   const dayLabel = board ? `${at.getMonth() + 1}월 ${at.getDate()}일(${WEEKDAY_SHORT[at.getDay()]})` : '';
 
   const onTap = () => {
@@ -327,15 +328,9 @@ export function KioskBoard({ qrSvg, qrUrl }: Props) {
                 {room?.name ?? ''}
               </div>
             </div>
-            {/* ★ 2026-12-20 날짜 · 요일을 왼쪽(회의실 이름 아래)에서 오른쪽 시계 앞으로 옮겼다 — 「12월 20일(일) 22:50:08」 */}
-            <div className={styles.headRight}>
-              <span className={styles.date} data-date="1">
-                {dayLabel}
-              </span>
-              <span className={styles.clock} data-clock="1">
-                {fmt(nowMin)}:{pad2(at.getSeconds())}
-              </span>
-            </div>
+            <span className={styles.clock} data-clock="1">
+              {fmt(nowMin)}:{pad2(at.getSeconds())}
+            </span>
           </div>
 
           <div className={styles.topRow}>
@@ -343,29 +338,19 @@ export function KioskBoard({ qrSvg, qrUrl }: Props) {
               {main}
             </p>
             <div className={styles.legend} data-legend="1">
+              {/* 지금 칠하는 쪽 — 정오 · 자정에 저절로 바뀐다 */}
+              <span data-half="1">{room ? (half === 0 ? '오전' : '오후') : ''}</span>
               <span className={styles.legendMark} />
               예약된 시간
             </div>
           </div>
 
           <div className={`${styles.body}${stale ? ` ${styles.isStale}` : ''}`}>
-            <ClockFace from={half} busy={busy} nowMin={room ? nowMin : null} pickedId={picked} onPick={setPicked} />
-            <p className={styles.half} data-half="1">
-              {room ? (half === 0 ? '오전' : '오후') : ''}
-            </p>
-
-            {showLater ? (
-              <div className={`${styles.later}${offline ? ` ${styles.laterTight}` : ''}`} data-later="1">
-                <h2 className={styles.laterTitle}>오후 예약</h2>
-                {later.length === 0 ? <p className={styles.laterNote}>오후 예약 없음</p> : null}
-                {later.slice(0, LATER_MAX).map((b) => (
-                  <p key={`${b.startTime}-${b.endTime}`} className={styles.laterRow} data-later-row="1">
-                    {b.startTime} ~ {b.endTime}
-                  </p>
-                ))}
-                {later.length > LATER_MAX ? <p className={styles.laterNote}>외 {later.length - LATER_MAX}건</p> : null}
-              </div>
+            {/* ★ 자정을 넘겨 새 날 자료를 기다리는 동안에는 두지 않는다 — 「오늘 예약이 없습니다」가 거짓일 수 있다 */}
+            {room && !dayOver ? (
+              <TodayCard title={dayLabel} busy={busy} nowMin={nowMin} max={offline ? CARD_ROWS_OFFLINE : CARD_ROWS} />
             ) : null}
+            <ClockFace from={half} busy={busy} nowMin={room ? nowMin : null} pickedId={picked} onPick={setPicked} />
 
             <div className={styles.qr}>
               {/* QR 은 서버가 만든 SVG 원문이다 — 우리가 만든 문자열이고 사용자 입력이 아니다 */}
@@ -383,6 +368,56 @@ export function KioskBoard({ qrSvg, qrUrl }: Props) {
           </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+/** 오늘 예약 카드 — 한 건 한 줄, 시간 순서. ★ 보이는 것은 시각과 상태뿐이다(머리말). */
+function TodayCard({
+  title,
+  busy,
+  nowMin,
+  max,
+}: {
+  title: string;
+  /** 시간 순서로 온다 */
+  busy: readonly Busy[];
+  nowMin: number;
+  /** 들어가는 줄 수 */
+  max: number;
+}) {
+  const past = busy.filter((b) => endMin(b.endTime) <= nowMin);
+  /* 다 들어가지 않으면 지난 예약을 한 줄로 접고, 그래도 넘치면 마지막 줄을 「외 n건」으로 쓴다 */
+  const folded = busy.length > max && past.length > 0;
+  const rows = folded ? busy.filter((b) => !past.includes(b)) : busy;
+  const room = max - (folded ? 1 : 0);
+  const shown = rows.length > room ? rows.slice(0, room - 1) : rows;
+
+  return (
+    <div className={styles.cardSlot}>
+      <section className={styles.card} data-today="1">
+        <h2 className={styles.cardTitle}>{title}</h2>
+        {busy.length === 0 ? <p className={styles.cardEmpty}>오늘 예약이 없습니다</p> : null}
+        {folded ? <p className={`${styles.cardRow} ${styles.cardPast}`}>지난 예약 {past.length}건</p> : null}
+        {shown.map((b) => {
+          const isPast = past.includes(b);
+          const isNow = !isPast && toMin(b.startTime) <= nowMin;
+          return (
+            <p
+              key={`${b.startTime}-${b.endTime}`}
+              className={`${styles.cardRow}${isPast ? ` ${styles.cardPast}` : ''}${isNow ? ` ${styles.cardNow}` : ''}`}
+            >
+              <span>
+                {b.startTime}~{b.endTime}
+              </span>
+              <span>{isPast ? '지난 예약' : isNow ? '사용 중' : '예정'}</span>
+            </p>
+          );
+        })}
+        {shown.length < rows.length ? (
+          <p className={`${styles.cardRow} ${styles.cardMore}`}>외 {rows.length - shown.length}건</p>
+        ) : null}
+      </section>
     </div>
   );
 }
