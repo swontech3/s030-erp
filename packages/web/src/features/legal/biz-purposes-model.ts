@@ -79,7 +79,7 @@ export const saveBizPurpose = (id: string, patch: { text?: string; active?: bool
 
 export type { BizRecommendCandidate, BizRecommendDetail };
 
-/** 업종 후보 — 사업 설명으로 찾는다(최대 20, 넘으면 `truncated`). `aiEnabled` 면 [AI 추천] 버튼을 보인다. */
+/** 업종 후보 — 사업 설명으로 찾는다(최대 20, 넘으면 `truncated`). */
 export function loadBizRecommend(q: string): Promise<BizRecommendPage> {
   return call(`/api/legal/biz-purposes/recommend?${new URLSearchParams({ q: q.trim() })}`);
 }
@@ -93,7 +93,7 @@ export const loadBizRecommendDetail = (bizCode: string) =>
 export type { AiPickItem, BizRecommendAiResult };
 
 /**
- * [AI 추천](2026-10-27) — 일반 추천은 늘 같이 온다. AI 가 안 되면 `ai.ok = false` 와 안내 글.
+ * [AI 추천](2026-10-27) — AI 가 고르면 그 후보와 이유, 안 되면 `ai.ok = false` · 안내 글과 일반 추천.
  * ★ 쓰기는 없지만 본문(설명)을 실어 보내므로 POST 다.
  */
 export const loadBizRecommendAi = (q: string) =>

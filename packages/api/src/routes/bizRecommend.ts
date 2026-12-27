@@ -5,10 +5,10 @@
  *   `GET /legal/biz-purposes/recommend/:bizCode`    고른 업종 — 업태 · 종목 · KSIC · 「검토됨」 인허가와 근거 조문 ·
  *                                                   사업목적 문구(카탈로그 문구 → 없으면 종목 이름)
  *
- *   `POST /legal/biz-purposes/recommend/ai`         { q } — 위 후보 + AI 가 후보 안에서 고른 업종 · 이유(2026-10-27).
+ *   `POST /legal/biz-purposes/recommend/ai`         { q } — AI 가 고른 업종 · 이유와 그 후보(2026-10-27 · 두 번 부르기 2026-12-27).
  *                                                   문구는 서버 문구. AI 가 안 되면 일반 추천 그대로 + 안내(`legal/bizRecommendAi.ts`)
- *   ★ 공통 코드 `AI_SETTING` 의 `ENABLED` 가 `Y` 가 아니면(2026-10-27 — 이번 이행은 `N`) 첫 주소의 `aiEnabled` 가
- *     false 라 화면이 [AI 추천] 버튼을 그리지 않고, AI 주소는 불려도 AI 를 부르지 않고 일반 추천만 준다(키가 있어도)
+ *   ★ 공통 코드 `AI_SETTING` 의 `ENABLED` 가 `Y` 가 아니면 AI 주소는 불려도 AI 를 부르지 않고 일반 추천 + 안내만 준다(키가 있어도).
+ *     화면의 [AI 추천] 단추는 늘 보인다(2026-12-27)
  *
  * ★ 누가 — 로그인한 모든 사용자(운영사 · 회사). 고르기 팝업을 둘 다 연다(`GET /legal/biz-purposes` 와 같다).
  * ★ 쓰기는 없다. 바꿔 부르는 말은 코드 관리, 카탈로그는 030 화면에서 고친다(한 업무는 한 화면).
@@ -27,6 +27,8 @@ import {
 import {
   AI_SETTING_CATEGORY,
   AI_SETTING_USE_TP,
+  BIZ_COMMON_WORD_CATEGORY,
+  BIZ_COMMON_WORD_USE_TP,
   aiEnabledOf,
   parseAiSettings,
   type AiCandidate,
@@ -38,7 +40,7 @@ import { requireSession } from '../session/hook.ts';
 import { scopeOfSession, withCompanyScope, type ScopedClient } from '../db/withCompanyScope.ts';
 import { loadBizAliases, loadBizDict, loadBizEntry, loadCatalogTexts, loadReviewedLicenses } from '../db/bizRecommend.ts';
 import { listCodes } from '../db/lookups.ts';
-import { aiServerPick, runAiPick, type AiPrep } from '../legal/bizRecommendAi.ts';
+import { aiServerAsk, runAiPick, type AiPrep } from '../legal/bizRecommendAi.ts';
 
 /** 후보 찾기 — 사전 · 바꿔 부르는 말을 읽어 shared 규칙으로 고른다. */
 export async function recommendBizOp(
@@ -63,30 +65,40 @@ export async function bizDetailOp(client: ScopedClient, bizCode: string): Promis
 const loadAiSettingRows = (client: ScopedClient) =>
   listCodes(client, [{ category: AI_SETTING_CATEGORY, useTp: AI_SETTING_USE_TP }]);
 
-/** 일반 추천 + [AI 추천] 버튼을 보일지(`ENABLED` 가 `Y`, 2026-10-27). */
+/** 일반 추천 + AI 추천이 켜져 있는지(`ENABLED` 가 `Y`, 2026-10-27). */
 export async function recommendPageOp(client: ScopedClient, q: string): Promise<BizRecommendPage> {
   const page = await recommendBizOp(client, q);
   return { ...page, aiEnabled: aiEnabledOf(await loadAiSettingRows(client)) };
 }
 
-/** AI 추천에 앞서 읽는 것 — 일반 추천 · 후보마다 서버 문구 · 설정(공통 코드 `AI_SETTING`). 쓰기는 없다. */
+/** AI 추천에 앞서 읽는 것 — 일반 추천 · 설정 · 후보 찾기 자료(사전 · 바꿔 부르는 말 · 흔한 말). 쓰기는 없다. */
 export async function prepareAiOp(client: ScopedClient, q: string): Promise<AiPrep> {
-  const page = await recommendBizOp(client, q);
-  const rows = await loadAiSettingRows(client);
-  // ★ 꺼져 있으면 후보 문구 · 설정을 읽지 않는다 — 일반 추천만
-  if (!aiEnabledOf(rows)) return { ...page, enabled: false, candidates: [], settings: null };
-  const candidates: AiCandidate[] = [];
-  for (const c of page.items) {
-    const catalog = await loadCatalogTexts(client, c.bizCode);
-    candidates.push({
-      bizCode: c.bizCode,
-      bizType: c.bizType,
-      itemName: c.itemName,
-      ksic: c.ksic,
-      purpose: purposeTextFor(c.bizCode, c.itemName, catalog),
-    });
+  const dict = await loadBizDict(client);
+  const aliases = await loadBizAliases(client);
+  const rows = await listCodes(client, [
+    { category: AI_SETTING_CATEGORY, useTp: AI_SETTING_USE_TP },
+    { category: BIZ_COMMON_WORD_CATEGORY, useTp: BIZ_COMMON_WORD_USE_TP },
+  ]);
+  const settingRows = rows.filter((r) => r.category === AI_SETTING_CATEGORY);
+  const enabled = aiEnabledOf(settingRows);
+  return {
+    ...rankBizCandidates(q, dict, aliases),
+    enabled,
+    settings: enabled ? parseAiSettings(settingRows) : null,
+    dict,
+    aliases,
+    commonWords: rows.filter((r) => r.category === BIZ_COMMON_WORD_CATEGORY).map((r) => r.name.trim()).filter((w) => w !== ''),
+  };
+}
+
+/** AI 에게 보낼 후보 — 업종마다 서버 문구(카탈로그 → 없으면 종목). */
+export async function aiPurposesOp(client: ScopedClient, items: readonly BizRecommendCandidate[]): Promise<AiCandidate[]> {
+  const out: AiCandidate[] = [];
+  for (const { bizCode, bizType, itemName, ksic } of items) {
+    const catalog = await loadCatalogTexts(client, bizCode);
+    out.push({ bizCode, bizType, itemName, ksic, purpose: purposeTextFor(bizCode, itemName, catalog) });
   }
-  return { ...page, enabled: true, candidates, settings: parseAiSettings(rows) };
+  return out;
 }
 
 /** 바꿔 끼울 수 있는 바깥 — 시험이 DB 없이 본다. */
@@ -103,12 +115,15 @@ const run = <T>(session: ErpSession, fn: (client: ScopedClient) => Promise<T>) =
 const defaultDeps: BizRecommendDeps = {
   recommend: (session, q) => run(session, (client) => recommendPageOp(client, q)),
   detail: (session, bizCode) => run(session, (client) => bizDetailOp(client, bizCode)),
-  // ★ 읽기를 먼저 끝내고(트랜잭션 닫힘) 그 뒤에 AI 를 부른다
-  ai: async (session, q, log) =>
+  // ★ 읽을 때만 트랜잭션을 연다 — AI 를 부르는 동안은 닫혀 있다
+  ai: (session, q, log) =>
     runAiPick(
-      await run(session, (client) => prepareAiOp(client, q)),
       q,
-      env.aiServerUrl && env.aiKeyLegal ? aiServerPick(env.aiKeyLegal, session.s020OrgId) : null,
+      {
+        load: () => run(session, (client) => prepareAiOp(client, q)),
+        purposes: (items) => run(session, (client) => aiPurposesOp(client, items)),
+        ask: env.aiServerUrl && env.aiKeyLegal ? aiServerAsk(env.aiKeyLegal, session.s020OrgId) : null,
+      },
       log,
     ),
 };

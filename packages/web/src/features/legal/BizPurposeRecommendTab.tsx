@@ -1,7 +1,7 @@
 'use client';
 
 /**
- * 「사업목적 고르기」 팝업의 「추천」 탭(AI 없음, 2026-10-22).
+ * 「사업목적 고르기」 팝업의 「추천」 탭(2026-10-22 · AI 추천 2026-10-27).
  *
  * 흐름: 사업 설명 → 업종 후보(업종 사전 047, 최대 20) → 고른 업종의 업태 · 종목 · KSIC ·
  *       「검토됨」 인허가(049)와 근거 조문(048, 번호 · 제목 · 항 · 호만) → 사업목적 문구(카탈로그 문구, 없으면 종목 이름) → 고르기.
@@ -15,7 +15,8 @@
  *   (2026-11-25 일관성 — 표 · 단추는 공통 Table · Button)
  * ★ [AI 추천](2026-10-27) — 누를 때만 부른다. AI 가 후보 안에서 고른 업종만 그 순서로 보이고 줄마다 「AI 이유」.
  *   고른 뒤 상세 · 인허가(「검토됨」만) · 문구(서버 문구)는 일반 추천과 같다. AI 가 안 되면 일반 추천 그대로 + 안내.
- *   버튼은 일반 추천 응답의 `aiEnabled` 가 true 일 때만 보인다(공통 코드 `AI_SETTING` 의 `ENABLED` = Y, 2026-10-27 — 이번 이행은 끔).
+ *   단추는 처음부터 보이고, 한 번 누르면 바로 AI 추천까지 간다(2026-12-27 — [검색]을 먼저 누르지 않아도 된다).
+ *   꺼져 있으면(공통 코드 `AI_SETTING` 의 `ENABLED` 가 Y 가 아님) 서버가 일반 추천 + 안내를 준다.
  */
 import { useRef, useState } from 'react';
 import type { BizMatchKind } from '@swonbiz/shared/domain/biz-purpose-recommend';
@@ -86,8 +87,6 @@ export function BizPurposeRecommendTab({ have, checked, onToggle }: Props) {
   const [query, setQuery] = useState('');
   const [cands, setCands] = useState<Candidates>({ state: 'idle' });
   const [detail, setDetail] = useState<Detail>({ state: 'none' });
-  /** [AI 추천] 버튼을 보일지 — 일반 추천 응답의 `aiEnabled`(공통 코드 `AI_SETTING` 의 `ENABLED` 가 `Y`). 처음엔 숨긴다 */
-  const [aiEnabled, setAiEnabled] = useState(false);
   /** 늦게 온 응답이 새 결과를 덮지 않게 — 마지막 요청만 그린다. */
   const seq = useRef(0);
   const detailSeq = useRef(0);
@@ -112,10 +111,8 @@ export function BizPurposeRecommendTab({ have, checked, onToggle }: Props) {
         return;
       }
       const page = await loadBizRecommend(q);
-      if (mine === seq.current) {
+      if (mine === seq.current)
         setCands({ state: 'ok', items: page.items, truncated: page.truncated, reasons: null, aiNotice: null });
-        setAiEnabled(page.aiEnabled);
-      }
     } catch (err) {
       if (mine === seq.current)
         setCands({
@@ -170,17 +167,15 @@ export function BizPurposeRecommendTab({ have, checked, onToggle }: Props) {
         <Button type="submit" variant="ghost" size="sm" disabled={query.trim() === ''}>
           검색
         </Button>
-        {aiEnabled ? (
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            disabled={query.trim() === '' || cands.state === 'loading'}
-            onClick={() => void search(query, true)}
-          >
-            AI 추천
-          </Button>
-        ) : null}
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          disabled={query.trim() === '' || cands.state === 'loading'}
+          onClick={() => void search(query, true)}
+        >
+          AI 추천
+        </Button>
       </form>
 
       <div className={base.list}>
@@ -204,7 +199,7 @@ export function BizPurposeRecommendTab({ have, checked, onToggle }: Props) {
                 {cands.aiNotice}
               </p>
             ) : reasons ? (
-              <p className={base.note}>AI 가 업종 후보 안에서 고른 것입니다 — 전체 후보는 [검색]으로 봅니다.</p>
+              <p className={base.note}>AI 가 업종 후보 안에서 고른 것입니다 — 일반 추천은 [검색]으로 봅니다.</p>
             ) : null}
             <Table cols={reasons ? CAND_COLS_AI : CAND_COLS}>
               <TableHead sticky className={styles.pickGrid}>
