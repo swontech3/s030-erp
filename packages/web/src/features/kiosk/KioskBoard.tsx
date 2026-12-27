@@ -13,7 +13,7 @@
  *   같은 날 시계판을 미색 · 엷은 아쿠아 테로 바꾸고 문구는 왼쪽 위, 「오전」/「오후」는 시계 아래로 옮겼다.
  * ★★ 2026-12-27 — 왼쪽(큰 글자 아래)에 「오늘 예약」 카드를 두고 오른쪽 「오후 예약」 목록을 뺐다.
  *   「오전」/「오후」는 범례 맨 앞으로, 날짜는 카드 제목으로 옮겼다(머리에는 시분초만).
- *   왼쪽 위는 「회의실 현황」으로 고정한다 — 회의실 이름은 화면에 두지 않는다(대표 결정).
+ *   왼쪽 위는 「회의실 예약현황」으로 고정한다 — 회의실 이름은 화면에 두지 않는다(대표 결정).
  *
  * =============================================================================
  * ★★★ 보여 주는 것은 **시각과 「예약됨」뿐이다**
@@ -326,7 +326,7 @@ export function KioskBoard({ qrSvg, qrUrl }: Props) {
               {/* eslint-disable-next-line @next/next/no-img-element -- 고정 크기 로고 하나. next/image 의 최적화가 필요 없다 */}
               <img className={styles.logo} src="/brand/swonbiz-logo.png" alt="" />
               <div className={styles.room} data-room="1">
-                회의실 현황
+                회의실 예약현황
               </div>
             </div>
             <span className={styles.clock} data-clock="1">
