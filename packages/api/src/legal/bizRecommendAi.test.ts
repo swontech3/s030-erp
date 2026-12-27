@@ -126,7 +126,7 @@ describe('runAiPick', () => {
 
   it('★ 꺼짐 · 설정 없음 · 키 없음이면 부르지 않고 일반 추천만', async () => {
     const ai = fakeAi({ terms: { terms: [] } });
-    expect((await go({ ...PREP, enabled: false, settings: null }, ai)).r).toEqual({ ...general, ai: { ok: false, message: AI_FAIL_MESSAGE.disabled } });
+    expect((await go({ ...PREP, enabled: false, settings: null }, ai)).r).toEqual({ ...general, ai: { ok: false, message: 'AI 사용이 막혀 있으니, 추천을 푸시고 사용하세요' } });
     expect((await go({ ...PREP, settings: null }, ai)).r).toEqual({ ...general, ai: { ok: false, message: AI_FAIL_MESSAGE.noSettings } });
     expect(ai.calls).toEqual([]);
     const none = await go(PREP, null);

@@ -96,7 +96,7 @@ export function aiEnabledOf(rows: readonly { code: string; name: string }[]): bo
 
 /** 실패 안내 — 화면은 일반 추천을 그대로 두고 이 글을 띄운다. */
 export const AI_FAIL_MESSAGE = {
-  disabled: 'AI 추천을 쓰지 않습니다 — 일반 추천만 보입니다',
+  disabled: 'AI 사용이 막혀 있으니, 추천을 푸시고 사용하세요',
   /** 후보가 없거나, AI 가 후보에 맞는 업종이 없다고 답했다 */
   notFound: '맞는 업종을 찾지 못했습니다',
   noSettings: 'AI 설정(공통 코드 AI_SETTING)이 없어 AI 추천을 하지 못했습니다 — 일반 추천만 보입니다',
