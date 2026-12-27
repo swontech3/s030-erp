@@ -1697,7 +1697,8 @@ function PersonsSection({
                   <label
                     key={key}
                     className={styles.checkItem}
-                    style={roleBlocked(key) ? { opacity: 0.45, cursor: 'not-allowed' } : undefined}
+                    // 체크된 채 잠긴 칸(이사 1명의 대표이사)은 흐리게 하지 않는다 — 흐리면 체크가 안 보여 빈 칸 같다
+                    style={roleBlocked(key) ? { opacity: roleChecked(key) ? 1 : 0.45, cursor: 'not-allowed' } : undefined}
                   >
                     <input
                       type="checkbox"
