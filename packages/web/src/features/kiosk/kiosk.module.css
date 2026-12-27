@@ -52,6 +52,9 @@
   flex-direction: column;
   gap: 20px;
   padding: 28px 32px;
+  /* 시계 · 범례는 왼쪽 카드와 오른쪽 QR 사이의 가운데에 둔다 — 두 폭이 그 자리를 정한다 */
+  --k-card: 320px;
+  --k-qr: 136px;
   background: var(--surface);
 }
 
@@ -157,7 +160,7 @@
 /* 범례 「오전 ■ 예약된 시간」 — 시계 바로 위 가운데. ★ 띄워 놓는다 — 줄을 따로 차지하면 시계 지름이 줄어든다 */
 .legend {
   position: absolute;
-  left: 50%;
+  left: calc((100% + var(--k-card) - var(--k-qr)) / 2);
   bottom: 0;
   transform: translateX(-50%);
   display: flex;
@@ -228,7 +231,7 @@
   flex: 1 1 auto;
   min-height: 0;
   /* 시계 아래 빈 자리 — 「오전 / 오후」가 있던 높이. 시계 크기 · 자리를 그대로 둔다 */
-  margin-bottom: 44px;
+  margin: 0 var(--k-qr) 44px var(--k-card);
   display: flex;
   justify-content: center;
 }
@@ -402,7 +405,7 @@
   top: 8px;
   left: 0;
   z-index: 1;
-  width: 320px;
+  width: var(--k-card);
   padding: 20px 16px;
   border: 1px solid color-mix(in srgb, var(--color-secondary) 60%, var(--surface));
   border-radius: var(--radius-lg);
@@ -471,8 +474,8 @@
 }
 
 .qrCode {
-  width: 136px;
-  height: 136px;
+  width: var(--k-qr);
+  height: var(--k-qr);
   padding: 8px;
   border-radius: var(--radius-md);
   background: #fff;
