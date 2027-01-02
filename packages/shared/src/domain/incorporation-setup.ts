@@ -156,6 +156,13 @@ export function incorpRrnBlock(rrn: string | null | undefined, adultAge: number,
   return age < adultAge ? 'minor' : null;
 }
 
+/** 생년월일(`YYYY-MM-DD`)로 본 미성년자 — 오늘 만 `adultAge` 세가 되면 통과. 비었으면 보지 않는다. */
+export function incorpBirthBlock(birthDate: string | null | undefined, adultAge: number, today: string = koreaDay()): boolean {
+  if (!birthDate) return false;
+  const age = Number(today.slice(0, 4)) - Number(birthDate.slice(0, 4)) - (today.slice(5) < birthDate.slice(5) ? 1 : 0);
+  return age < adultAge;
+}
+
 export interface IncorpRoles {
   isFounder: boolean;
   isDirector: boolean;
@@ -178,28 +185,26 @@ export function settleRepresentatives<T extends IncorpRoles & { id: string }>(pe
 }
 
 /**
- * 사람 한 명의 저장 제한 — 발기인이 아닌 임원 · 인원 · 외국인 · 미성년자 · 동의 없는 주민번호 · 주소.
- * @param otherFounders 이 사람을 뺀 발기인(사원) 수. @param rrn 새로 적은 번호, 없으면 저장된 마스킹 값.
+ * 사람 한 명의 저장 제한 — 발기인이 아닌 임원 · 인원 · 발기인 생년월일(필수) · 미성년자 · 동의 없는 생년월일 · 주소.
+ * @param otherFounders 이 사람을 뺀 발기인(사원) 수.
  */
 export function checkIncorpPersonLimits(
-  p: IncorpRoles & { hasAddress: boolean; hasNewRrn: boolean; rrn: string | null | undefined },
+  p: IncorpRoles & { hasAddress: boolean; birthDate: string | null },
   ctx: { setup: Pick<IncorpSetup, 'texts' | 'founderMax' | 'adultAge'>; entity: IncorpEntityType; otherFounders: number; consented: boolean; today?: string },
   at: (key: string) => string = (k) => k,
 ): CorpChangeFieldError[] {
   const { setup, entity } = ctx;
   const errors: CorpChangeFieldError[] = [];
   const founder = entity === INCORP_LTD_ENTITY_TYPE ? '사원' : '발기인';
-  if (!ctx.consented && (p.hasAddress || p.hasNewRrn)) errors.push({ field: at('consent'), message: setup.texts.CONSENT });
+  if (!ctx.consented && (p.hasAddress || p.birthDate || p.isFounder)) errors.push({ field: at('consent'), message: setup.texts.CONSENT });
   if (!p.isFounder && (p.isDirector || p.isAuditor || p.isRepresentative)) {
     errors.push({ field: at('roles'), message: `${founder}만 이사 · 감사 · 대표이사가 될 수 있습니다` });
   }
-  if (p.isFounder) {
-    if (ctx.otherFounders >= setup.founderMax) {
-      errors.push({ field: at('isFounder'), message: entity === INCORP_LTD_ENTITY_TYPE ? setup.texts.ERR_THIRD_A : setup.texts.NOTE_FOUNDER });
-    }
-    const block = incorpRrnBlock(p.rrn, setup.adultAge, ctx.today);
-    if (block) errors.push({ field: at('rrn'), message: block === 'foreign' ? setup.texts.ERR_FOREIGN : setup.texts.ERR_MINOR });
+  if (p.isFounder && ctx.otherFounders >= setup.founderMax) {
+    errors.push({ field: at('isFounder'), message: entity === INCORP_LTD_ENTITY_TYPE ? setup.texts.ERR_THIRD_A : setup.texts.NOTE_FOUNDER });
   }
+  if (p.isFounder && !p.birthDate) errors.push({ field: at('birthDate'), message: `${founder} 생년월일을 입력하세요` });
+  if (p.isFounder && incorpBirthBlock(p.birthDate, setup.adultAge, ctx.today)) errors.push({ field: at('birthDate'), message: setup.texts.ERR_MINOR });
   return errors;
 }
 

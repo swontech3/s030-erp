@@ -22,7 +22,6 @@ import {
   registrationDeadline,
   validateCorpChange,
   validateOfficer,
-  validateRrn,
   type CorpChangeContent,
   type CorpChangeOfficerInput,
 } from './corp-change.ts';
@@ -331,26 +330,9 @@ describe('검증 — 서류작성완료(P→E)', () => {
       ]);
       expect(fields(validateOfficer({ ...okOfficer, effectiveDate: '2026-13-01' }, 2))).toEqual(['officers.2.effectiveDate']);
     });
-    it('주민번호는 넘어왔을 때만 본다', () => {
-      expect(validateOfficer({ ...okOfficer, rrn: '901231-1234567' }, 0)).toEqual([]);
-      expect(fields(validateOfficer({ ...okOfficer, rrn: '9012311' }, 0))).toEqual(['officers.0.rrn']);
-    });
     it('임원을 쓰지 않는 구분은 딸려 온 임원을 보지 않는다', () => {
       expect(validateCorpChange({ ...VALID.NAME!, officers: [{ name: '' }] })).toEqual([]);
     });
-  });
-});
-
-describe('주민번호 — 입력할 때', () => {
-  it('숫자 13자리 · 앞 6자리 뒤 하이픈 허용 · 비면 통과', () => {
-    for (const ok of ['9012311234567', '901231-1234567', ' 901231-1234567 ', '', null, undefined]) {
-      expect(validateRrn(ok)).toBeNull();
-    }
-  });
-  it('모양이 틀리면 거절', () => {
-    for (const bad of ['901231-123456', '90123-11234567', '901231--1234567', '9012311234567-', '90123112345678', '901231-123456a', 9012311234567]) {
-      expect(validateRrn(bad)).toEqual({ field: 'rrn', message: '주민등록번호는 숫자 13자리로 입력하세요' });
-    }
   });
 });
 

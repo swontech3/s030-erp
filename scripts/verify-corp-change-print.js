@@ -28,8 +28,6 @@ import { completedIncorpNamePosition } from '../packages/api/src/db/incorporatio
 const ORG_A = 990001;
 const ORG_B = 990002;
 const PREFIX = 'v-ccp-';
-const RRN_RESIGN = '9001011234567';
-const RRN_APPOINT = '8505052345678';
 
 const results = [];
 const check = (id, what, cond, note = '') =>
@@ -55,7 +53,7 @@ async function main() {
     await c.query('BEGIN');
     try {
       const companyA = `${PREFIX}company-a`;
-      const OP = session('operator', 1);
+      const OP = session('operator', ORG_A); // 운영사도 자기 회사 건만 고친다(2027-01-02)
       const TA = session('tenant', ORG_A, companyA, 7101);
       const TB = session('tenant', ORG_B, null, 7201);
       const as = (s) => applyCompanyScope(c, scopeOfSession(s));
@@ -85,8 +83,8 @@ async function main() {
         changeType: 'OFFICER',
         payload: { resolutionDate: '2026-10-01' },
         officers: [
-          { name: '김사임', changeKind: 'RESIGN', position: '사내이사', effectiveDate: '2026-10-01', rrn: RRN_RESIGN },
-          { name: '이취임', changeKind: 'APPOINT', position: '감사', effectiveDate: '2026-10-02', rrn: RRN_APPOINT },
+          { name: '김사임', changeKind: 'RESIGN', position: '사내이사', effectiveDate: '2026-10-01' },
+          { name: '이취임', changeKind: 'APPOINT', position: '감사', effectiveDate: '2026-10-02' },
         ],
       }, TA);
       const made = await createCorpChange(c, TA, parsed.value);
@@ -118,19 +116,22 @@ async function main() {
       const resign = docOf(r, '사임서');
       const appoint = docOf(r, '취임승낙서');
       const reelect = docOf(r, '사내이사 중임승낙서');
-      check('P5', '★★ 주민번호 — 저장된 암호문을 출력 순간에 복호화해 그 임원 장에만(전체 13자리 · 하이픈)',
-        resign?.sheets.length === 1 && resign.sheets[0].officerName === '김사임' && resign.sheets[0].values.officerRrn === '900101-1234567' &&
-          appoint?.sheets.length === 1 && appoint.sheets[0].officerName === '이취임' && appoint.sheets[0].values.officerRrn === '850505-2345678',
-        { resign: resign?.sheets.map((s) => s.officerName), appoint: appoint?.sheets.map((s) => s.officerName) });
+      const slotOf = (d) => d?.sheets[0]?.values.officerRrn;
+      const slots = r.ok ? r.value.rrnSlots : [];
+      check('P5', '★★ 주민번호 — 서버는 그 임원 장에 자리 표시만 보낸다(번호는 출력 창에서 채운다)',
+        resign?.sheets.length === 1 && resign.sheets[0].officerName === '김사임' && appoint?.sheets.length === 1 && appoint.sheets[0].officerName === '이취임' &&
+          /^⟦rrn\d+⟧$/.test(slotOf(resign)) && /^⟦rrn\d+⟧$/.test(slotOf(appoint)) &&
+          slots.some((p) => p.slot === slotOf(resign) && p.name === '김사임') && slots.some((p) => p.slot === slotOf(appoint) && p.name === '이취임'),
+        { resign: slotOf(resign), appoint: slotOf(appoint), slots });
       check('P6', '임원마다 서류 — 그 구분의 임원이 없으면 0장(중임승낙서)', reelect !== undefined && reelect.sheets.length === 0);
-      check('P7', '★ 사임서 장에 취임 임원의 주민번호가 섞이지 않는다',
-        !JSON.stringify(resign?.sheets ?? []).includes('850505') && !JSON.stringify(appoint?.sheets ?? []).includes('900101'));
+      check('P7', '★ 사임서 장에 취임 임원의 자리 표시가 섞이지 않는다',
+        !JSON.stringify(resign?.sheets ?? []).includes(slotOf(appoint)) && !JSON.stringify(appoint?.sheets ?? []).includes(slotOf(resign)));
 
       // ── 남의 건 · 운영사 ───────────────────────────────────────────────
       const byB = await print(TB, id);
       check('R1', '★★ 회사 B 는 A 의 건을 출력할 수 없다(404 — 없는 건과 같다)', !byB.ok && byB.status === 404);
       const byOp = await print(OP, id);
-      check('R2', '운영사는 출력한다 — 같은 값', byOp.ok && docOf(byOp, '사임서')?.sheets[0]?.values.officerRrn === '900101-1234567');
+      check('R2', '운영사는 출력한다 — 같은 값', byOp.ok && docOf(byOp, '사임서')?.sheets[0]?.values.officerRrn === slotOf(resign));
 
       // ── 스냅샷 기준 — 작성완료 뒤 회사 정보가 바뀌어도 그때 값 ───────────────
       await as(OP);

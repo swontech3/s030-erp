@@ -453,14 +453,13 @@ interface OfficerRow {
   address: string | null;
   address_detail: string | null;
   resign_reason: string | null;
-  rrn_masked: string | null;
   sort_order: number;
 }
 
-/** ★ 암호문 칸(`rrn_cipher`)은 **고르지 않는다** — 응답에 실릴 길을 처음부터 막는다. */
+/** ★ 주민번호 칸(`rrn_*`)은 **읽지도 쓰지도 않는다**(결정 2027-01-02). */
 const OFFICER_COLUMNS = `id, name, change_kind, position,
        to_char(effective_date, 'YYYY-MM-DD') AS effective_date,
-       zip_code, address, address_detail, resign_reason, rrn_masked, sort_order`;
+       zip_code, address, address_detail, resign_reason, sort_order`;
 
 const toOfficerView = (r: OfficerRow): CorpChangeOfficerView => ({
   id: r.id,
@@ -472,7 +471,6 @@ const toOfficerView = (r: OfficerRow): CorpChangeOfficerView => ({
   address: r.address,
   addressDetail: r.address_detail,
   resignReason: r.resign_reason,
-  rrnMasked: r.rrn_masked,
   sortOrder: r.sort_order,
 });
 
@@ -488,39 +486,27 @@ export async function listOfficers(client: ScopedClient, corpChangeId: string): 
   return rows.map(toOfficerView);
 }
 
-/** 주민번호 저장 값 — 암호화는 부르는 쪽(`lib/crypto.ts`)이 한다. 이 파일은 평문을 모른다. */
-export interface RrnStored {
-  /** `encrypt()` 의 `v1.<iv>.<tag>.<암호문>` 덩어리 전체. */
-  cipher: string;
-  /** 앞 7자리 + `******`. */
-  masked: string;
-}
-
 /**
  * 임원 추가 — 단체 ID 는 부모 건의 것을 쓴다(복합 FK 가 다르면 거절한다, 037).
- *
- * ★★ `rrn_iv` 는 **늘 NULL** 이다. 레거시는 IV 와 암호문을 두 칸에 나눠 담았지만, ERP 암호화
- *    (`lib/crypto.ts`)는 IV · 인증 태그 · 암호문을 한 덩어리(`v1.…`)로 만들어 `rrn_cipher` 에
- *    통째로 넣는다(결정 2026-10-10). 칸은 레거시 자료 · 되돌리기를 위해 남겨 둔다.
  */
 export async function insertOfficer(
   client: ScopedClient,
-  args: { id: string; corpChangeId: string; orgId: number; input: OfficerInput; rrn: RrnStored | null },
+  args: { id: string; corpChangeId: string; orgId: number; input: OfficerInput },
 ): Promise<CorpChangeOfficerView> {
   const o = args.input;
   const { rows } = await q<OfficerRow>(
     client,
     `INSERT INTO public.tb_s080_corp_change_officers
        (id, corp_change_id, org_id, name, change_kind, position, effective_date,
-        zip_code, address, address_detail, rrn_cipher, rrn_iv, rrn_masked, resign_reason,
+        zip_code, address, address_detail, resign_reason,
         sort_order, created_at, updated_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7::date, $8, $9, $10, $11, NULL, $12, $13,
+     VALUES ($1, $2, $3, $4, $5, $6, $7::date, $8, $9, $10, $11,
              (SELECT coalesce(max(sort_order), 0) + 1 FROM public.tb_s080_corp_change_officers WHERE corp_change_id = $2),
              now(), now())
      RETURNING ${OFFICER_COLUMNS}`,
     [
       args.id, args.corpChangeId, args.orgId, o.name, o.changeKind, o.position, o.effectiveDate,
-      o.zipCode, o.address, o.addressDetail, args.rrn?.cipher ?? null, args.rrn?.masked ?? null, o.resignReason,
+      o.zipCode, o.address, o.addressDetail, o.resignReason,
     ],
   );
   return toOfficerView(rows[0]!);
@@ -528,27 +514,21 @@ export async function insertOfficer(
 
 /**
  * 임원 수정 — **`corp_change_id` 를 함께 건다**(머리말 ★★). 맞는 줄이 없으면 null.
- * ★ 주민번호는 새로 받았을 때만 바꾼다(`rrn === undefined` 면 그대로).
  */
 export async function updateOfficer(
   client: ScopedClient,
-  args: { id: string; corpChangeId: string; input: OfficerInput; rrn: RrnStored | undefined },
+  args: { id: string; corpChangeId: string; input: OfficerInput },
 ): Promise<CorpChangeOfficerView | null> {
   const o = args.input;
   const params: unknown[] = [
     args.id, args.corpChangeId, o.name, o.changeKind, o.position, o.effectiveDate,
     o.zipCode, o.address, o.addressDetail, o.resignReason,
   ];
-  let rrnSet = '';
-  if (args.rrn) {
-    params.push(args.rrn.cipher, args.rrn.masked);
-    rrnSet = `, rrn_cipher = $11, rrn_iv = NULL, rrn_masked = $12`;
-  }
   const { rows } = await q<OfficerRow>(
     client,
     `UPDATE public.tb_s080_corp_change_officers
         SET name = $3, change_kind = $4, position = $5, effective_date = $6::date,
-            zip_code = $7, address = $8, address_detail = $9, resign_reason = $10, updated_at = now()${rrnSet}
+            zip_code = $7, address = $8, address_detail = $9, resign_reason = $10, updated_at = now()
       WHERE id = $1 AND corp_change_id = $2
       RETURNING ${OFFICER_COLUMNS}`,
     params,
@@ -666,30 +646,6 @@ export async function readSubmitSnapshotRaw(client: ScopedClient, id: string): P
     [id],
   );
   return rows[0]?.submit_snapshot ?? null;
-}
-
-/** 출력용 임원 — 짝 맞추기용 이름 · 구분과 **암호문**. */
-export interface OfficerSecretRow {
-  name: string;
-  changeKind: string;
-  /** `encrypt()` 덩어리. 없으면 null. ★ 복호화는 출력 응답을 만드는 순간에만(`legal/corpChangePrint.ts`). */
-  rrnCipher: string | null;
-}
-
-/**
- * 출력용 임원 — `listOfficers` 와 **같은 순서**다(스냅샷이 그 순서로 만들어졌다).
- * ★ 암호문 칸을 고르는 곳은 여기 하나다 — 출력만 부른다. 화면 응답(`listOfficers`)은 고르지 않는다.
- */
-export async function listOfficerSecrets(client: ScopedClient, corpChangeId: string): Promise<OfficerSecretRow[]> {
-  const { rows } = await q<{ name: string; change_kind: string; rrn_cipher: string | null }>(
-    client,
-    `SELECT name, change_kind, rrn_cipher
-       FROM public.tb_s080_corp_change_officers
-      WHERE corp_change_id = $1
-      ORDER BY sort_order, created_at, id`,
-    [corpChangeId],
-  );
-  return rows.map((r) => ({ name: r.name, changeKind: r.change_kind, rrnCipher: r.rrn_cipher }));
 }
 
 // =============================================================================

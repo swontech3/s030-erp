@@ -12,7 +12,7 @@ import {
   type IncorpPersonView,
 } from './incorporation-detail.ts';
 
-const OP = { role: 'operator' as const, s020OrgId: 1 };
+const OP = { role: 'operator' as const, s020OrgId: 9003 };
 const TENANT = { role: 'tenant' as const, s020OrgId: 9003 };
 
 describe('composeIncorporationName — 순수 상호 + 주식회사 + 위치', () => {
@@ -69,9 +69,9 @@ describe('parseIncorpInfo — 대도시 중과 체크', () => {
 });
 
 describe('parseIncorpPersonBody', () => {
-  it('체크 · 인수수량 · 취임일 · 주민번호', () => {
-    const r = parseIncorpPersonBody({ name: '홍길동', isFounder: true, isRepresentative: true, unitsSubscribed: 10_000, appointmentDate: '2026-11-02', rrn: '900101-1234567' });
-    expect(r.ok && r.value).toMatchObject({ name: '홍길동', isFounder: true, isDirector: false, unitsSubscribed: 10_000, rrn: '9001011234567' });
+  it('체크 · 인수수량 · 취임일', () => {
+    const r = parseIncorpPersonBody({ name: '홍길동', isFounder: true, isRepresentative: true, unitsSubscribed: 10_000, appointmentDate: '2026-11-02' });
+    expect(r.ok && r.value).toMatchObject({ name: '홍길동', isFounder: true, isDirector: false, unitsSubscribed: 10_000 });
   });
   it('틀린 칸을 다 모은다 — 체크가 글자 · 인수수량 음수 · 날짜 아님 · 주민번호 모양', () => {
     const r = parseIncorpPersonBody({ isFounder: 'Y', unitsSubscribed: -3, appointmentDate: '내일', rrn: '123' }, 'persons.0');
@@ -88,10 +88,10 @@ describe('parseIncorpFirstSave', () => {
   it('★ 회사 세션이 남의 단체를 적으면 403 — 설립 말로', () => {
     expect(parseIncorpFirstSave({ orgId: 1, info: {} }, TENANT)).toEqual({ ok: false, status: 403, message: '자기 회사의 법인설립만 다룰 수 있습니다' });
   });
-  it('회사 세션은 단체를 비우면 자기 단체 · 운영사는 단체 필수', () => {
+  it('회사 세션 · 운영사 모두 단체를 비우면 자기 단체', () => {
     const t = parseIncorpFirstSave({ info: {} }, TENANT);
     expect(t.ok && t.value.orgId).toBe(9003);
-    expect(parseIncorpFirstSave({ info: {} }, OP)).toMatchObject({ ok: false, status: 400 });
+    expect(parseIncorpFirstSave({ info: {} }, OP)).toMatchObject({ ok: true, value: { orgId: 9003 } });
   });
   it('설립 정보 · 사람 오류를 한 번에', () => {
     const r = parseIncorpFirstSave({ orgId: 9003, info: { parValue: 'x' }, persons: [{ rrn: '1' }] }, OP);
@@ -108,17 +108,16 @@ describe('parseIncorporationListQuery', () => {
 });
 
 describe('buildIncorporationSnapshot', () => {
-  it('★ 주민번호 · id · 순서는 담지 않는다 · 위치가 비면 앞', () => {
+  it('★ id · 순서는 담지 않는다 · 위치가 비면 앞', () => {
     const person: IncorpPersonView = {
       id: 'p1', name: '홍길동', isFounder: true, isDirector: true, isAuditor: false, isRepresentative: true,
-      unitsSubscribed: 100, appointmentDate: null, zipCode: null, address: null, addressDetail: null, rrnMasked: '900101-1******', sortOrder: 1,
+      unitsSubscribed: 100, appointmentDate: null, birthDate: null, zipCode: null, address: null, addressDetail: null, sortOrder: 1,
     };
     const info = parseIncorpInfo({ nameKo: '한가람' });
     const snap = buildIncorporationSnapshot(info.ok ? info.value : (null as never), [person]);
     expect(snap.composedName).toBe('주식회사 한가람');
     expect(snap.companyTypePosition).toBe('F');
-    expect(JSON.stringify(snap)).not.toContain('900101');
-    expect(Object.keys(snap.persons[0]!)).not.toEqual(expect.arrayContaining(['id', 'rrnMasked', 'sortOrder']));
+    expect(Object.keys(snap.persons[0]!)).not.toEqual(expect.arrayContaining(['id', 'birthDate', 'sortOrder']));
   });
 });
 

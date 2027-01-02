@@ -17,9 +17,10 @@
  *   바꿀 수 있다(2026-12-23, 작성완료에서 되돌린 건 포함). 첫 저장에 보내지 않으면 주식회사.
  */
 import type { ScopeRole } from '../session.ts';
+import { RRN_NOT_ACCEPTED } from './rrn-print.ts';
 import { parseDay } from './day.ts';
-import { validateRrn, type CorpChangeFieldError, type CorpChangeStatus } from './corp-change.ts';
-import { maskRrn, normalizeRrn, parseOrgTarget, type OrgTarget, type Parsed } from './corp-change-detail.ts';
+import { type CorpChangeFieldError, type CorpChangeStatus } from './corp-change.ts';
+import { NEW_FOR_OTHER_ORG, parseNewOrgTarget, type OrgTarget, type Parsed } from './corp-change-detail.ts';
 import type { CodeOption } from './corp-change-list.ts';
 import {
   INCORP_ENTITY_TYPE,
@@ -31,8 +32,6 @@ import {
   type IncorporationInfo,
 } from './incorporation.ts';
 import { isHelpAnswers, type HelpAnswer, type IncorpSetup, type IncorpTypeHelp } from './incorporation-setup.ts';
-
-export { maskRrn };
 
 /** 상호 표기위치 — 공통코드 `NAME_POSITION`/000(F 앞 · B 뒤, 014). */
 export const NAME_POSITION_CATEGORY = 'NAME_POSITION';
@@ -131,8 +130,8 @@ export function parseIncorpOrgTarget(
   rawOrgCode: unknown,
   session: { role: ScopeRole; s020OrgId: number },
 ): Parsed<OrgTarget> {
-  const r = parseOrgTarget(rawOrgId, rawOrgCode, session);
-  return !r.ok && r.status === 403 ? { ...r, message: '자기 회사의 법인설립만 다룰 수 있습니다' } : r;
+  const r = parseNewOrgTarget(rawOrgId, rawOrgCode, session);
+  return !r.ok && r.status === 403 && r.message !== NEW_FOR_OTHER_ORG ? { ...r, message: '자기 회사의 법인설립만 다룰 수 있습니다' } : r;
 }
 
 /** 저장되는 설립 정보 — 정의 칸 + 위치. 빈 칸은 null. */
@@ -227,11 +226,11 @@ export interface IncorpPersonInput {
   unitsSubscribed: number;
   /** `YYYY-MM-DD` 또는 null. */
   appointmentDate: string | null;
+  /** 생년월일 `YYYY-MM-DD` — 발기인의 미성년자를 서버에서 막는다(054). */
+  birthDate: string | null;
   zipCode: string | null;
   address: string | null;
   addressDetail: string | null;
-  /** 주민번호 숫자 13자리. `undefined` = 안 바꾼다(수정) · 없음(새로) — 법인변경 임원과 같다. */
-  rrn: string | undefined;
 }
 
 /** 사람 본문. @param at 오류 자리 앞머리 — 첫 저장의 목록이면 `persons.{i}`. */
@@ -274,15 +273,13 @@ export function parseIncorpPersonBody(raw: unknown, at?: string): Parsed<IncorpP
   if (appointmentDate === undefined || (appointmentDate !== null && parseDay(appointmentDate) === null)) {
     errors.push({ field: fieldOf('appointmentDate'), message: '취임일은 날짜(YYYY-MM-DD)로 입력하세요' });
   }
-
-  let rrn: string | undefined;
-  const rawRrn = textOrNull(raw.rrn);
-  if (rawRrn === undefined) errors.push({ field: fieldOf('rrn'), message: '주민등록번호는 숫자 13자리로 입력하세요' });
-  else if (rawRrn !== null) {
-    const err = validateRrn(rawRrn, fieldOf('rrn'));
-    if (err) errors.push(err);
-    else rrn = normalizeRrn(rawRrn) ?? undefined;
+  const birthDate = textOrNull(raw.birthDate);
+  if (birthDate === undefined || (birthDate !== null && parseDay(birthDate) === null)) {
+    errors.push({ field: fieldOf('birthDate'), message: '생년월일은 날짜(YYYY-MM-DD)로 입력하세요' });
   }
+
+  // ★ 주민번호는 받지 않는다(결정 2027-01-02) — 값이 실려 오면 거절한다. 값은 안내에 싣지 않는다
+  if (raw.rrn !== undefined && raw.rrn !== null && raw.rrn !== '') errors.push({ field: fieldOf('rrn'), message: RRN_NOT_ACCEPTED });
 
   if (errors.length > 0) return badAt(errors);
   return {
@@ -295,10 +292,10 @@ export function parseIncorpPersonBody(raw: unknown, at?: string): Parsed<IncorpP
       isRepresentative,
       unitsSubscribed: units ?? 0,
       appointmentDate: appointmentDate ?? null,
+      birthDate: birthDate ?? null,
       zipCode,
       address,
       addressDetail,
-      rrn,
     },
   };
 }
@@ -392,10 +389,10 @@ export interface IncorpPersonView {
   isRepresentative: boolean;
   unitsSubscribed: number;
   appointmentDate: string | null;
+  birthDate: string | null;
   zipCode: string | null;
   address: string | null;
   addressDetail: string | null;
-  rrnMasked: string | null;
   sortOrder: number;
 }
 
@@ -436,6 +433,8 @@ export interface IncorporationDetailResponse extends IncorporationDraftResponse 
   /** `YYYY-MM-DD`. */
   createdOn: string;
   editable: boolean;
+  /** 운영사가 연 남의 회사 건 — 보기만(`isViewOnlyOrg`). */
+  viewOnly: boolean;
   availableTransitions: CorpChangeStatus[];
   canDelete: boolean;
   statusBeforeCancel: CorpChangeStatus | null;
@@ -481,7 +480,7 @@ export interface IncorporationSnapshot {
   persons: IncorpSnapshotPerson[];
 }
 /** 스냅샷의 사람 — 화면 모양에서 id · 마스킹 주민번호 · 순서를 뺀 것(순서는 배열 순서다). */
-export type IncorpSnapshotPerson = Omit<IncorpPersonView, 'id' | 'rrnMasked' | 'sortOrder'>;
+export type IncorpSnapshotPerson = Omit<IncorpPersonView, 'id' | 'birthDate' | 'sortOrder'>;
 
 /** 작성완료 스냅샷 — 사람은 목록 순서 그대로(주민번호 · 마스킹 없음). */
 export function buildIncorporationSnapshot(
@@ -496,7 +495,7 @@ export function buildIncorporationSnapshot(
     composedName: composeIncorporationName(info.nameKo, position, entity),
     companyTypePosition: position,
     info: { ...info, companyTypePosition: position },
-    persons: persons.map(({ id: _id, rrnMasked: _m, sortOrder: _s, ...rest }) => rest),
+    persons: persons.map(({ id: _id, birthDate: _b, sortOrder: _s, ...rest }) => rest),
   };
 }
 

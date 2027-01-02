@@ -227,6 +227,7 @@ export function NewCorpChangeDialog({ changeTypes, pickOrg, onClose, onStart }: 
 
       {lookup ? (
         <OrgLookupDialog
+          ownOnly
           title="법인변경 회사 선택"
           // ★ 2026-11-27 — 법무 서비스를 지금 구독 중인 회사만(삐용 org-list moduleCode)
           moduleCode={BBIYONG.LEGAL_MODULE_CODE}

@@ -32,6 +32,7 @@ async function build(who: ErpSession): Promise<{ a: FastifyInstance; calls: numb
     req.session = who;
   });
   registerIncorporationRoutes(app, {
+    screens: async () => ['s040100010', 's040100020', 's040200010', 's040200011'],
     run: async () => {
       calls.push(1);
       throw new Error('DB 에 닿으면 안 된다');
@@ -51,11 +52,11 @@ describe('DB 전 거절', () => {
     expect(calls).toEqual([]);
   });
 
-  it('운영사는 단체가 필수 · 틀린 본문은 칸별 오류 400', async () => {
-    const { a, calls } = await build(session('operator', 1));
-    const noOrg = await a.inject({ method: 'POST', url: '/legal/incorporations', payload: { info: {} } });
+  it('운영사도 자기 회사만(남의 회사 403) · 틀린 본문은 칸별 오류 400', async () => {
+    const { a, calls } = await build(session('operator', 9003));
+    const other = await a.inject({ method: 'POST', url: '/legal/incorporations', payload: { orgId: 9001, info: {} } });
     const badBody = await a.inject({ method: 'POST', url: '/legal/incorporations', payload: { orgId: 9003, info: { parValue: 'x' } } });
-    expect([noOrg.statusCode, badBody.statusCode]).toEqual([400, 400]);
+    expect([other.statusCode, badBody.statusCode]).toEqual([403, 400]);
     expect(badBody.json().errors).toEqual([{ field: 'parValue', message: '1주의 금액은(는) 0 이상의 정수로 입력하세요' }]);
     expect(calls).toEqual([]);
   });

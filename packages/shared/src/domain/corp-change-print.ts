@@ -28,6 +28,7 @@
  * 복호화는 API 가 출력 응답을 만드는 순간에 한다. 여기서는 모양만 바꾼다(`######-#######`).
  * 저장 · 로그 · 스냅샷에 남기지 않는 것은 부르는 쪽의 일이다 — 응답은 no-store.
  */
+import type { RrnPerson } from './rrn-print.ts';
 import { purposeLines, DEFAULT_RESIGN_REASON, OFFICER_CHANGE_KIND_LABEL, isOfficerChangeKind } from './corp-change.ts';
 import type { CorpChangeSubmitSnapshot, SnapshotAddress, SnapshotArticles, SnapshotOfficer } from './corp-change-transition.ts';
 import { isArticleRole } from './legal-articles.ts';
@@ -571,6 +572,8 @@ export interface CorpChangePrintResponse<D = unknown> {
   changeType: string;
   status: string;
   documents: PrintDocument<D>[];
+  /** 서류에 번호 자리가 든 임원 — 출력 창이 번호를 받아 브라우저에서 채운다(`rrn-print.ts`). */
+  rrnSlots: RrnPerson[];
   /**
    * 대화상자 위쪽 안내 한 줄(종이에는 나가지 않는다, 2026-11-08 서버로 옮김) — 정관 최종본이 없는 회사의 정관 변경 건
    * 「변경된 정관은 따로 준비하세요」 · 완료 건의 「변경된 정관」 다시 출력 안내. 없으면 null.

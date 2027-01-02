@@ -58,6 +58,7 @@ function fake(opts: { answers?: Answer[]; editor?: boolean; failInsert?: boolean
     },
   };
   const deps: LegalArticlesFileDeps = {
+    screens: async () => ['s040100010', 's040100020', 's040200010', 's040200011'],
     run: async (_s, fn) => {
       runs += 1;
       return fn(client as never);

@@ -17,6 +17,7 @@
  *   형태가 이름표 · 검증 · 경고 · 상호 합치기를 가른다(shared `incorporation.ts`).
  */
 import { randomUUID } from 'node:crypto';
+import { isViewOnlyOrg, VIEW_ONLY_ORG } from '@swonbiz/shared/domain/corp-change-detail';
 import type { ErpSession } from '@swonbiz/shared';
 import {
   CORP_CHANGE_CODE_USE_TP,
@@ -30,7 +31,7 @@ import {
   type TransitionRefusal,
 } from '@swonbiz/shared/domain/corp-change';
 import { STALE_STATUS_MESSAGE, parseSeenStatus, parseTransitionBody } from '@swonbiz/shared/domain/corp-change-transition';
-import { maskRrn, type OrgTarget } from '@swonbiz/shared/domain/corp-change-detail';
+import { type OrgTarget } from '@swonbiz/shared/domain/corp-change-detail';
 import {
   INCORP_ENTITY_CATEGORY,
   INCORP_ENTITY_TYPE,
@@ -81,10 +82,9 @@ import {
 import type { CorpChangeFieldError } from '@swonbiz/shared/domain/corp-change';
 import type { IncorpEntityType } from '@swonbiz/shared/domain/incorporation';
 import { pickCorpChangeOptions, type CodeOption } from '@swonbiz/shared/domain/corp-change-list';
-import { encrypt } from '../lib/crypto.ts';
 import type { ScopedClient } from '../db/withCompanyScope.ts';
 import { listCodes } from '../db/lookups.ts';
-import { tenantOrgCode, type RrnStored } from '../db/corpChanges.ts';
+import { tenantOrgCode } from '../db/corpChanges.ts';
 import {
   deleteIncorpPerson,
   deleteIncorporation,
@@ -110,6 +110,7 @@ const fail = (status: OpError['status'], error: string, message: string, errors?
   errors ? { ok: false, status, error, message, errors } : { ok: false, status, error, message };
 const NOT_FOUND = fail(404, 'not_found', '법인설립 건을 찾을 수 없습니다');
 const NOT_EDITABLE = fail(409, 'not_editable', '서류작성중일 때만 고칠 수 있습니다');
+const VIEW_ONLY = fail(403, 'view_only', VIEW_ONLY_ORG);
 const STALE = fail(409, 'stale_status', STALE_STATUS_MESSAGE);
 
 /** 판정 거절 → 응답 상태 — 법인변경과 같다. */
@@ -124,7 +125,7 @@ const REFUSAL_STATUS: Readonly<Record<TransitionRefusal, OpError['status']>> = {
 const actorOf = (session: ErpSession): IncorpActor => ({ id: String(session.s020MemberId), role: session.role });
 
 /** 문구 · 선택지 · 기준값 — 공통 코드. 빠진 것이 있으면 무엇이 없는지 알리고 멈춘다(짐작해 메우지 않는다). */
-async function setupOf(client: ScopedClient): Promise<OpResult<IncorpSetup>> {
+export async function setupOf(client: ScopedClient): Promise<OpResult<IncorpSetup>> {
   const categories = [INCORP_QUESTION_CATEGORY, INCORP_RULE_CATEGORY, INCORP_TEXT_CATEGORY, INCORP_PAR_CATEGORY, INCORP_BASE_CATEGORY];
   const read = readIncorpSetup(await listCodes(client, categories.map((category) => ({ category, useTp: INCORP_SETUP_USE_TP }))));
   return read.ok ? read : fail(409, 'setup_missing', `법인설립 공통 코드가 없거나 올바르지 않습니다: ${read.missing.join(', ')}`);
@@ -138,13 +139,7 @@ async function checkEntity(client: ScopedClient, entity: IncorpEntityType): Prom
 }
 
 const refuseWith = (errors: CorpChangeFieldError[]): OpError => fail(400, 'invalid_request', errors[0]!.message, errors);
-const limitsOf = (p: IncorpPersonInput, storedRrn: string | null = null) => ({
-  ...p,
-  hasAddress: Boolean(p.zipCode || p.address || p.addressDetail),
-  hasNewRrn: p.rrn !== undefined,
-  rrn: p.rrn ?? storedRrn,
-});
-const sealRrn = (digits: string): RrnStored => ({ cipher: encrypt(digits), masked: maskRrn(digits) });
+const limitsOf = (p: IncorpPersonInput | IncorpPersonView) => ({ ...p, hasAddress: Boolean(p.zipCode || p.address || p.addressDetail) });
 
 /** 단체코드(표시용) — 법인변경과 같다(운영사 = 팝업 값, 회사 = ERP 의 입주사 코드 또는 null). */
 async function orgCodeFor(client: ScopedClient, session: ErpSession, target: OrgTarget): Promise<string | null> {
@@ -300,7 +295,6 @@ export async function createIncorporation(
       incorporationId: id,
       orgId: input.orgId,
       input: p,
-      rrn: p.rrn ? sealRrn(p.rrn) : null,
     });
   }
   return { ok: true, value: { id } };
@@ -324,6 +318,7 @@ export async function readIncorporationDetail(
 
 async function detailOf(client: ScopedClient, session: ErpSession, row: IncorporationRow, setup: IncorpSetup): Promise<IncorporationDetailResponse> {
   const persons = await listIncorpPersons(client, row.id);
+  const viewOnly = isViewOnlyOrg(session, row.orgId);
   const composedName = composeIncorporationName(row.info.nameKo, row.info.companyTypePosition, row.entityType);
   const types = await entityTypes(client);
   const statusBeforeCancel: CorpChangeStatus | null =
@@ -350,10 +345,11 @@ async function detailOf(client: ScopedClient, session: ErpSession, row: Incorpor
     composedName,
     persons,
     createdOn: row.createdOn,
-    editable: canEditCorpChange(row.status),
+    editable: !viewOnly && canEditCorpChange(row.status),
+    viewOnly,
     // ★ 버튼은 서버가 전이를 받을 때와 **같은 표**로 고른다(법인변경과 같다).
-    availableTransitions: availableTransitions(row.status, session.role, statusBeforeCancel),
-    canDelete: checkDelete(row.status, session.role).ok,
+    availableTransitions: viewOnly ? [] : availableTransitions(row.status, session.role, statusBeforeCancel),
+    canDelete: !viewOnly && checkDelete(row.status, session.role).ok,
     statusBeforeCancel,
     statusBeforeCancelName: statusBeforeCancel ? await statusName(client, statusBeforeCancel) : null,
     cancelReason: row.status === 'X' ? row.cancelReason : null,
@@ -381,6 +377,7 @@ export async function saveIncorporationInfo(
 
   const row = await getIncorporation(client, id, { forUpdate: true });
   if (!row) return NOT_FOUND;
+  if (isViewOnlyOrg(session, row.orgId)) return VIEW_ONLY;
   if (!canEditCorpChange(row.status)) return NOT_EDITABLE; // ★ 회사 형태도 여기서 막힌다 — E · C 에서는 바꿀 수 없다
   const entityType = type.value.entityType ?? row.entityType;
   const badEntity = await checkEntity(client, entityType);
@@ -409,7 +406,7 @@ export async function saveIncorporationInfo(
 
 /** 개인정보 동의(저장된 건) — 받은 사람 · 시각을 남긴다. 새 건은 첫 저장이 함께 남긴다. */
 export async function consentIncorporation(client: ScopedClient, session: ErpSession, id: string): Promise<OpResult<IncorporationDetailResponse>> {
-  const parent = await lockEditable(client, id);
+  const parent = await lockEditable(client, session, id);
   if (!parent.ok) return parent;
   await recordIncorpConsent(client, id, actorOf(session));
   return readIncorporationDetail(client, session, id);
@@ -425,8 +422,7 @@ function completeErrors(row: IncorporationRow, persons: readonly IncorpPersonVie
   persons.forEach((p, i) => {
     const otherFounders = persons.slice(0, i).filter((x) => x.isFounder).length;
     const ctx = { setup, entity, otherFounders, consented: row.privacyConsentOn !== null };
-    const own = { ...p, hasAddress: Boolean(p.zipCode || p.address || p.addressDetail), hasNewRrn: p.rrnMasked !== null, rrn: p.rrnMasked };
-    errors.push(...checkIncorpPersonLimits(own, ctx, (key) => `persons.${i}.${key}`));
+    errors.push(...checkIncorpPersonLimits(limitsOf(p), ctx, (key) => `persons.${i}.${key}`));
   });
   return errors;
 }
@@ -454,6 +450,7 @@ export async function transitionIncorporation(
 
   const row = await getIncorporation(client, id, { forUpdate: true });
   if (!row) return NOT_FOUND;
+  if (isViewOnlyOrg(session, row.orgId)) return VIEW_ONLY;
   if (row.status !== from) return STALE;
   const completing = row.status === 'P' && to === 'E';
   const persons = completing ? await listIncorpPersons(client, row.id) : [];
@@ -499,6 +496,7 @@ export async function deleteIncorporationOp(
   if (!parsed.ok) return fail(400, 'invalid_request', parsed.message, parsed.errors);
   const row = await getIncorporation(client, id, { forUpdate: true });
   if (!row) return NOT_FOUND;
+  if (isViewOnlyOrg(session, row.orgId)) return VIEW_ONLY;
   if (row.status !== parsed.value) return STALE;
   const check = checkDelete(row.status, session.role);
   if (!check.ok) return fail(REFUSAL_STATUS[check.code], check.code, check.reason);
@@ -510,19 +508,20 @@ export async function deleteIncorporationOp(
 // 사람 — 저장된 건(임시 모드의 사람은 첫 저장이 한꺼번에 넣는다)
 // =============================================================================
 
-async function lockEditable(client: ScopedClient, id: string): Promise<OpResult<IncorporationRow>> {
+async function lockEditable(client: ScopedClient, session: ErpSession, id: string): Promise<OpResult<IncorporationRow>> {
   const row = await getIncorporation(client, id, { forUpdate: true });
   if (!row) return NOT_FOUND;
+  if (isViewOnlyOrg(session, row.orgId)) return VIEW_ONLY;
   if (!canEditCorpChange(row.status)) return NOT_EDITABLE;
   return { ok: true, value: row };
 }
 
-/** 저장 제한 — 외국인 · 미성년자 · 인원 · 발기인 아닌 임원 · 동의(shared). 저장된 번호는 마스킹 값으로 본다. */
+/** 저장 제한 — 인원 · 발기인 아닌 임원 · 동의(shared). */
 async function checkPerson(client: ScopedClient, row: IncorporationRow, p: IncorpPersonInput, personId: string | null): Promise<OpError | null> {
   const setup = await setupOf(client);
   if (!setup.ok) return setup;
   const all = await listIncorpPersons(client, row.id);
-  const errors = checkIncorpPersonLimits(limitsOf(p, all.find((x) => x.id === personId)?.rrnMasked ?? null), {
+  const errors = checkIncorpPersonLimits(limitsOf(p), {
     setup: setup.value,
     entity: row.entityType,
     otherFounders: all.filter((x) => x.isFounder && x.id !== personId).length,
@@ -546,7 +545,7 @@ export async function addIncorpPerson(
 ): Promise<OpResult<IncorpPersonView>> {
   const parsed = parseIncorpPersonBody(body);
   if (!parsed.ok) return fail(400, 'invalid_request', parsed.message, parsed.errors);
-  const parent = await lockEditable(client, id);
+  const parent = await lockEditable(client, session, id);
   if (!parent.ok) return parent;
   const p = parsed.value;
   const refused = await checkPerson(client, parent.value, p, null);
@@ -556,7 +555,6 @@ export async function addIncorpPerson(
     incorporationId: id,
     orgId: parent.value.orgId,
     input: p,
-    rrn: p.rrn ? sealRrn(p.rrn) : null,
   });
   const settled = await settlePersons(client, id, person.id);
   await touchIncorporation(client, id, actorOf(session));
@@ -572,7 +570,7 @@ export async function editIncorpPerson(
 ): Promise<OpResult<IncorpPersonView>> {
   const parsed = parseIncorpPersonBody(body);
   if (!parsed.ok) return fail(400, 'invalid_request', parsed.message, parsed.errors);
-  const parent = await lockEditable(client, id);
+  const parent = await lockEditable(client, session, id);
   if (!parent.ok) return parent;
   const p = parsed.value;
   const refused = await checkPerson(client, parent.value, p, personId);
@@ -581,7 +579,6 @@ export async function editIncorpPerson(
     id: personId,
     incorporationId: id,
     input: p,
-    rrn: p.rrn ? sealRrn(p.rrn) : undefined,
   });
   // ★ 다른 건의 사람 ID 면 0건 — 404(그 사람이 다른 건에 있다는 것을 알려 주지 않는다).
   if (!person) return fail(404, 'not_found', '사람을 찾을 수 없습니다');
@@ -596,7 +593,7 @@ export async function removeIncorpPerson(
   id: string,
   personId: string,
 ): Promise<OpResult<null>> {
-  const parent = await lockEditable(client, id);
+  const parent = await lockEditable(client, session, id);
   if (!parent.ok) return parent;
   const gone = await deleteIncorpPerson(client, { id: personId, incorporationId: id });
   if (!gone) return fail(404, 'not_found', '사람을 찾을 수 없습니다');

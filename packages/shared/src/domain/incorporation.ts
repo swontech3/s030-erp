@@ -36,7 +36,6 @@ import { parseDay } from './day.ts';
 import {
   checkLegalTransition,
   purposeLines,
-  validateRrn,
   type CorpChangeAddress,
   type CorpChangeFieldError,
   type TransitionCheck,
@@ -237,7 +236,6 @@ export interface IncorporationInfo {
 
 /**
  * 사람 한 명 — 발기인 · 이사 · 감사 · 대표이사(겹쳐 체크 가능).
- * ★ `rrn` 은 평문이 손에 있을 때만(새로 입력했을 때) 넘긴다 — 법인변경 임원과 같다.
  */
 export interface IncorporationPersonInput {
   name?: string | null;
@@ -249,7 +247,6 @@ export interface IncorporationPersonInput {
   unitsSubscribed?: number | null;
   /** 취임일 `YYYY-MM-DD`. 선택. */
   appointmentDate?: string | null;
-  rrn?: string | null;
 }
 
 export interface IncorporationContent {
@@ -340,8 +337,6 @@ export function validateIncorporationPerson(
   if (!isBlank(p.appointmentDate) && (typeof p.appointmentDate !== 'string' || parseDay(p.appointmentDate) === null)) {
     errors.push({ field: at('appointmentDate'), message: '취임일은 날짜(YYYY-MM-DD)로 입력하세요' });
   }
-  const rrn = validateRrn(p.rrn, at('rrn'));
-  if (rrn) errors.push(rrn);
   return errors;
 }
 

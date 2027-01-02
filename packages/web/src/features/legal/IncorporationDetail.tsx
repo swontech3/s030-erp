@@ -29,26 +29,24 @@
  * ★ 저장할 때 필수 · 정합 검증은 하지 않는다(작성 중 임시 저장) — 작성완료 때 서버가. 입력 제한만 저장 때 막는다.
  * ★ [서류 출력](10-5) — 작성완료(E) · 완료(C) 건에만(`canPrintCorpChange`, 법인변경과 같다). 운영사 · 회사 모두.
  *   대화상자(`IncorporationPrintDialog`)가 서버에서 값을 받아 서류를 하나씩 인쇄한다. 「출력 이력」 카드는 P 가 아닌 건에.
- * ★★ 서버는 주민번호 평문을 돌려주지 않는다(마스킹만). 임시 모드의 평문은 첫 저장 때까지 화면이 들고 있는
- *    것뿐이고, 표에는 마스킹해서 보인다.
+ * ★★ 주민번호 칸은 여기에 없다(결정 2027-01-02) — [서류 출력] 창에서 적는다. 그 자리는 생년월일이고 발기인의 미성년자를 막는다.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   canPrintCorpChange,
-  isRrnShape,
   purposeLines,
   type CorpChangeFieldError,
   type CorpChangeStatus,
 } from '@swonbiz/shared/domain/corp-change';
 import { STALE_STATUS_MESSAGE } from '@swonbiz/shared/domain/corp-change-transition';
-import { corpChangeDateLine, normalizeRrn } from '@swonbiz/shared/domain/corp-change-detail';
+import { corpChangeDateLine, VIEW_ONLY_ORG } from '@swonbiz/shared/domain/corp-change-detail';
 import { metroSurchargeOf } from '@swonbiz/shared/domain/incorporation-tax';
 import {
   checkIncorpInfoLimits,
   fillText,
-  incorpRrnBlock,
+  incorpBirthBlock,
   isHelpAnswers,
   issuedUnits,
   settleRepresentatives,
@@ -74,7 +72,6 @@ import {
   composeIncorporationName,
   incorpBareName,
   incorpEntityWord,
-  maskRrn,
   type IncorpPersonView,
   type IncorporationDetailResponse,
   type IncorporationDraftResponse,
@@ -107,7 +104,7 @@ interface Props {
   /**
    * 새 건에서 고른 회사(삐용 단체 조회, 결정 2026-11-02) — 미리 넣는다, 모두 고칠 수 있다:
    *   · 회사명 → 상호 칸(형태 표기는 떼고, `incorpBareName`)
-   *   · 대표자(`repName` = 삐용 단체 정보 「대표자」 `ceoName`, 2026-11-18 · 운영자 memberName 은 아니다) → 사람 한 줄(대표이사 · 이사 · 발기인/사원 체크, 주민번호 · 주소는 비움)
+   *   · 대표자(`repName` = 삐용 단체 정보 「대표자」 `ceoName`, 2026-11-18 · 운영자 memberName 은 아니다) → 사람 한 줄(대표이사 · 이사 · 발기인/사원 체크, 생년월일 · 주소는 비움)
    *   · 전화(`telNo`) → 「대표이사 전화」 칸(사람 줄에는 전화 칸이 없다)
    * 저장된 건 · 회사를 고르지 않은 새 건 · 조회 실패는 null(넣지 않음).
    */
@@ -147,9 +144,8 @@ function pickedRepPersons(picked: Props['picked']): LocalPerson[] {
       zipCode: null,
       address: null,
       addressDetail: null,
-      rrnMasked: null,
+      birthDate: null,
       sortOrder: 1,
-      rrn: '',
     },
   ];
 }
@@ -281,11 +277,8 @@ function takeCompleteErrors(id: string): HandedErrors | null {
 // 사람 — 화면이 들고 있는 한 명
 // =============================================================================
 
-/** 화면의 사람 — 표에 보이는 모양 + 사람이 적은 주민번호(임시 모드에서만, 첫 저장 때 보낸다). */
-interface LocalPerson extends IncorpPersonView {
-  /** 숫자 13자리 또는 ''. ★ 저장된 건의 사람은 마스킹 값만 안다. */
-  rrn: string;
-}
+/** 화면의 사람 — 표에 보이는 모양 그대로. */
+type LocalPerson = IncorpPersonView;
 
 interface PersonDraft {
   /** 고치는 중이면 그 사람 ID, 새로 넣는 중이면 null. */
@@ -299,9 +292,7 @@ interface PersonDraft {
   units: string;
   appointmentDate: string;
   address: Address;
-  /** ★ 새로 적을 때만 채운다. 비우면 「안 바꿈」이다. */
-  rrn: string;
-  rrnMasked: string | null;
+  birthDate: string;
 }
 
 type RoleKey = keyof IncorpPersonView & keyof PersonDraft & ('isFounder' | 'isDirector' | 'isAuditor' | 'isRepresentative');
@@ -329,7 +320,7 @@ const personBody = (p: {
   zipCode: string | null;
   address: string | null;
   addressDetail: string | null;
-  rrn: string;
+  birthDate: string | null;
 }) => ({
   name: p.name,
   isFounder: p.isFounder,
@@ -341,8 +332,7 @@ const personBody = (p: {
   zipCode: p.zipCode,
   address: p.address,
   addressDetail: p.addressDetail,
-  // ★ 비우면 「안 바꿈」이다(수정). 새로 넣을 때 비우면 주민번호 없음.
-  rrn: p.rrn === '' ? null : p.rrn,
+  birthDate: p.birthDate,
 });
 
 export function IncorporationDetail({ draft, saved: initialSaved, picked = null, openArticlesPrint = false, pane }: Props) {
@@ -433,7 +423,7 @@ export function IncorporationDetail({ draft, saved: initialSaved, picked = null,
   // ── 사람 — 두 모드 모두 이 자리가 들고 있다 ─────────────────────────────
   // ★ 새 건에서 회사를 골랐으면 대표자 한 줄을 미리 넣는다(결정 2026-11-02) — 저장된 건은 저장된 사람 그대로.
   const initialPersons = useMemo<LocalPerson[]>(
-    () => (initialSaved ? initialSaved.persons.map((p) => ({ ...p, rrn: '' })) : pickedRepPersons(picked)),
+    () => (initialSaved ? initialSaved.persons : pickedRepPersons(picked)),
     [initialSaved, picked],
   );
   const [persons, setPersons] = useState<LocalPerson[]>(initialPersons);
@@ -485,7 +475,7 @@ export function IncorporationDetail({ draft, saved: initialSaved, picked = null,
     setChosenEntity(d.entityType);
     setAnswers(a);
     setSavedWire(JSON.stringify(bodyOf(f, d.entityType, a)));
-    setPersons(d.persons.map((p) => ({ ...p, rrn: '' })));
+    setPersons(d.persons);
   }
 
   /**
@@ -611,6 +601,7 @@ export function IncorporationDetail({ draft, saved: initialSaved, picked = null,
       isRepresentative: d.isRepresentative,
       unitsSubscribed: toCount(d.units),
       appointmentDate: blankToNull(d.appointmentDate),
+      birthDate: blankToNull(d.birthDate),
       zipCode: blankToNull(d.address.zipCode),
       address: blankToNull(d.address.address),
       addressDetail: blankToNull(d.address.addressDetail),
@@ -618,26 +609,22 @@ export function IncorporationDetail({ draft, saved: initialSaved, picked = null,
     if (isNew) {
       const id = d.id ?? `new-${++tempSeq.current}`;
       const prev = persons.find((p) => p.id === id);
-      // ★ 비우면 「안 바꿈」 — 저장된 건과 같은 규칙이다.
-      const rrn = d.rrn.trim() !== '' ? (normalizeRrn(d.rrn) ?? '') : (prev?.rrn ?? '');
       const view: LocalPerson = {
         ...fields,
         id,
         unitsSubscribed: fields.unitsSubscribed ?? 0,
-        rrnMasked: rrn ? maskRrn(rrn) : null,
         sortOrder: prev?.sortOrder ?? persons.length + 1,
-        rrn,
       };
       setPersons((list) => settleRepresentatives(prev ? list.map((p) => (p.id === id ? view : p)) : [...list, view], id));
       setFieldErrors({});
       return null;
     }
-    const person = personBody({ ...fields, rrn: d.rrn.trim() });
+    const person = personBody(fields);
     const res = d.id
       ? await send<IncorpPersonView>('PATCH', `${base}/persons/${encodeURIComponent(d.id)}`, person)
       : await send<IncorpPersonView>('POST', `${base}/persons`, person);
     if (!res.ok) return res.body.message ?? '사람을 저장하지 못했습니다';
-    const view: LocalPerson = { ...res.body, rrn: '' };
+    const view: LocalPerson = res.body;
     // 대표이사 맞추기 — 서버도 같은 함수로 맞췄다
     setPersons((list) => settleRepresentatives(d.id ? list.map((p) => (p.id === view.id ? view : p)) : [...list, view], view.id));
     notify(d.id ? '사람을 고쳤습니다' : '사람을 추가했습니다');
@@ -668,7 +655,7 @@ export function IncorporationDetail({ draft, saved: initialSaved, picked = null,
   // ── 상태 전이 · 삭제 — 처리는 이 화면 한 곳이다(목록에는 버튼이 없다) ──────────
   const [confirm, setConfirm] = useState<CorpChangeConfirmKind | null>(null);
   /** 정관을 골라 열기(`?print=articles`) — 처음 한 번만. */
-  const articlesFirst = openArticlesPrint && initialSaved !== null && canPrintCorpChange(initialSaved.status);
+  const articlesFirst = openArticlesPrint && initialSaved !== null && !initialSaved.viewOnly && canPrintCorpChange(initialSaved.status);
   const [printing, setPrinting] = useState(articlesFirst);
   const [printDocName, setPrintDocName] = useState<string | null>(
     articlesFirst && initialSaved ? incorpArticlesFormName(initialSaved.entityType) : null,
@@ -904,7 +891,7 @@ export function IncorporationDetail({ draft, saved: initialSaved, picked = null,
             </div>
           </div>
           <div className={styles.headActions}>
-            {saved && canPrintCorpChange(saved.status) ? (
+            {saved && !saved.viewOnly && canPrintCorpChange(saved.status) ? (
               <Button type="button" variant="ghost" size="sm" iconLeft={<Icon name="printer" size={16} />} disabled={busy} onClick={() => setPrinting(true)}>
                 서류 출력
               </Button>
@@ -979,7 +966,7 @@ export function IncorporationDetail({ draft, saved: initialSaved, picked = null,
           ) : saved && !saved.editable ? (
             <div className={`${styles.banner} ${styles.bannerInfo}`} role="status">
               <Icon name="lock" size={16} />
-              <span>「{saved.statusName}」 상태라 설립 정보와 사람을 고칠 수 없습니다. 서류작성중일 때만 고칩니다.</span>
+              <span>{saved.viewOnly ? VIEW_ONLY_ORG : `「${saved.statusName}」 상태라 설립 정보와 사람을 고칠 수 없습니다. 서류작성중일 때만 고칩니다.`}</span>
             </div>
           ) : null}
           <EntityTypeSection
@@ -988,7 +975,7 @@ export function IncorporationDetail({ draft, saved: initialSaved, picked = null,
             setup={setup}
             answers={answers}
             canAnswer={editable}
-            disabled={busy || saved?.status === 'X'}
+            disabled={busy || saved?.status === 'X' || saved?.viewOnly === true}
             error={errorFor('entityType')}
             onAnswers={setAnswers}
             onPick={pickEntity}
@@ -1363,8 +1350,7 @@ const blankDraft = (): PersonDraft => ({
   units: '',
   appointmentDate: '',
   address: EMPTY_ADDRESS,
-  rrn: '',
-  rrnMasked: null,
+  birthDate: '',
 });
 
 const draftOf = (p: IncorpPersonView): PersonDraft => ({
@@ -1377,8 +1363,7 @@ const draftOf = (p: IncorpPersonView): PersonDraft => ({
   units: p.unitsSubscribed ? showCount(p.unitsSubscribed) : '',
   appointmentDate: p.appointmentDate ?? '',
   address: { zipCode: p.zipCode ?? '', address: p.address ?? '', addressDetail: p.addressDetail ?? '' },
-  rrn: '',
-  rrnMasked: p.rrnMasked,
+  birthDate: p.birthDate ?? '',
 });
 
 /** 역할 체크 — 발기인을 풀면 임원 체크도 함께 풀린다(발기인이 아닌 임원은 받지 않는다). */
@@ -1420,7 +1405,7 @@ function PersonsSection({
   setup: IncorpSetup;
   /** 회사 유형을 고르기 전. */
   locked: boolean;
-  /** 개인정보 동의 — 전에는 주민번호 · 주소 칸이 잠긴다. */
+  /** 개인정보 동의 — 전에는 생년월일 · 주소 칸이 잠긴다. */
   agreed: boolean;
   onConsent: (on: boolean) => Promise<void>;
   /** 저장 · 검증이 돌려준 줄별 오류(보낸 순서 = 표의 순서). */
@@ -1434,16 +1419,7 @@ function PersonsSection({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const rrnBad = draft !== null && draft.rrn.trim() !== '' && !isRrnShape(draft.rrn);
-  // ── 입력 제한 — 서버와 같은 함수 · 같은 글 ──
-  const block = draft?.isFounder && !rrnBad ? incorpRrnBlock(draft.rrn.trim() || draft.rrnMasked, setup.adultAge) : null;
-  const rrnMessage = rrnBad
-    ? '주민등록번호는 숫자 13자리로 입력하세요'
-    : block === 'foreign'
-      ? setup.texts.ERR_FOREIGN
-      : block === 'minor'
-        ? setup.texts.ERR_MINOR
-        : null;
+  const birthMessage = draft?.isFounder && incorpBirthBlock(draft.birthDate, setup.adultAge) ? setup.texts.ERR_MINOR : null;
   /** 사원 3명째를 넣으려 했다(유한회사만 글이 나온다). */
   const [third, setThird] = useState(false);
   const others = persons.filter((p) => p.id !== draft?.id);
@@ -1458,7 +1434,7 @@ function PersonsSection({
   const roleChecked = (key: RoleKey) => draft !== null && (key === 'isRepresentative' && oneDirector ? draft.isDirector : draft[key]);
 
   const save = async () => {
-    if (!draft || rrnMessage) return;
+    if (!draft || birthMessage) return;
     if (draft.isFounder && othersFull) {
       setThird(true);
       // 주식회사는 [추가] 가 잠겨 있어 예전 건(3명 이상)을 고칠 때만 온다 — 까닭을 알린다
@@ -1474,7 +1450,6 @@ function PersonsSection({
       setError(failed);
       return;
     }
-    // ★ 칸의 주민번호 평문을 지운다 — 저장된 건은 서버로 갔고, 임시 모드는 목록이 들고 있다.
     setDraft(null);
   };
 
@@ -1556,7 +1531,7 @@ function PersonsSection({
           <span>역할</span>
           <span>{unitsLabel}</span>
           <span>취임일</span>
-          <span>주민등록번호</span>
+          <span>생년월일</span>
           <span>주소</span>
           <span />
         </TableHead>
@@ -1570,7 +1545,7 @@ function PersonsSection({
                 <span className={rolesOf(p, terms).length > 0 ? styles.ellipsis : styles.muted}>{rolesOf(p, terms).join(' · ') || '—'}</span>
                 <span className={styles.tabular}>{p.unitsSubscribed.toLocaleString('ko-KR')}</span>
                 <span className={`${styles.tabular}${p.appointmentDate ? '' : ` ${styles.muted}`}`}>{p.appointmentDate ?? '—'}</span>
-                <span className={`${styles.tabular}${p.rrnMasked ? '' : ` ${styles.muted}`}`}>{p.rrnMasked ?? '—'}</span>
+                <span className={`${styles.tabular}${p.birthDate ? '' : ` ${styles.muted}`}`}>{p.birthDate ?? '—'}</span>
                 <span className={styles.ellipsis} title={addressLine(p)}>
                   {addressLine(p) || <span className={styles.muted}>—</span>}
                 </span>
@@ -1638,7 +1613,7 @@ function PersonsSection({
       {draft && editable ? (
         <div className={styles.editor}>
           <p className={styles.editorHead}>{draft.id ? `${terms.founder} 수정` : `${terms.founder} 추가`}</p>
-          {/* ★ 2026-11-16 — 1행 성명 · 인수 주식 수(출자좌수) · 취임일 · 주민등록번호(칸 간격 8px) / 2행 역할 / 3행 주소(한 행 통째로) */}
+          {/* ★ 2026-11-16 — 1행 성명 · 인수 주식 수(출자좌수) · 취임일 · 생년월일(칸 간격 8px) / 2행 역할 / 3행 주소(한 행 통째로) */}
           <div className={styles.formRows}>
           <div className={`${styles.formRow} ${styles.formRowTight}`}>
             <label className={styles.field}>
@@ -1673,18 +1648,16 @@ function PersonsSection({
               />
             </label>
             <label className={styles.field}>
-              <span className={styles.label}>주민등록번호</span>
+              <span className={styles.label}>생년월일</span>
               <input
-                className={`${styles.input} ${styles.tabular}${rrnMessage ? ` ${styles.inputInvalid}` : ''}`}
-                aria-invalid={rrnMessage ? true : undefined}
-                value={draft.rrn}
+                type="date"
+                className={`${styles.input} ${styles.tabular}${birthMessage ? ` ${styles.inputInvalid}` : ''}`}
+                aria-invalid={birthMessage ? true : undefined}
+                value={draft.birthDate}
                 disabled={busy || !agreed}
-                inputMode="numeric"
-                autoComplete="off"
-                placeholder={!agreed ? '동의한 뒤 입력' : draft.rrnMasked ? `${draft.rrnMasked} — 바꿀 때만 입력` : '숫자 13자리'}
-                onChange={(e) => setDraft({ ...draft, rrn: maskInput(e.currentTarget, 'rrn') })}
+                onChange={(e) => setDraft({ ...draft, birthDate: e.target.value })}
               />
-              {rrnMessage ? <span className={styles.fieldError}>{rrnMessage}</span> : null}
+              {birthMessage ? <span className={styles.fieldError}>{birthMessage}</span> : null}
             </label>
           </div>
           <div className={styles.formRow}>
@@ -1733,7 +1706,7 @@ function PersonsSection({
               variant="primary"
               size="sm"
               iconLeft={<Icon name="save" size={16} />}
-              disabled={busy || rrnMessage !== null}
+              disabled={busy || birthMessage !== null}
               onClick={() => void save()}
             >
               {isNew ? (draft.id ? '목록에 반영' : '목록에 추가') : draft.id ? `${terms.founder} 저장` : `${terms.founder} 추가`}

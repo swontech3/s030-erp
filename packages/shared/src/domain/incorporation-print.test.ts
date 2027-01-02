@@ -61,7 +61,7 @@ const persons: IncorpPrintPerson[] = [
 const snapshotOf = (ps: IncorpPrintPerson[]) =>
   buildIncorporationSnapshot(
     info,
-    ps.map((p, i): IncorpPersonView => ({ ...p, id: `p${i}`, rrnMasked: null, sortOrder: i + 1 })),
+    ps.map((p, i): IncorpPersonView => ({ ...p, id: `p${i}`, birthDate: null, sortOrder: i + 1 })),
   );
 
 const setting: EffectiveDocFormSetting = {
@@ -324,7 +324,7 @@ describe('유한회사 — 정관 자리표시 · 서류 묶음', () => {
   ];
   const ltdSrc = (ps: IncorpPrintPerson[]): IncorpPrintSource => ({
     ...src(ps, null),
-    snapshot: buildIncorporationSnapshot(ltdInfo, ps.map((p, i): IncorpPersonView => ({ ...p, id: `p${i}`, rrnMasked: null, sortOrder: i + 1 })), 'A'),
+    snapshot: buildIncorporationSnapshot(ltdInfo, ps.map((p, i): IncorpPersonView => ({ ...p, id: `p${i}`, birthDate: null, sortOrder: i + 1 })), 'A'),
     methodName: '유한회사 발기설립',
   });
 
@@ -343,7 +343,7 @@ describe('유한회사 — 정관 자리표시 · 서류 묶음', () => {
   });
   it('★ 상호 위치 앞(F) — 정관 · 신청서가 함께 쓰는 companyName 이 「유한회사 한가람」(결정 2026-11-02)', () => {
     const front = { ...ltdInfo, companyTypePosition: 'F' };
-    const ps = one.map((p, i): IncorpPersonView => ({ ...p, id: `p${i}`, rrnMasked: null, sortOrder: i + 1 }));
+    const ps = one.map((p, i): IncorpPersonView => ({ ...p, id: `p${i}`, birthDate: null, sortOrder: i + 1 }));
     const v = buildIncorpCasePrintValues({ ...ltdSrc(one), snapshot: buildIncorporationSnapshot(front, ps, 'A') });
     expect(v.companyName).toBe('유한회사 한가람');
   });

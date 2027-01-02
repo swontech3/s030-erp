@@ -12,10 +12,10 @@
  * ★★ 모든 함수는 `scopeOfSession` 스코프의 클라이언트를 받는다. 건이 안 보이면(없거나 남의
  *    단체) **404** 다 — 둘을 가르지 않는다.
  * ★★ 고칠 수 있는 상태는 서류작성중(P)뿐이다(`canEditCorpChange`). 아니면 **409**.
- * ★ 이 파일은 주민번호 평문을 **받아서 바로 암호화**할 뿐, 저장하지도 돌려주지도 기록하지도
- *   않는다. 응답의 주민번호는 마스킹된 것뿐이다.
+ * ★ 주민번호는 **받지 않고 저장하지 않는다**(결정 2027-01-02) — 본문에 실려 오면 읽기 단계에서 거절한다.
  */
 import { randomUUID } from 'node:crypto';
+import { isViewOnlyOrg, VIEW_ONLY_ORG } from '@swonbiz/shared/domain/corp-change-detail';
 import type { ErpSession } from '@swonbiz/shared';
 import {
   CHANGE_TYPE_DEFS,
@@ -62,7 +62,6 @@ import {
   LEGAL_MEMBER_TYPE_USE_TP,
   TENANT_MEMBER_TYPE_USE_TP,
   corpChangeCompanyName,
-  maskRrn,
   parseCompanyPart,
   parseOfficerBody,
   parsePayload,
@@ -77,7 +76,6 @@ import {
   type OrgTarget,
 } from '@swonbiz/shared/domain/corp-change-detail';
 import type { CodeOption } from '@swonbiz/shared/domain/corp-change-list';
-import { encrypt } from '../lib/crypto.ts';
 import type { ScopedClient } from '../db/withCompanyScope.ts';
 import { listCodes } from '../db/lookups.ts';
 import { completedIncorpNamePosition } from '../db/incorporations.ts';
@@ -98,7 +96,6 @@ import {
   upsertLegalOrg,
   readSubmitSnapshotRaw,
   type CorpChangeRow,
-  type RrnStored,
 } from '../db/corpChanges.ts';
 import {
   getArticlesHead,
@@ -123,21 +120,18 @@ const fail = (status: OpError['status'], error: string, message: string, errors?
   errors ? { ok: false, status, error, message, errors } : { ok: false, status, error, message };
 const NOT_FOUND = fail(404, 'not_found', '법인변경 건을 찾을 수 없습니다');
 const NOT_EDITABLE = fail(409, 'not_editable', '서류작성중일 때만 고칠 수 있습니다');
+const VIEW_ONLY = fail(403, 'view_only', VIEW_ONLY_ORG);
 const NOT_OFFICER = fail(409, 'no_officers', '임원변경 건에만 임원을 넣을 수 있습니다');
 
 function actorOf(session: { s020MemberId: number }): string {
   return String(session.s020MemberId);
 }
 
-/** 주민번호 숫자 13자리 → 저장 값. 평문은 이 함수 밖으로 나가지 않는다. */
-function sealRrn(digits: string): RrnStored {
-  return { cipher: encrypt(digits), masked: maskRrn(digits) };
-}
-
 /** 고칠 건을 잠가서 읽는다 — 없으면 404, P 가 아니면 409. */
-async function lockEditable(client: ScopedClient, id: string): Promise<OpResult<CorpChangeRow>> {
+async function lockEditable(client: ScopedClient, session: ErpSession, id: string): Promise<OpResult<CorpChangeRow>> {
   const row = await getCorpChange(client, id, { forUpdate: true });
   if (!row) return NOT_FOUND;
+  if (isViewOnlyOrg(session, row.orgId)) return VIEW_ONLY;
   if (!canEditCorpChange(row.status)) return NOT_EDITABLE;
   return { ok: true, value: row };
 }
@@ -381,7 +375,6 @@ export async function createCorpChange(
       corpChangeId: id,
       orgId: input.orgId,
       input: officer,
-      rrn: officer.rrn ? sealRrn(officer.rrn) : null,
     });
   }
   if (input.company) await upsertLegalOrg(client, { orgId: input.orgId, input: input.company, actor });
@@ -406,7 +399,8 @@ export async function readCorpChangeDetail(
   const changeType: CorpChangeType = row.changeType;
 
   // ★ 회사 정보는 **이 건의 org_id** 로만 읽는다(RLS 를 통과한 값 — db 머리말 ⚠).
-  const view = await companyView(client, row, companyEditor);
+  const viewOnly = isViewOnlyOrg(session, row.orgId);
+  const view = await companyView(client, row, companyEditor && !viewOnly);
   const officers = CHANGE_TYPE_DEFS[changeType].usesOfficers ? await listOfficers(client, row.id) : [];
   const names = await codeNames(client, changeType, row.status);
   // ★ 복원 대상은 취소(X)일 때만 뜻이 있다. 다른 상태에 남은 값은 내려보내지 않는다.
@@ -417,7 +411,7 @@ export async function readCorpChangeDetail(
     : null;
   const articles = await articlesView(client, row, changeType);
   // 정관이 바뀐(최종본에 반영된) 완료 건은 완료 취소 · 취소를 막는다 — 운영사도(결정 2026-11-08)
-  const transitions = availableTransitions(row.status, session.role, statusBeforeCancel).filter(
+  const transitions = (viewOnly ? [] : availableTransitions(row.status, session.role, statusBeforeCancel)).filter(
     (to) => !(articles?.applied && row.status === 'C' && (to === 'E' || to === 'X')),
   );
 
@@ -432,12 +426,13 @@ export async function readCorpChangeDetail(
       ...names,
       payload: row.payload,
       createdOn: row.createdOn,
-      editable: canEditCorpChange(row.status),
+      editable: !viewOnly && canEditCorpChange(row.status),
+      viewOnly,
       ...view,
       officers,
       // ★ 버튼은 서버가 전이를 받을 때와 **같은 표**로 고른다(`corp-change.ts` 머리말 ★★★).
       availableTransitions: transitions,
-      canDelete: checkDelete(row.status, session.role).ok,
+      canDelete: !viewOnly && checkDelete(row.status, session.role).ok,
       statusBeforeCancel,
       statusBeforeCancelName,
       cancelReason: row.status === 'X' ? row.cancelReason : null,
@@ -521,6 +516,7 @@ export async function transitionCorpChange(
 
   const row = await getCorpChange(client, id, { forUpdate: true });
   if (!row) return NOT_FOUND;
+  if (isViewOnlyOrg(session, row.orgId)) return VIEW_ONLY;
   if (row.status !== from) return STALE;
   if (!isCorpChangeType(row.changeType)) return fail(409, 'unknown_type', '앱이 모르는 변경 구분입니다');
   const completing = row.status === 'P' && to === 'E';
@@ -680,6 +676,7 @@ export async function deleteCorpChangeOp(
 
   const row = await getCorpChange(client, id, { forUpdate: true });
   if (!row) return NOT_FOUND;
+  if (isViewOnlyOrg(session, row.orgId)) return VIEW_ONLY;
   if (row.status !== parsed.value) return STALE;
   const check = checkDelete(row.status, session.role);
   if (!check.ok) return fail(REFUSAL_STATUS[check.code], check.code, check.reason);
@@ -709,7 +706,7 @@ export async function saveCorpChangePayload(
   body: unknown,
   companyEditor = session.role === 'operator',
 ): Promise<OpResult<CorpChangeDetailResponse>> {
-  const locked = await lockEditable(client, id);
+  const locked = await lockEditable(client, session, id);
   if (!locked.ok) return locked;
   const row = locked.value;
   if (!isCorpChangeType(row.changeType)) return fail(409, 'unknown_type', '앱이 모르는 변경 구분입니다');
@@ -746,8 +743,8 @@ export async function saveCorpChangePayload(
 // =============================================================================
 
 /** 임원을 고칠 수 있는 건 — 보이고 · P 이고 · 임원변경이다. */
-async function lockOfficerParent(client: ScopedClient, id: string): Promise<OpResult<CorpChangeRow>> {
-  const locked = await lockEditable(client, id);
+async function lockOfficerParent(client: ScopedClient, session: ErpSession, id: string): Promise<OpResult<CorpChangeRow>> {
+  const locked = await lockEditable(client, session, id);
   if (!locked.ok) return locked;
   const row = locked.value;
   if (!isCorpChangeType(row.changeType) || !CHANGE_TYPE_DEFS[row.changeType].usesOfficers) return NOT_OFFICER;
@@ -760,10 +757,10 @@ export async function addOfficer(
   id: string,
   body: unknown,
 ): Promise<OpResult<CorpChangeOfficerView>> {
-  // ★ 본문을 먼저 읽는다 — 형식이 틀린 주민번호는 건 상태와 상관없이 400 이다.
+  // ★ 본문을 먼저 읽는다 — 주민번호가 실려 오면 건 상태와 상관없이 400 이다.
   const parsed = parseOfficerBody(body);
   if (!parsed.ok) return fail(400, 'invalid_request', parsed.message, parsed.errors);
-  const parent = await lockOfficerParent(client, id);
+  const parent = await lockOfficerParent(client, session, id);
   if (!parent.ok) return parent;
 
   const input = parsed.value;
@@ -772,7 +769,6 @@ export async function addOfficer(
     corpChangeId: id,
     orgId: parent.value.orgId,
     input,
-    rrn: input.rrn ? sealRrn(input.rrn) : null,
   });
   await touchCorpChange(client, id, actorOf(session));
   return { ok: true, value: officer };
@@ -787,7 +783,7 @@ export async function editOfficer(
 ): Promise<OpResult<CorpChangeOfficerView>> {
   const parsed = parseOfficerBody(body);
   if (!parsed.ok) return fail(400, 'invalid_request', parsed.message, parsed.errors);
-  const parent = await lockOfficerParent(client, id);
+  const parent = await lockOfficerParent(client, session, id);
   if (!parent.ok) return parent;
 
   const input = parsed.value;
@@ -795,7 +791,6 @@ export async function editOfficer(
     id: officerId,
     corpChangeId: id,
     input,
-    rrn: input.rrn ? sealRrn(input.rrn) : undefined,
   });
   // ★ 다른 건의 임원 ID 면 0건 — 404. 「그 임원은 있지만 이 건 것이 아니다」를 알려 주지 않는다.
   if (!officer) return fail(404, 'not_found', '임원을 찾을 수 없습니다');
@@ -809,7 +804,7 @@ export async function removeOfficer(
   id: string,
   officerId: string,
 ): Promise<OpResult<null>> {
-  const parent = await lockOfficerParent(client, id);
+  const parent = await lockOfficerParent(client, session, id);
   if (!parent.ok) return parent;
   const gone = await deleteOfficer(client, { id: officerId, corpChangeId: id });
   if (!gone) return fail(404, 'not_found', '임원을 찾을 수 없습니다');

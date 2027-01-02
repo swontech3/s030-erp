@@ -19,8 +19,7 @@
  * 키, 고를 수 없는 구분 같은 것(화면이 정상이면 생기지 않는다).
  *
  * 예외 둘(결정 2026-10-10):
- *   · 주민번호 — 형식(숫자 13자리)이 틀리면 **저장을 거절한다**(`validateRrn`). 암호화해 두면
- *     나중에 아무도 틀린 줄 모른다
+ *   · 주민번호 — **받지 않는다**(결정 2027-01-02). [서류 출력] 창에서 적어 브라우저 안에서만 쓴다(`rrn-print.ts`)
  *   · 임원 효력일 — DB 칸이 날짜(timestamp)라 날짜가 아니면 넣을 수 없다. 그래서 거절한다
  *   변경 내용(payload)의 날짜는 jsonb 라 그대로 둔다 — 형식 안내는 화면이 칸 옆에 한다.
  *
@@ -30,13 +29,12 @@
  *   500 이 되므로 여기서 400 으로 먼저 거절한다 — 길이는 DB 의 것을 그대로 옮겼다.
  */
 import type { ScopeRole } from '../session.ts';
+import { RRN_NOT_ACCEPTED } from './rrn-print.ts';
 import { parseDay } from './day.ts';
 import {
   CHANGE_TYPE_DEFS,
   isCorpChangeType,
   isOfficerChangeKind,
-  isRrnShape,
-  validateRrn,
   type ChangeTypeRules,
   type CorpChangeFieldError,
   type CorpChangeStatus,
@@ -137,6 +135,26 @@ export function parseOrgTarget(
   return { ok: true, value: { orgId, orgCode } };
 }
 
+export const NEW_FOR_OTHER_ORG = '다른 회사의 건은 새로 만들 수 없습니다';
+
+export const VIEW_ONLY_ORG = '다른 회사의 건은 보기만 할 수 있습니다';
+
+/** 운영사가 남의 회사 건을 열었는가 — 보기만 한다(수정 · 삭제 · 출력 없음, 결정 2027-01-02). 회사 세션은 RLS 가 자기 건만 준다. */
+export const isViewOnlyOrg = (session: { role: ScopeRole; s020OrgId: number }, orgId: number): boolean =>
+  session.role === 'operator' && session.s020OrgId !== orgId;
+
+/** 새 건의 단체 — **운영사도 자기 회사만**(결정 2027-01-02). 다른 회사의 건은 보기만 한다(`parseOrgTarget`). */
+export function parseNewOrgTarget(
+  rawOrgId: unknown,
+  rawOrgCode: unknown,
+  session: { role: ScopeRole; s020OrgId: number },
+): Parsed<OrgTarget> {
+  const empty = rawOrgId === undefined || rawOrgId === null || rawOrgId === '';
+  const r = parseOrgTarget(empty && session.role === 'operator' ? session.s020OrgId : rawOrgId, rawOrgCode, session);
+  if (r.ok && r.value.orgId !== session.s020OrgId) return { ok: false, status: 403, message: NEW_FOR_OTHER_ORG };
+  return r;
+}
+
 // =============================================================================
 // 새 건의 머리 — 구분 + 단체
 // =============================================================================
@@ -155,7 +173,7 @@ export function parseCreateBody(
   session: { role: ScopeRole; s020OrgId: number },
 ): Parsed<CorpChangeCreateInput> {
   if (!isPlainObject(body)) return bad('body', '요청 형식이 올바르지 않습니다');
-  const org = parseOrgTarget(body.orgId, body.orgCode, session);
+  const org = parseNewOrgTarget(body.orgId, body.orgCode, session);
   if (!org.ok && org.status === 403) return org;
   if (!isCorpChangeType(body.changeType)) return bad('changeType', '변경 구분을 고르세요');
   if (!org.ok) return org;
@@ -260,26 +278,6 @@ export interface OfficerInput {
   addressDetail: string | null;
   /** 사임사유 — 구분이 사임일 때 화면이 보여 준다. 선택. ★ 사임이 아니면 늘 null 이다(받아도 버린다). */
   resignReason: string | null;
-  /**
-   * 주민번호 숫자 13자리(하이픈 없음).
-   *   · `undefined` — **안 바꾼다**(수정 때 칸을 비워 보냈다). 새로 만들 때는 「없음」이다
-   *   · 지우는 동작은 없다(결정 2026-10-10 — 필요하면 그때 따로 정한다)
-   */
-  rrn: string | undefined;
-}
-
-/** 주민번호 → 숫자 13자리. 모양이 아니면 null. */
-export function normalizeRrn(raw: string): string | null {
-  return isRrnShape(raw) ? raw.trim().replace('-', '') : null;
-}
-
-/**
- * 화면에 보이는 주민번호 — **앞 7자리 + ******`(`900101-1******`). 레거시와 같은 모양이다.
- * ★ 서버는 평문을 브라우저로 돌려주지 않는다. 화면은 이 값만 받는다. 임시 모드에서 사람이 막
- *   적은 번호도 표에는 이 모양으로만 보인다.
- */
-export function maskRrn(digits: string): string {
-  return `${digits.slice(0, 6)}-${digits.slice(6, 7)}******`;
 }
 
 /**
@@ -318,15 +316,8 @@ export function parseOfficerBody(raw: unknown, at?: string): Parsed<OfficerInput
     errors.push({ field: fieldOf('effectiveDate'), message: '효력일은 날짜(YYYY-MM-DD)로 입력하세요' });
   }
 
-  let rrn: string | undefined;
-  const rawRrn = textOrNull(raw.rrn);
-  if (rawRrn === undefined) {
-    errors.push({ field: fieldOf('rrn'), message: '주민등록번호는 숫자 13자리로 입력하세요' });
-  } else if (rawRrn !== null) {
-    const err = validateRrn(rawRrn, fieldOf('rrn'));
-    if (err) errors.push(err);
-    else rrn = normalizeRrn(rawRrn) ?? undefined;
-  }
+  // ★ 주민번호는 받지 않는다(결정 2027-01-02) — 값이 실려 오면 거절한다. 값은 안내에 싣지 않는다
+  if (raw.rrn !== undefined && raw.rrn !== null && raw.rrn !== '') errors.push({ field: fieldOf('rrn'), message: RRN_NOT_ACCEPTED });
 
   if (errors.length > 0) return badAt(errors);
   return {
@@ -341,7 +332,6 @@ export function parseOfficerBody(raw: unknown, at?: string): Parsed<OfficerInput
       addressDetail,
       // 사임이 아니면 비워 저장한다(2026-10-14)
       resignReason: kind === 'RESIGN' ? resignReason : null,
-      rrn,
     },
   };
 }
@@ -638,8 +628,6 @@ export interface CorpChangeOfficerView {
   address: string | null;
   addressDetail: string | null;
   resignReason: string | null;
-  /** ★ 마스킹된 것뿐이다. 평문 · 암호문은 내려가지 않는다. */
-  rrnMasked: string | null;
   sortOrder: number;
 }
 
@@ -702,6 +690,8 @@ export interface CorpChangeDetailResponse extends CorpChangeDraftResponse {
   createdOn: string;
   /** 변경 내용 · 임원을 고칠 수 있는가 — 서류작성중(P)일 때만(`canEditCorpChange`). */
   editable: boolean;
+  /** 운영사가 연 남의 회사 건 — 보기만(`isViewOnlyOrg`). */
+  viewOnly: boolean;
   /** 임원변경(OFFICER)만 채운다. 다른 구분은 빈 배열. */
   officers: CorpChangeOfficerView[];
 

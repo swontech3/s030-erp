@@ -74,24 +74,18 @@ describe('주민번호 판단', () => {
 });
 
 describe('사람 저장 제한', () => {
-  const P = { isFounder: true, isDirector: false, isAuditor: false, isRepresentative: false, hasAddress: false, hasNewRrn: false, rrn: null };
-  const ctx = { setup: S, entity: 'R' as const, otherFounders: 0, consented: true, today: TODAY };
+  const P = { isFounder: true, isDirector: false, isAuditor: false, isRepresentative: false, hasAddress: false, birthDate: '1990-01-01' };
+  const ctx = { setup: S, entity: 'R' as const, otherFounders: 0, consented: true };
   const f = (p: object, c: object = {}) => checkIncorpPersonLimits({ ...P, ...p }, { ...ctx, ...c }).map((e) => e.field);
-  it('외국인 · 미성년자는 주민번호 칸 · 정상은 통과', () => {
-    expect(checkIncorpPersonLimits({ ...P, rrn: '900101-5000000' }, ctx)).toEqual([{ field: 'rrn', message: S.texts.ERR_FOREIGN }]);
-    expect(checkIncorpPersonLimits({ ...P, rrn: '150101-3000000' }, ctx)).toEqual([{ field: 'rrn', message: S.texts.ERR_MINOR }]);
-    expect(f({ rrn: '900101-1000000', hasNewRrn: true, hasAddress: true })).toEqual([]);
-  });
   it('3명째 발기인 — 유한회사는 정한 글', () => {
     expect(f({}, { otherFounders: 2 })).toEqual(['isFounder']);
     expect(checkIncorpPersonLimits(P, { ...ctx, entity: 'A', otherFounders: 2 })[0]?.message).toBe('사원은 2명 이하로 등록해 주세요.');
     expect(f({ isFounder: false }, { otherFounders: 2 })).toEqual([]);
   });
-  it('발기인이 아닌 임원 · 동의 없는 주민번호 · 주소', () => {
+  it('발기인이 아닌 임원 · 동의 없는 주소', () => {
     expect(f({ isFounder: false, isDirector: true })).toEqual(['roles']);
-    expect(f({ hasNewRrn: true }, { consented: false })).toEqual(['consent']);
-    expect(f({ hasAddress: true }, { consented: false })).toEqual(['consent']);
-    expect(f({}, { consented: false })).toEqual([]);
+    expect(f({ hasAddress: true, isFounder: false }, { consented: false })).toEqual(['consent']);
+    expect(f({ birthDate: null, isFounder: false }, { consented: false })).toEqual([]);
   });
 });
 

@@ -12,7 +12,6 @@ import type { CorpChangeListFilter } from '@swonbiz/shared/domain/corp-change-li
 import { ARTICLES_APPLIED_LOCK_MESSAGE, ARTICLES_STALE_MESSAGE } from '@swonbiz/shared/domain/legal-articles';
 import { registerCorpChangeRoutes, type CorpChangeDeps } from './corpChanges.ts';
 import { listCorpChanges } from '../db/corpChanges.ts';
-import { encrypt } from '../lib/crypto.ts';
 import type {
   BbiyongCompanyDefaults,
   LegalOrgInput,
@@ -52,6 +51,7 @@ function fakeDeps(): CorpChangeDeps & { filters: CorpChangeListFilter[]; who: nu
   const who: number[] = [];
   return {
     filters,
+    screens: async () => ['s040100010', 's040100020', 's040200010', 's040200011'],
     who,
     list: async (s, f) => {
       filters.push(f);
@@ -86,7 +86,7 @@ async function build(who: ErpSession, deps: CorpChangeDeps): Promise<FastifyInst
 
 describe('GET /legal/corp-changes — 선택지', () => {
   it('★★ CEO_CHG · S · A(제출) 는 선택지에 없다 · 이름은 코드표의 것', async () => {
-    const a = await build(session('operator', 1), fakeDeps());
+    const a = await build(session('operator', 9003), fakeDeps());
     const body = (await a.inject({ method: 'GET', url: '/legal/corp-changes' })).json();
     expect(body.changeTypes).toEqual([
       { code: 'CEO_ADDR', name: '대표이사 주소변경' },
@@ -103,7 +103,7 @@ describe('GET /legal/corp-changes — 선택지', () => {
 
 describe('GET /legal/corp-changes — 운영사 · 회사', () => {
   it('★ 회사 세션도 403 이 아니다 — 자기 단체로 부른다(무엇이 보이는지는 RLS)', async () => {
-    for (const s of [session('operator', 1), session('tenant', 9003)]) {
+    for (const s of [session('operator', 9003), session('tenant', 9003)]) {
       const deps = fakeDeps();
       const a = await build(s, deps);
       const res = await a.inject({ method: 'GET', url: '/legal/corp-changes' });
@@ -118,7 +118,7 @@ describe('GET /legal/corp-changes — 운영사 · 회사', () => {
 describe('GET /legal/corp-changes — 필터', () => {
   const filterOf = async (qs: string) => {
     const deps = fakeDeps();
-    const a = await build(session('operator', 1), deps);
+    const a = await build(session('operator', 9003), deps);
     const res = await a.inject({ method: 'GET', url: `/legal/corp-changes${qs}` });
     return { status: res.statusCode, filter: deps.filters[0], body: res.json() };
   };
@@ -242,6 +242,7 @@ function fakeDb(
     },
   };
   const deps: CorpChangeDeps = {
+    screens: async () => ['s040100010', 's040100020', 's040200010', 's040200011'],
     list: async () => [],
     codes: async () => ({ types: TYPE_ROWS, statuses: STATUS_ROWS }),
     run: async (_s, fn) => {
@@ -305,10 +306,12 @@ describe('POST /legal/corp-changes — 첫 저장(새 건)', () => {
     expect(res.json().id).toBe(insert.params[0]);
   });
 
-  it('운영사 — 단체 필수 · 단체코드는 형식만 본다(표시용)', async () => {
+  it('운영사 — 새 건은 자기 회사만 · 단체코드는 형식만 본다(표시용)', async () => {
     const db = fakeDb();
-    const a = await build(session('operator', 1), db.deps);
-    expect((await a.inject({ method: 'POST', url: '/legal/corp-changes', payload: { changeType: 'NAME' } })).statusCode).toBe(400);
+    const a = await build(session('operator', 9003), db.deps);
+    const other = await a.inject({ method: 'POST', url: '/legal/corp-changes', payload: { changeType: 'NAME', orgId: 9001 } });
+    expect(other.statusCode).toBe(403);
+    expect(db.runs()).toBe(0);
     expect(
       (await a.inject({ method: 'POST', url: '/legal/corp-changes', payload: { changeType: 'NAME', orgId: 9003, orgCode: 'Z-9' } })).statusCode,
     ).toBe(400);
@@ -319,10 +322,10 @@ describe('POST /legal/corp-changes — 첫 저장(새 건)', () => {
     expect(db.seen.some((s) => /link_org_code/.test(s.sql))).toBe(false);
   });
 
-  it('★★ 임원까지 한 번에 — 주민번호는 암호화 · 평문이 어디에도 없다 · 단체는 건의 것', async () => {
-    const officerRow = { id: 'o', name: '김', change_kind: 'APPOINT', position: null, effective_date: null, zip_code: null, address: null, address_detail: null, rrn_masked: '900101-1******', sort_order: 1 };
+  it('★★ 임원까지 한 번에 — 주민번호 칸은 쓰지 않는다 · 단체는 건의 것', async () => {
+    const officerRow = { id: 'o', name: '김', change_kind: 'APPOINT', position: null, effective_date: null, zip_code: null, address: null, address_detail: null, sort_order: 1 };
     const db = fakeDb([{ match: INS_OFFICER, rows: [officerRow] }]);
-    const a = await build(session('operator', 1), db.deps);
+    const a = await build(session('operator', 9003), db.deps);
     const res = await a.inject({
       method: 'POST',
       url: '/legal/corp-changes',
@@ -331,25 +334,22 @@ describe('POST /legal/corp-changes — 첫 저장(새 건)', () => {
         orgId: 9003,
         payload: { resolutionDate: '2026-10-01' },
         officers: [
-          { name: '김', changeKind: 'APPOINT', rrn: '900101-1234567' },
+          { name: '김', changeKind: 'APPOINT' },
           { name: '이', changeKind: 'RESIGN' },
         ],
       },
     });
     expect(res.statusCode).toBe(201);
-    expect(res.body).not.toContain('1234567');
     const officers = db.seen.filter((s) => INS_OFFICER.test(s.sql));
     expect(officers).toHaveLength(2);
     const caseId = db.seen.find((s) => INS_CHANGE.test(s.sql))!.params[0];
     expect(officers.every((o) => o.params[1] === caseId && o.params[2] === 9003)).toBe(true);
-    expect(JSON.stringify(db.seen.map((s) => s.params))).not.toContain('9001011234567');
-    expect(officers[0]!.params[10]).toMatch(/^v1\./);
-    expect(officers[1]!.params[10]).toBeNull();
+    expect(officers.every((o) => !o.sql.includes('rrn_'))).toBe(true);
   });
 
   it('★★ 하나라도 틀리면 아무것도 만들지 않는다 — 칸별 오류를 다 모은다 · DB 에 닿지 않는다', async () => {
     const db = fakeDb();
-    const a = await build(session('operator', 1), db.deps);
+    const a = await build(session('operator', 9003), db.deps);
     const res = await a.inject({
       method: 'POST',
       url: '/legal/corp-changes',
@@ -364,6 +364,7 @@ describe('POST /legal/corp-changes — 첫 저장(새 건)', () => {
     expect(res.body).not.toContain('900101-1234567');
     expect(res.json().errors.map((e: { field: string }) => e.field)).toEqual([
       'resolutionDate',
+      'officers.0.rrn',
       'officers.1.effectiveDate',
       'officers.1.rrn',
     ]);
@@ -372,7 +373,7 @@ describe('POST /legal/corp-changes — 첫 저장(새 건)', () => {
 
   it('임원변경이 아닌 구분에 임원이 오면 400', async () => {
     const db = fakeDb();
-    const a = await build(session('operator', 1), db.deps);
+    const a = await build(session('operator', 9003), db.deps);
     const res = await a.inject({ method: 'POST', url: '/legal/corp-changes', payload: { changeType: 'NAME', orgId: 9003, officers: [{ name: '김' }] } });
     expect(res.statusCode).toBe(400);
     expect(res.json().errors[0].field).toBe('officers');
@@ -381,7 +382,7 @@ describe('POST /legal/corp-changes — 첫 저장(새 건)', () => {
 
   it.each([['CEO_CHG'], ['name'], [undefined]])('변경 구분 %s 은 400', async (changeType) => {
     const db = fakeDb();
-    const a = await build(session('operator', 1), db.deps);
+    const a = await build(session('operator', 9003), db.deps);
     const res = await a.inject({ method: 'POST', url: '/legal/corp-changes', payload: { changeType, orgId: 9003 } });
     expect(res.statusCode).toBe(400);
     expect(db.runs()).toBe(0);
@@ -391,7 +392,7 @@ describe('POST /legal/corp-changes — 첫 저장(새 건)', () => {
 describe('GET /legal/corp-changes/draft — 임시 모드', () => {
   it('★ 건을 읽지 않는다 · 경로가 :id 로 새지 않는다', async () => {
     const db = fakeDb();
-    const a = await build(session('operator', 1), db.deps);
+    const a = await build(session('operator', 9003), db.deps);
     const res = await a.inject({ method: 'GET', url: '/legal/corp-changes/draft?changeType=HQ&orgId=9003&orgCode=Z99' });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toMatchObject({ orgId: 9003, orgCode: 'Z99', changeType: 'HQ', status: 'P' });
@@ -420,7 +421,7 @@ describe('PATCH /legal/corp-changes/:id — 변경 내용', () => {
   it('★ 서류작성중(P)이 아니면 409 — 제출(A) · 완료(C) 등', async () => {
     for (const status of ['A', 'C', 'E', 'X']) {
       const db = fakeDb([CHANGE_ROW({ change_type: 'NAME', status })]);
-      const a = await build(session('operator', 1), db.deps);
+      const a = await build(session('operator', 9003), db.deps);
       const res = await a.inject({ method: 'PATCH', url: '/legal/corp-changes/cc-1', payload: { payload: { newName: '새이름' } } });
       expect(res.statusCode).toBe(409);
       expect(db.seen.some((s) => /^s*UPDATE/.test(s.sql))).toBe(false);
@@ -446,14 +447,13 @@ describe('PATCH /legal/corp-changes/:id — 변경 내용', () => {
 
   it('구분을 바꾸려 하면 400', async () => {
     const db = fakeDb([CHANGE_ROW({ change_type: 'NAME' })]);
-    const a = await build(session('operator', 1), db.deps);
+    const a = await build(session('operator', 9003), db.deps);
     const res = await a.inject({ method: 'PATCH', url: '/legal/corp-changes/cc-1', payload: { changeType: 'HQ', payload: {} } });
     expect(res.statusCode).toBe(400);
   });
 });
 
 describe('임원 — /legal/corp-changes/:id/officers', () => {
-  const RRN = '9001011234567';
   const officerRow = {
     id: 'o-1',
     name: '김임원',
@@ -463,47 +463,32 @@ describe('임원 — /legal/corp-changes/:id/officers', () => {
     zip_code: null,
     address: null,
     address_detail: null,
-    rrn_masked: '900101-1******',
     sort_order: 1,
   };
 
-  it('★★ 주민번호는 암호화해 넣고 · 응답에는 마스킹만 · 평문이 어디에도 없다', async () => {
+  it('★★ 임원 추가 — 주민번호 칸은 읽지도 쓰지도 않는다 · 단체는 부모 건의 것', async () => {
     const db = fakeDb([CHANGE_ROW(), { match: /INSERT INTO public\.tb_s080_corp_change_officers/, rows: [officerRow] }]);
     const a = await build(session('tenant', 9003), db.deps);
-    const res = await a.inject({
-      method: 'POST',
-      url: '/legal/corp-changes/cc-1/officers',
-      payload: { name: '김임원', changeKind: 'APPOINT', position: '이사', rrn: '900101-1234567' },
-    });
+    const res = await a.inject({ method: 'POST', url: '/legal/corp-changes/cc-1/officers', payload: { name: '김임원', changeKind: 'APPOINT', position: '이사' } });
     expect(res.statusCode).toBe(201);
-    expect(res.body).not.toContain(RRN);
-    expect(res.body).not.toContain('1234567');
-    expect(res.json().rrnMasked).toBe('900101-1******');
-
+    expect(res.body).not.toContain('rrn');
     const insert = db.seen.find((s) => /INSERT INTO public\.tb_s080_corp_change_officers/.test(s.sql))!;
-    // ★ 평문이 어느 자리에도 없다 · cipher 는 v1 덩어리 · rrn_iv 는 NULL(SQL 에 박혀 있다)
-    expect(JSON.stringify(insert.params)).not.toContain(RRN);
-    expect(insert.params[10]).toMatch(/^v1\./);
-    expect(insert.params[11]).toBe('900101-1******');
-    expect(insert.sql).toMatch(/\$11, NULL, \$12/);
-    // 단체 ID 는 부모 건의 것
+    expect(insert.sql).not.toContain('rrn_');
     expect(insert.params[2]).toBe(9003);
   });
 
-  it.each([['12345'], ['900101-123456X'], ['9001011234567890']])(
-    '★ 주민번호 형식 오류 %s 는 400 — DB 에 닿지 않는다',
-    async (rrn) => {
-      const db = fakeDb([CHANGE_ROW()]);
-      const a = await build(session('operator', 1), db.deps);
-      const res = await a.inject({ method: 'POST', url: '/legal/corp-changes/cc-1/officers', payload: { name: '김', rrn } });
-      expect(res.statusCode).toBe(400);
-      expect(db.seen).toHaveLength(0);
-    },
-  );
+  it.each([['900101-1234567'], ['12345']])('★★ 주민번호 %s 가 실려 오면 400 — 받지 않는다 · DB 에 닿지 않는다 · 응답에 되비치지 않는다', async (rrn) => {
+    const db = fakeDb([CHANGE_ROW()]);
+    const a = await build(session('operator', 9003), db.deps);
+    const res = await a.inject({ method: 'POST', url: '/legal/corp-changes/cc-1/officers', payload: { name: '김', rrn } });
+    expect(res.statusCode).toBe(400);
+    expect(res.body).not.toContain(rrn);
+    expect(db.seen).toHaveLength(0);
+  });
 
-  it('★ 수정 때 주민번호를 비우면 그대로 둔다 · 수정 · 삭제는 건 ID 를 함께 건다', async () => {
+  it('★ 빈 주민번호는 지나보낸다 · 수정 · 삭제는 건 ID 를 함께 건다', async () => {
     const db = fakeDb([CHANGE_ROW(), { match: /UPDATE public\.tb_s080_corp_change_officers/, rows: [officerRow] }]);
-    const a = await build(session('operator', 1), db.deps);
+    const a = await build(session('operator', 9003), db.deps);
     const res = await a.inject({
       method: 'PATCH',
       url: '/legal/corp-changes/cc-1/officers/o-1',
@@ -511,14 +496,14 @@ describe('임원 — /legal/corp-changes/:id/officers', () => {
     });
     expect(res.statusCode).toBe(200);
     const upd = db.seen.find((s) => /UPDATE public\.tb_s080_corp_change_officers/.test(s.sql))!;
-    expect(upd.sql).not.toContain('rrn_cipher');
+    expect(upd.sql).not.toContain('rrn_');
     expect(upd.sql).toContain('WHERE id = $1 AND corp_change_id = $2');
     expect(upd.params.slice(0, 2)).toEqual(['o-1', 'cc-1']);
     await a.close();
     app = null;
 
     const del = fakeDb([CHANGE_ROW()]);
-    const b = await build(session('operator', 1), del.deps);
+    const b = await build(session('operator', 9003), del.deps);
     // 맞는 줄이 없으면(다른 건의 임원) 404
     expect((await b.inject({ method: 'DELETE', url: '/legal/corp-changes/cc-1/officers/other' })).statusCode).toBe(404);
     expect(del.seen.find((s) => /DELETE/.test(s.sql))!.sql).toContain('corp_change_id = $2');
@@ -527,7 +512,7 @@ describe('임원 — /legal/corp-changes/:id/officers', () => {
   it('임원변경이 아닌 건 · P 가 아닌 건은 409', async () => {
     for (const over of [{ change_type: 'NAME' }, { status: 'A' }]) {
       const db = fakeDb([CHANGE_ROW(over)]);
-      const a = await build(session('operator', 1), db.deps);
+      const a = await build(session('operator', 9003), db.deps);
       const res = await a.inject({ method: 'POST', url: '/legal/corp-changes/cc-1/officers', payload: { name: '김' } });
       expect(res.statusCode).toBe(409);
       expect(db.seen.some((s) => /INSERT/.test(s.sql))).toBe(false);
@@ -549,7 +534,7 @@ describe('비입주사 회사 정보 — [저장] 하나로(첫 저장 · PATCH 
 
   it('★★ 단체 기준 옛 경로는 없다 — PUT /company-info 는 404(:id 로도 새지 않는다)', async () => {
     const db = fakeDb();
-    const a = await build(session('operator', 1), db.deps);
+    const a = await build(session('operator', 9003), db.deps);
     expect((await a.inject({ method: 'PUT', url: '/legal/corp-changes/company-info', payload: company })).statusCode).toBe(404);
     expect((await a.inject({ method: 'PUT', url: '/legal/corp-changes/cc-1/company-info', payload: company })).statusCode).toBe(404);
     expect(db.runs()).toBe(0);
@@ -557,7 +542,7 @@ describe('비입주사 회사 정보 — [저장] 하나로(첫 저장 · PATCH 
 
   it('첫 저장 — 건과 회사 정보를 같은 트랜잭션(run 한 번)에서 · 회사 단체는 건의 단체', async () => {
     const db = fakeDb([codes]);
-    const a = await build(session('operator', 1), db.deps);
+    const a = await build(session('operator', 9003), db.deps);
     const res = await a.inject({
       method: 'POST',
       url: '/legal/corp-changes',
@@ -577,7 +562,7 @@ describe('비입주사 회사 정보 — [저장] 하나로(첫 저장 · PATCH 
     ];
     for (const [answers, body, status] of cases) {
       const db = fakeDb(answers);
-      const a = await build(session('operator', 1), db.deps);
+      const a = await build(session('operator', 9003), db.deps);
       const res = await a.inject({
         method: 'POST',
         url: '/legal/corp-changes',
@@ -593,7 +578,7 @@ describe('비입주사 회사 정보 — [저장] 하나로(첫 저장 · PATCH 
 
   it('첫 저장 — 회사 칸 모양 · 길이 오류는 변경 내용 오류와 함께 모은다 · DB 에 닿지 않는다', async () => {
     const db = fakeDb();
-    const a = await build(session('operator', 1), db.deps);
+    const a = await build(session('operator', 9003), db.deps);
     const res = await a.inject({
       method: 'POST',
       url: '/legal/corp-changes',
@@ -626,7 +611,7 @@ describe('비입주사 회사 정보 — [저장] 하나로(첫 저장 · PATCH 
 
   it('PATCH — 변경 내용과 회사 정보를 같이 저장하고 새 상세를 돌려준다', async () => {
     const db = fakeDb([CHANGE_ROW({ change_type: 'NAME' }), codes]);
-    const a = await build(session('operator', 1), db.deps);
+    const a = await build(session('operator', 9003), db.deps);
     const res = await a.inject({ method: 'PATCH', url: '/legal/corp-changes/cc-1', payload: { payload: { newName: '새' }, company } });
     expect(res.statusCode).toBe(200);
     expect(db.runs()).toBe(1);
@@ -642,7 +627,7 @@ describe('비입주사 회사 정보 — [저장] 하나로(첫 저장 · PATCH 
     ];
     for (const [answers, body, status] of cases) {
       const db = fakeDb([CHANGE_ROW({ change_type: 'NAME' }), ...answers]);
-      const a = await build(session('operator', 1), db.deps);
+      const a = await build(session('operator', 9003), db.deps);
       const res = await a.inject({ method: 'PATCH', url: '/legal/corp-changes/cc-1', payload: { payload: { newName: '새' }, company: body } });
       expect(res.statusCode).toBe(status);
       expect(db.seen.some((s) => UPD_PAYLOAD.test(s.sql) || UPSERT_ORG.test(s.sql))).toBe(false);
@@ -653,7 +638,7 @@ describe('비입주사 회사 정보 — [저장] 하나로(첫 저장 · PATCH 
 
   it('PATCH — company 를 안 실으면 회사 정보를 건드리지 않는다', async () => {
     const db = fakeDb([CHANGE_ROW({ change_type: 'NAME' })]);
-    const a = await build(session('operator', 1), db.deps);
+    const a = await build(session('operator', 9003), db.deps);
     const res = await a.inject({ method: 'PATCH', url: '/legal/corp-changes/cc-1', payload: { payload: { newName: '새' } } });
     expect(res.statusCode).toBe(200);
     expect(db.seen.some((s) => UPSERT_ORG.test(s.sql))).toBe(false);
@@ -676,7 +661,7 @@ describe('비입주사 회사 정보 → 삐용 보내기(결정 2026-10-22)', (
 
   it('★★ 첫 저장 — 커밋 뒤에 보낸다 · 단체코드는 팝업 값 · 보내기에는 저장 모양(하이픈)으로 넘긴다(숫자만으로는 legalOrgPatchOf) · 응답에 결과', async () => {
     const db = fakeDb([codes]);
-    const a = await build(session('operator', 1), db.deps);
+    const a = await build(session('operator', 9003), db.deps);
     const res = await a.inject({
       method: 'POST',
       url: '/legal/corp-changes',
@@ -694,7 +679,7 @@ describe('비입주사 회사 정보 → 삐용 보내기(결정 2026-10-22)', (
 
   it('★★ PATCH — 단체코드는 건의 것 · 실패해도 저장은 그대로(200) · 사유를 응답에 싣는다', async () => {
     const db = fakeDb([CHANGE_ROW({ change_type: 'NAME' }), codes], null, { kind: 'failed', reason: '삐용이 거절했다' });
-    const a = await build(session('operator', 1), db.deps);
+    const a = await build(session('operator', 9003), db.deps);
     const res = await a.inject({ method: 'PATCH', url: '/legal/corp-changes/cc-1', payload: { payload: { newName: '새' }, company } });
     expect(res.statusCode).toBe(200);
     expect(db.seen.some((s) => UPSERT_ORG.test(s.sql))).toBe(true);
@@ -704,7 +689,7 @@ describe('비입주사 회사 정보 → 삐용 보내기(결정 2026-10-22)', (
 
   it('회사 정보를 안 실으면 보내지 않는다 — PATCH 응답의 companySync 는 null', async () => {
     const db = fakeDb([CHANGE_ROW({ change_type: 'NAME' })]);
-    const a = await build(session('operator', 1), db.deps);
+    const a = await build(session('operator', 9003), db.deps);
     const res = await a.inject({ method: 'PATCH', url: '/legal/corp-changes/cc-1', payload: { payload: { newName: '새' } } });
     expect(res.statusCode).toBe(200);
     expect(res.json().companySync).toBeNull();
@@ -713,9 +698,9 @@ describe('비입주사 회사 정보 → 삐용 보내기(결정 2026-10-22)', (
 
   it('★ 저장이 거절되면(입주사 409 · 회사 세션 403 · 칸 오류 400) 보내지 않는다', async () => {
     const cases: [ErpSession, { match: RegExp; rows: unknown[] }[], Record<string, unknown>, number][] = [
-      [session('operator', 1), [TENANT, codes], company, 409],
+      [session('operator', 9003), [TENANT, codes], company, 409],
       [session('tenant', 9003), [codes], company, 403],
-      [session('operator', 1), [codes], { ...company, tel: 5 }, 400],
+      [session('operator', 9003), [codes], { ...company, tel: 5 }, 400],
     ];
     for (const [who, answers, body, status] of cases) {
       const db = fakeDb([CHANGE_ROW({ change_type: 'NAME' }), ...answers]);
@@ -735,7 +720,7 @@ describe('비입주사 회사 정보의 기본값 — 삐용 값으로 빈 칸�
 
   it('★ 법무 회사 정보가 없으면 회사명 · 대표자명을 채우고 「저장 전」 칸으로 알린다 · 쓰지 않는다', async () => {
     const db = fakeDb([], { orgName: '주식회사 삐용', repName: '김대표' });
-    const a = await build(session('operator', 1), db.deps);
+    const a = await build(session('operator', 9003), db.deps);
     const body = (await a.inject({ method: 'GET', url: draftUrl })).json();
     expect(body.company).toMatchObject({
       displayName: '주식회사 삐용',
@@ -750,14 +735,14 @@ describe('비입주사 회사 정보의 기본값 — 삐용 값으로 빈 칸�
 
   it('★ 저장된 값이 우선 — 빈 칸만 채운다', async () => {
     const db = fakeDb([LEGAL_ROW({ legal_name: '등기 상호', ceo_name: null })], { orgName: '삐용 이름', repName: '김대표' });
-    const a = await build(session('operator', 1), db.deps);
+    const a = await build(session('operator', 9003), db.deps);
     const body = (await a.inject({ method: 'GET', url: draftUrl })).json();
     expect(body.company).toMatchObject({ legalName: '등기 상호', ceoName: '김대표', defaultedFields: ['ceoName'] });
   });
 
   it('★★ 대표자는 삐용 「대표자」가 저장된 값보다 우선 — 저장값은 고치지 않는다(2026-11-19)', async () => {
     const db = fakeDb([LEGAL_ROW({ legal_name: '(주)에스원테크', ceo_name: '최현수' })], { orgName: '에스원테크', repName: '이정희' });
-    const a = await build(session('operator', 1), db.deps);
+    const a = await build(session('operator', 9003), db.deps);
     const body = (await a.inject({ method: 'GET', url: draftUrl })).json();
     expect(body.company).toMatchObject({ legalName: '(주)에스원테크', ceoName: '이정희', defaultedFields: ['ceoName'] });
     expect(db.seen.some((s) => /^\s*(INSERT|UPDATE)/.test(s.sql))).toBe(false);
@@ -765,11 +750,11 @@ describe('비입주사 회사 정보의 기본값 — 삐용 값으로 빈 칸�
 
   it('★ 완료된 법인설립 건의 상호 위치를 함께 준다(「서류에 쓰이는 상호」, 결정 2026-11-06) — 없으면 null', async () => {
     const withPos = fakeDb([LEGAL_ROW({ legal_name: '시험', member_type: 'A' }), { match: /company_type_position FROM public.tb_s080_incorporations/, rows: [{ company_type_position: 'B' }] }]);
-    const a = await build(session('operator', 1), withPos.deps);
+    const a = await build(session('operator', 9003), withPos.deps);
     expect((await a.inject({ method: 'GET', url: draftUrl })).json().company).toMatchObject({ legalName: '시험', memberType: 'A', namePosition: 'B' });
     await a.close();
     const none = fakeDb([LEGAL_ROW({ legal_name: '시험', member_type: 'A' })]);
-    const b = await build(session('operator', 1), none.deps);
+    const b = await build(session('operator', 9003), none.deps);
     expect((await b.inject({ method: 'GET', url: draftUrl })).json().company.namePosition).toBeNull();
     await b.close();
     app = null;
@@ -777,7 +762,7 @@ describe('비입주사 회사 정보의 기본값 — 삐용 값으로 빈 칸�
 
   it('조회 실패(null)면 칸을 비워 두고 회사명은 단체코드', async () => {
     const db = fakeDb([], null);
-    const a = await build(session('operator', 1), db.deps);
+    const a = await build(session('operator', 9003), db.deps);
     const body = (await a.inject({ method: 'GET', url: draftUrl })).json();
     expect(body.company).toMatchObject({ displayName: 'Z99', legalName: null, ceoName: null, defaultedFields: [] });
   });
@@ -787,7 +772,7 @@ describe('비입주사 회사 정보의 기본값 — 삐용 값으로 빈 칸�
       [{ match: /FROM public\.tb_s080_companies\s+WHERE link_s020_org_id/, rows: [{ company_id: 'c-1', company_name: null }] }],
       { orgName: '삐용 이름' },
     );
-    const a = await build(session('operator', 1), db.deps);
+    const a = await build(session('operator', 9003), db.deps);
     const body = (await a.inject({ method: 'GET', url: draftUrl })).json();
     expect(body.company).toMatchObject({ isTenant: true, legalName: null, defaultedFields: [] });
     expect(db.asked).toEqual([]);
@@ -813,14 +798,14 @@ describe('비입주사 회사 정보의 기본값 — 삐용 값으로 빈 칸�
       ],
     };
     const db = fakeDb([codes], { orgName: '(유)삐용' });
-    const a = await build(session('operator', 1), db.deps);
+    const a = await build(session('operator', 9003), db.deps);
     const body = (await a.inject({ method: 'GET', url: draftUrl })).json();
     expect(body.company).toMatchObject({ memberType: 'A', memberTypeName: '유한회사', defaultedFields: ['legalName', 'memberType'] });
   });
 
   it('★ 숫자 칸 자릿수가 틀리면 400(company.tel) — 변경 내용도 안 바뀐다', async () => {
     const db = fakeDb([CHANGE_ROW({ change_type: 'NAME' })]);
-    const a = await build(session('operator', 1), db.deps);
+    const a = await build(session('operator', 9003), db.deps);
     const res = await a.inject({
       method: 'PATCH',
       url: '/legal/corp-changes/cc-1',
@@ -833,7 +818,7 @@ describe('비입주사 회사 정보의 기본값 — 삐용 값으로 빈 칸�
 
   it('실패 응답에는 부르지 않는다', async () => {
     const db = fakeDb([], { orgName: 'x' });
-    const a = await build(session('operator', 1), db.deps);
+    const a = await build(session('operator', 9003), db.deps);
     expect((await a.inject({ method: 'GET', url: '/legal/corp-changes/nope' })).statusCode).toBe(404);
     expect(db.asked).toEqual([]);
   });
@@ -866,7 +851,7 @@ describe('POST /legal/corp-changes/:id/transition — 상태 전이', () => {
     answers: { match: RegExp; rows: unknown[] }[] = [],
   ) {
     const db = fakeDb([CHANGE_ROW(row), STATUS_UPDATE, ...answers]);
-    const a = await build(session(role, role === 'operator' ? 1 : 9003), db.deps);
+    const a = await build(session(role, 9003), db.deps);
     const res = await a.inject({ method: 'POST', url: URL, payload: { from: row.status, to, ...extra } });
     await a.close();
     app = null;
@@ -927,7 +912,7 @@ describe('POST /legal/corp-changes/:id/transition — 상태 전이', () => {
 
   it('★★ 제출(A)은 없다 — A 로 가는 요청은 400(모르는 상태) · DB 에 닿지 않는다', async () => {
     const db = fakeDb([CHANGE_ROW({ change_type: 'NAME', status: 'E' })]);
-    const a = await build(session('operator', 1), db.deps);
+    const a = await build(session('operator', 9003), db.deps);
     expect((await a.inject({ method: 'POST', url: URL, payload: { from: 'E', to: 'A' } })).statusCode).toBe(400);
     expect(db.seen).toHaveLength(0);
   });
@@ -946,7 +931,7 @@ describe('POST /legal/corp-changes/:id/transition — 상태 전이', () => {
   it('★★ 화면이 본 상태가 낡았으면 409 — 잠가서 읽고 · 쓰지 않는다', async () => {
     // 운영사가 C 를 보고 완료 취소(C→E)를 눌렀는데 그새 취소(X)됐다 — 덮지 않고 막혀야 한다
     const db = fakeDb([CHANGE_ROW({ change_type: 'NAME', status: 'X', status_before_cancel: 'C' }), STATUS_UPDATE]);
-    const a = await build(session('operator', 1), db.deps);
+    const a = await build(session('operator', 9003), db.deps);
     const res = await a.inject({ method: 'POST', url: URL, payload: { from: 'C', to: 'E' } });
     expect(res.statusCode).toBe(409);
     expect(res.json().error).toBe('stale_status');
@@ -957,7 +942,7 @@ describe('POST /legal/corp-changes/:id/transition — 상태 전이', () => {
   it('본문 모양이 틀리면 400 — DB 에 닿지 않는다(from 없음 · 모르는 상태 · 취소 아닌데 사유)', async () => {
     for (const payload of [{ to: 'E' }, { from: 'P', to: 'S' }, { from: 'E', to: 'C', cancelReason: '왜' }]) {
       const db = fakeDb([CHANGE_ROW()]);
-      const a = await build(session('operator', 1), db.deps);
+      const a = await build(session('operator', 9003), db.deps);
       expect((await a.inject({ method: 'POST', url: URL, payload })).statusCode).toBe(400);
       expect(db.seen).toHaveLength(0);
       await a.close();
@@ -1205,7 +1190,7 @@ describe('DELETE /legal/corp-changes/:id — 삭제', () => {
   const dels = (db: ReturnType<typeof fakeDb>) => db.seen.filter((s) => /^DELETE/.test(s.sql.trim()));
   async function remove(role: ScopeRole, status: string, from: string | null = status) {
     const db = fakeDb([CHANGE_ROW({ status }), { match: /DELETE FROM public\.tb_s080_corp_changes /, rows: [{}] }]);
-    const a = await build(session(role, role === 'operator' ? 1 : 9003), db.deps);
+    const a = await build(session(role, 9003), db.deps);
     const res = await a.inject({ method: 'DELETE', url: `/legal/corp-changes/cc-1${from === null ? '' : `?from=${from}`}` });
     await a.close();
     app = null;
@@ -1246,7 +1231,7 @@ describe('DELETE /legal/corp-changes/:id — 삭제', () => {
 
 describe('GET /legal/corp-changes/:id — 버튼 재료(4단계)', () => {
   async function detail(role: ScopeRole, row: Record<string, unknown>) {
-    const a = await build(session(role, role === 'operator' ? 1 : 9003), fakeDb([CHANGE_ROW(row)]).deps);
+    const a = await build(session(role, 9003), fakeDb([CHANGE_ROW(row)]).deps);
     const body = (await a.inject({ method: 'GET', url: '/legal/corp-changes/cc-1' })).json();
     await a.close();
     app = null;
@@ -1356,8 +1341,6 @@ describe('GET /legal/corp-changes/:id/print — 서류 출력', () => {
     ],
   };
   const CODES = { match: /FROM public\.tb_s080_codes_line/, rows: [{ category: 'LAW_CNG_TP', code: 'OFFICER', name: '임원변경' }] };
-  const SECRETS = /rrn_cipher\s+FROM public\.tb_s080_corp_change_officers/;
-  const secrets = (rows: { name: string; change_kind: string; rrn_cipher: string | null }[]) => ({ match: SECRETS, rows });
 
   async function print(
     answers: { match: RegExp; rows: unknown[] }[],
@@ -1366,7 +1349,7 @@ describe('GET /legal/corp-changes/:id/print — 서류 출력', () => {
     const role = opts.role ?? 'operator';
     // ★ 스냅샷 답을 건 답보다 앞에 둔다 — 건 읽기 정규식이 스냅샷 SELECT 에도 걸린다
     const db = fakeDb([...answers, CHANGE_ROW({ status: opts.status ?? 'E', change_type: 'OFFICER' })]);
-    const a = await build(session(role, role === 'operator' ? 1 : 9003), db.deps);
+    const a = await build(session(role, 9003), db.deps);
     const res = await a.inject({ method: 'GET', url: `${URL}${opts.qs ?? ''}` });
     await a.close();
     app = null;
@@ -1396,18 +1379,9 @@ describe('GET /legal/corp-changes/:id/print — 서류 출력', () => {
     });
   });
 
-  it('★★ 200 — 건마다 1장 · 임원마다 그 구분 임원만 · 주민번호 전체 · no-store', async () => {
-    const { res } = await print(
-      [
-        SNAP(),
-        FORMS([CASE_FORM, OFFICER_FORM]),
-        SETTINGS,
-        CODES,
-        secrets([
-          { name: '김갑', change_kind: 'REELECT', rrn_cipher: encrypt('9001011234567') },
-          { name: '이을', change_kind: 'APPOINT', rrn_cipher: encrypt('8001012345678') },
-        ]),
-      ],
+  it('★★ 200 — 건마다 1장 · 임원마다 그 구분 임원만 · 주민번호는 자리 표시만 · no-store', async () => {
+    const { res, db } = await print(
+      [SNAP(), FORMS([CASE_FORM, OFFICER_FORM]), SETTINGS, CODES],
       { qs: '?applyDate=2026-10-11&writeDate=2026-10-12' },
     );
     expect(res.statusCode).toBe(200);
@@ -1432,15 +1406,16 @@ describe('GET /legal/corp-changes/:id/print — 서류 출력', () => {
     const sheets = body.documents[1].sheets;
     expect(sheets).toHaveLength(1);
     expect(sheets[0].officerName).toBe('김갑');
-    expect(sheets[0].values).toMatchObject({ officerName: '김갑', officerKind: '중임', officerRrn: '900101-1234567' });
-    // ★ 장에 들지 않는 임원(이을)의 주민번호는 응답 어디에도 없다
-    expect(res.body).not.toContain('800101');
+    expect(sheets[0].values).toMatchObject({ officerName: '김갑', officerKind: '중임', officerRrn: '⟦rrn0⟧' });
+    // ★ 번호 칸은 장에 든 임원만 낸다 · 암호문 칸은 읽지 않는다
+    expect(body.rrnSlots).toEqual([{ slot: '⟦rrn0⟧', name: '김갑', founder: false }]);
+    expect(db.seen.some((s) => /rrn_/.test(s.sql))).toBe(false);
   });
 
-  it('★ 임원마다 양식이 없으면 암호문을 읽지도 않는다', async () => {
-    const { res, db } = await print([SNAP(), FORMS([CASE_FORM]), SETTINGS, CODES]);
+  it('★ 임원마다 양식이 없으면 번호 칸도 없다', async () => {
+    const { res } = await print([SNAP(), FORMS([CASE_FORM]), SETTINGS, CODES]);
     expect(res.statusCode).toBe(200);
-    expect(db.seen.some((s) => SECRETS.test(s.sql))).toBe(false);
+    expect(res.json().rrnSlots).toEqual([]);
   });
 
   it('회사 세션도 뽑는다(Q4) — 건이 보이는지는 RLS', async () => {
@@ -1471,53 +1446,6 @@ describe('GET /legal/corp-changes/:id/print — 서류 출력', () => {
   it('스냅샷이 없거나 구분이 다르면 409', async () => {
     expect((await print([SNAP(null)])).res.json().error).toBe('no_snapshot');
     expect((await print([SNAP({ ...SNAPSHOT, changeType: 'HQ' })])).res.json().error).toBe('no_snapshot');
-  });
-
-  it('★★ 임원 짝이 어긋나면 409 — 남의 주민번호가 찍히지 않게', async () => {
-    const { res } = await print([
-      SNAP(),
-      FORMS([OFFICER_FORM]),
-      SETTINGS,
-      CODES,
-      secrets([
-        { name: '이을', change_kind: 'APPOINT', rrn_cipher: encrypt('8001012345678') },
-        { name: '김갑', change_kind: 'REELECT', rrn_cipher: encrypt('9001011234567') },
-      ]),
-    ]);
-    expect(res.statusCode).toBe(409);
-    expect(res.json().error).toBe('officer_mismatch');
-    expect(res.body).not.toMatch(/900101|800101/);
-  });
-
-  it('★ 복호화 실패는 409 — 빈 주민번호로 출력하지 않는다', async () => {
-    const { res } = await print([
-      SNAP(),
-      FORMS([OFFICER_FORM]),
-      SETTINGS,
-      CODES,
-      secrets([
-        { name: '김갑', change_kind: 'REELECT', rrn_cipher: 'v1.broken.x.y' },
-        { name: '이을', change_kind: 'APPOINT', rrn_cipher: null },
-      ]),
-    ]);
-    expect(res.statusCode).toBe(409);
-    expect(res.json().error).toBe('rrn_unreadable');
-    expect(res.json().message).toContain('김갑');
-  });
-
-  it('주민번호가 비어 있으면 빈칸으로 나간다(선택 칸)', async () => {
-    const { res } = await print([
-      SNAP(),
-      FORMS([OFFICER_FORM]),
-      SETTINGS,
-      CODES,
-      secrets([
-        { name: '김갑', change_kind: 'REELECT', rrn_cipher: null },
-        { name: '이을', change_kind: 'APPOINT', rrn_cipher: null },
-      ]),
-    ]);
-    expect(res.statusCode).toBe(200);
-    expect(res.json().documents[0].sheets[0].values.officerRrn).toBe('');
   });
 
   it('날짜가 틀리면 400 — DB 에 닿지 않는다', async () => {
@@ -1569,7 +1497,7 @@ describe('출력 이력 — /legal/corp-changes/:id/prints', () => {
   async function record(payload: unknown, opts: { status?: string; role?: ScopeRole } = {}) {
     const db = fakeDb([SNAP, FORMS, { match: INSERT, rows: [] }, CHANGE_ROW({ status: opts.status ?? 'E', change_type: 'OFFICER' })]);
     const role = opts.role ?? 'tenant';
-    const a = await build(session(role, role === 'operator' ? 1 : 9003), db.deps);
+    const a = await build(session(role, 9003), db.deps);
     const res = await a.inject({ method: 'POST', url: URL, payload: payload as Record<string, unknown> });
     await a.close();
     app = null;
@@ -1661,7 +1589,7 @@ describe('비입주사 회사 정보 — 운영사 또는 수정 권한(F002)이
 
   it('★★ 운영사 — 칸이 열리고(canEditCompany) 저장 · 삐용 반영', async () => {
     const db = fakeDb([CHANGE_ROW({ change_type: 'NAME' }), codes]);
-    const a = await build(session('operator', 1), db.deps);
+    const a = await build(session('operator', 9003), db.deps);
     expect((await a.inject({ method: 'GET', url: '/legal/corp-changes/cc-1' })).json().canEditCompany).toBe(true);
     const res = await a.inject({ method: 'PATCH', url: '/legal/corp-changes/cc-1', payload: { payload: { newName: '새' }, company } });
     expect(res.statusCode).toBe(200);
@@ -1711,7 +1639,7 @@ describe('비입주사 회사 정보 — 운영사 또는 수정 권한(F002)이
 
   it('입주사 단체 — 권한이 있어도 칸은 잠긴다(입주사 화면에서 고친다)', async () => {
     const db = fakeDb([CHANGE_ROW({ change_type: 'NAME' }), TENANT, codes]);
-    const a = await build(session('operator', 1), db.deps);
+    const a = await build(session('operator', 9003), db.deps);
     expect((await a.inject({ method: 'GET', url: '/legal/corp-changes/cc-1' })).json().canEditCompany).toBe(false);
   });
 
@@ -1748,7 +1676,7 @@ describe('본점이전 구분 · 회사 형태(결정 2026-11-01)', () => {
       [[], null],
     ] as const) {
       const db = fakeDb([...answers, CODES()]);
-      const a = await build(session('operator', 1), db.deps);
+      const a = await build(session('operator', 9003), db.deps);
       const res = await a.inject({ method: 'GET', url: '/legal/corp-changes/company-type?orgId=9003&orgCode=Z99' });
       expect(res.statusCode).toBe(200);
       expect(res.json().memberType).toBe(want);
@@ -1780,7 +1708,7 @@ describe('본점이전 구분 · 회사 형태(결정 2026-11-01)', () => {
       return res.json();
     };
     // 비입주사 · 비었음 · 운영사 → 고를 수 있다
-    expect(await ask(session('operator', 1), [LEGAL_ORG(null), codes])).toEqual({
+    expect(await ask(session('operator', 9003), [LEGAL_ORG(null), codes])).toEqual({
       memberType: null,
       isTenant: false,
       canEditCompany: true,
@@ -1790,7 +1718,7 @@ describe('본점이전 구분 · 회사 형태(결정 2026-11-01)', () => {
     // 회사 세션 · 수정 권한 없음 → 고칠 수 없다
     expect((await ask(session('tenant', 9003), [LEGAL_ORG(null), codes])).canEditCompany).toBe(false);
     // 입주사 → 고칠 수 없고 선택지도 없다
-    expect(await ask(session('operator', 1), [TENANT(null), codes])).toEqual({ memberType: null, isTenant: true, canEditCompany: false, memberTypes: [], changeTypeRules });
+    expect(await ask(session('operator', 9003), [TENANT(null), codes])).toEqual({ memberType: null, isTenant: true, canEditCompany: false, memberTypes: [], changeTypeRules });
   });
 
   it.each([
@@ -1802,7 +1730,7 @@ describe('본점이전 구분 · 회사 형태(결정 2026-11-01)', () => {
     ['HQ', null, 201],
   ])('★ 첫 저장 — %s · 저장된 회사유형 %s → %i (거절이면 건을 만들지 않는다)', async (changeType, memberType, status) => {
     const db = fakeDb([LEGAL_ORG(memberType), CODES()]);
-    const a = await build(session('operator', 1), db.deps);
+    const a = await build(session('operator', 9003), db.deps);
     const res = await a.inject({ method: 'POST', url: '/legal/corp-changes', payload: { changeType, orgId: 9003, orgCode: 'Z99', payload: HQ_PAYLOAD } });
     expect(res.statusCode).toBe(status);
     expect(db.seen.some((s) => INS_CHANGE.test(s.sql))).toBe(status === 201);
@@ -1811,7 +1739,7 @@ describe('본점이전 구분 · 회사 형태(결정 2026-11-01)', () => {
 
   it('첫 저장 — 회사 정보가 함께 실리면 그 회사유형으로 본다', async () => {
     const db = fakeDb([LEGAL_ORG(null), CODES([{ category: 'MEMBER_TYPE', code: 'A', name: '유한회사' }])]);
-    const a = await build(session('operator', 1), db.deps);
+    const a = await build(session('operator', 9003), db.deps);
     const company = { legalName: '유한회사 에이', memberType: 'A' };
     const res = await a.inject({ method: 'POST', url: '/legal/corp-changes', payload: { changeType: 'HQ_OUT', orgId: 9003, orgCode: 'Z99', payload: HQ_PAYLOAD, company } });
     expect(res.statusCode).toBe(201);
@@ -1823,7 +1751,7 @@ describe('본점이전 구분 · 회사 형태(결정 2026-11-01)', () => {
 
   it('★ [저장] — 유한회사로 저장된 회사의 동일관할(HQ) 건은 400 · 변경 내용을 쓰지 않는다', async () => {
     const db = fakeDb([CHANGE_ROW({ change_type: 'HQ' }), LEGAL_ORG('A'), CODES()]);
-    const a = await build(session('operator', 1), db.deps);
+    const a = await build(session('operator', 9003), db.deps);
     const res = await a.inject({ method: 'PATCH', url: '/legal/corp-changes/cc-1', payload: { payload: HQ_PAYLOAD } });
     expect(res.statusCode).toBe(400);
     expect(db.seen.some((s) => /UPDATE public\.tb_s080_corp_changes/.test(s.sql))).toBe(false);
@@ -1833,7 +1761,7 @@ describe('본점이전 구분 · 회사 형태(결정 2026-11-01)', () => {
     const STATUS_UPDATE = { match: /UPDATE public\.tb_s080_corp_changes SET status/, rows: [{}] };
     const press = async (status: string, to: string, memberType: string) => {
       const db = fakeDb([CHANGE_ROW({ change_type: 'HQ_OUT', status, payload: HQ_PAYLOAD }), STATUS_UPDATE, LEGAL_ORG(memberType), CODES()]);
-      const a = await build(session('operator', 1), db.deps);
+      const a = await build(session('operator', 9003), db.deps);
       const res = await a.inject({ method: 'POST', url: '/legal/corp-changes/cc-1/transition', payload: { from: status, to } });
       await a.close();
       app = null;
@@ -1849,7 +1777,7 @@ describe('본점이전 구분 · 회사 형태(결정 2026-11-01)', () => {
   it('규칙 설명을 「R,A」로 바꾸면 유한회사도 고를 수 있다 · 이름은 보지 않는다 · 줄이 없는 구분은 주식회사만(결정 2026-11-07)', async () => {
     const save = async (changeType: string, memberType: string, rules: object[]) => {
       const db = fakeDb([LEGAL_ORG(memberType), CODES([], rules as never)]);
-      const a = await build(session('operator', 1), db.deps);
+      const a = await build(session('operator', 9003), db.deps);
       const res = await a.inject({ method: 'POST', url: '/legal/corp-changes', payload: { changeType, orgId: 9003, orgCode: 'Z99', payload: HQ_PAYLOAD } });
       await a.close();
       app = null;
@@ -1866,5 +1794,42 @@ describe('본점이전 구분 · 회사 형태(결정 2026-11-01)', () => {
     // 줄이 하나도 없으면 — 타관할은 아무도 못 고르고, 그 밖은 주식회사만
     expect(await save('HQ_OUT', 'A', [])).toBe(400);
     expect(await save('HQ', 'R', [])).toBe(201);
+  });
+});
+
+describe('운영사는 다른 회사의 건을 보기만 한다(결정 2027-01-02)', () => {
+  const URL = '/legal/corp-changes/cc-1';
+  const other = () => session('operator', 1); // 건의 단체는 9003
+
+  it.each([
+    ['PATCH', URL, { payload: {} }],
+    ['POST', `${URL}/transition`, { from: 'P', to: 'X', cancelReason: '중복' }],
+    ['DELETE', `${URL}?from=P`, undefined],
+    ['POST', `${URL}/officers`, { name: '김', changeKind: 'APPOINT' }],
+    ['PATCH', `${URL}/officers/o1`, { name: '김', changeKind: 'APPOINT' }],
+    ['DELETE', `${URL}/officers/o1`, undefined],
+    ['GET', `${URL}/print`, undefined],
+    ['POST', `${URL}/prints`, { formId: 'f', sheet: 0 }],
+  ] as const)('★★ %s %s → 403 · 아무것도 쓰지 않는다', async (method, url, payload) => {
+    const db = fakeDb([CHANGE_ROW({ status: url.includes('print') ? 'E' : 'P' })]);
+    const a = await build(other(), db.deps);
+    const res = await a.inject({ method, url, ...(payload ? { payload } : {}) });
+    expect(res.statusCode).toBe(403);
+    expect(res.json().message).toBe('다른 회사의 건은 보기만 할 수 있습니다');
+    expect(db.seen.filter((s) => /^\s*(INSERT|UPDATE|DELETE)/.test(s.sql))).toEqual([]);
+  });
+
+  it('상세는 열린다 — 버튼 · 입력이 모두 잠긴 모양', async () => {
+    const db = fakeDb([CHANGE_ROW()]);
+    const a = await build(other(), db.deps);
+    const body = (await a.inject({ method: 'GET', url: URL })).json();
+    expect(body).toMatchObject({ viewOnly: true, editable: false, availableTransitions: [], canDelete: false, canEditCompany: false });
+  });
+
+  it('자기 회사 건은 그대로', async () => {
+    const db = fakeDb([CHANGE_ROW()]);
+    const a = await build(session('operator', 9003), db.deps);
+    const body = (await a.inject({ method: 'GET', url: URL })).json();
+    expect(body).toMatchObject({ viewOnly: false, editable: true, canDelete: true });
   });
 });

@@ -57,7 +57,7 @@ async function main() {
     await c.query('BEGIN');
     try {
       const companyA = `${PREFIX}company-a`;
-      const OP = session('operator', 1);
+      const OP = session('operator', ORG_A); // 운영사도 자기 회사 건만 고친다(2027-01-02)
       const TA = session('tenant', ORG_A, companyA);
       const TB = session('tenant', ORG_B, null);
       const as = (s) => applyCompanyScope(c, scopeOfSession(s));
@@ -87,7 +87,8 @@ async function main() {
       };
       const firstSave = async (s, body) => {
         await as(s);
-        const parsed = parseFirstSave(body, s);
+        // ★ 새 건은 자기 회사만(2027-01-02) — 운영사가 만드는 바탕 건은 그 단체를 자기 단체로 읽는다
+        const parsed = parseFirstSave(body, s.role === 'operator' && body.orgId ? { ...s, s020OrgId: body.orgId } : s);
         const r = parsed.ok ? await createCorpChange(c, s, parsed.value) : parsed;
         if (r.ok) createdIds.push(r.value.id);
         return r;
@@ -111,7 +112,7 @@ async function main() {
       const a1 = (await firstSave(TA, {
         changeType: 'OFFICER',
         payload: { resolutionDate: '2026-10-01' },
-        officers: [{ name: '김임원', changeKind: 'APPOINT', position: '', effectiveDate: '2026-10-01', rrn: '900101-1234567' }],
+        officers: [{ name: '김임원', changeKind: 'APPOINT', position: '', effectiveDate: '2026-10-01' }],
       })).value.id;
 
       const failPE = await press(TA, a1, 'P', 'E');
@@ -123,7 +124,7 @@ async function main() {
 
       await as(TA);
       const officerId = (await c.query(`SELECT id FROM public.tb_s080_corp_change_officers WHERE corp_change_id = $1`, [a1])).rows[0].id;
-      await editOfficer(c, TA, a1, officerId, { name: '김임원', changeKind: 'APPOINT', position: '이사', effectiveDate: '2026-10-01', rrn: '' });
+      await editOfficer(c, TA, a1, officerId, { name: '김임원', changeKind: 'APPOINT', position: '이사', effectiveDate: '2026-10-01' });
 
       // 원자성 — 작성완료 UPDATE(상태 + 스냅샷 + 작성완료일) 뒤에 실패하면 셋 다 남지 않는다
       await as(TA);
@@ -144,14 +145,12 @@ async function main() {
       const okPE = await press(TA, a1, 'P', 'E');
       const s1 = await rowOf(a1);
       const snapJson = JSON.stringify(s1.submit_snapshot);
-      await as(OP);
-      const cipher = (await c.query(`SELECT rrn_cipher FROM public.tb_s080_corp_change_officers WHERE id = $1`, [officerId])).rows[0].rrn_cipher;
       check('V2', '회사 — 고친 뒤 P→E 통과 · 새 상세의 버튼은 [서류수정 · 완료]',
         okPE.ok && okPE.value.status === 'E' && JSON.stringify(okPE.value.availableTransitions) === '["P","C"]' && !okPE.value.editable,
         okPE.value?.availableTransitions ?? okPE);
-      check('S1', '★★ 작성완료(P→E) 때 스냅샷이 생긴다 — 주민번호 없음(평문 · 암호문 · 마스킹 · rrn 칸 모두)',
+      check('S1', '★★ 작성완료(P→E) 때 스냅샷이 생긴다 — 주민번호 칸이 없다',
         s1.status === 'E' && s1.submit_snapshot !== null &&
-          !snapJson.includes(RRN) && !snapJson.includes('900101') && !snapJson.includes(cipher) && !/rrn/i.test(snapJson),
+          !/rrn/i.test(snapJson),
         s1.submit_snapshot?.officers);
       check('S2', '★ 스냅샷 회사값 = ERP 입주사 정보(변경 전) · 변경 내용 · 임원 · 작성완료일(written_at)',
         s1.submit_snapshot?.company?.name === '시험입주사A' && s1.submit_snapshot.company.corpNumber === '110111-9900001' &&
@@ -275,9 +274,10 @@ async function main() {
         ka1.moved.ok && (await rowOf(ka)).submit_snapshot?.company?.ceoHome?.address === '서울 중구 자택로 1');
 
       // ── 취소 · 복원 ──────────────────────────────────────────────────
-      const b1 = (await firstSave(OP, { changeType: 'NAME', orgId: ORG_B, orgCode: 'Z92', payload: { newName: '새상호', resolutionDate: '2026-10-01' } })).value.id;
-      await press(OP, b1, 'P', 'E');
-      const cancel = await press(OP, b1, 'E', 'X', '  고객 요청  ');
+      const OPB = session('operator', ORG_B); // b1 은 B 의 건 — 그 회사의 운영사만 만진다
+      const b1 = (await firstSave(OPB, { changeType: 'NAME', orgId: ORG_B, orgCode: 'Z92', payload: { newName: '새상호', resolutionDate: '2026-10-01' } })).value.id;
+      await press(OPB, b1, 'P', 'E');
+      const cancel = await press(OPB, b1, 'E', 'X', '  고객 요청  ');
       const x1 = await rowOf(b1);
       await as(TB);
       const bSees = await readCorpChangeDetail(c, TB, b1);
@@ -285,23 +285,23 @@ async function main() {
         cancel.ok && x1.status === 'X' && x1.status_before_cancel === 'E' && x1.cancelled_at !== null && x1.cancel_reason === '고객 요청' &&
           bSees.ok && bSees.value.cancelReason === '고객 요청' && bSees.value.availableTransitions.length === 0 && !bSees.value.canDelete,
         x1);
-      const wrongRestore = await press(OP, b1, 'X', 'P');
+      const wrongRestore = await press(OPB, b1, 'X', 'P');
       const tRestore = await press(TB, b1, 'X', 'E');
       check('X2', '★ 복원 — 취소 직전이 아닌 상태로는 409 · 회사는 403',
         !wrongRestore.ok && wrongRestore.status === 409 && wrongRestore.error === 'restore_target' && !tRestore.ok && tRestore.status === 403);
-      const restore = await press(OP, b1, 'X', 'E');
+      const restore = await press(OPB, b1, 'X', 'E');
       const x2 = await rowOf(b1);
       check('X3', '복원 — 직전 상태로 · 취소 칸 셋을 비운다',
         restore.ok && x2.status === 'E' && x2.status_before_cancel === null && x2.cancelled_at === null && x2.cancel_reason === null, x2);
 
       // ── 삭제 ────────────────────────────────────────────────────────
-      await as(OP);
-      const delE = await deleteCorpChangeOp(c, OP, b1, 'E');
+      await as(OPB);
+      const delE = await deleteCorpChangeOp(c, OPB, b1, 'E');
       check('D1', '★ 진행 중(E) 삭제는 409', !delE.ok && delE.status === 409 && (await rowOf(b1)).status === 'E');
-      await press(OP, b1, 'E', 'X');
-      await as(OP);
-      const delStale = await deleteCorpChangeOp(c, OP, b1, 'E');
-      const delX = await deleteCorpChangeOp(c, OP, b1, 'X');
+      await press(OPB, b1, 'E', 'X');
+      await as(OPB);
+      const delStale = await deleteCorpChangeOp(c, OPB, b1, 'E');
+      const delX = await deleteCorpChangeOp(c, OPB, b1, 'X');
       check('D2', '취소(X) 건 삭제 — 본 상태가 낡으면 409, 맞으면 지운다',
         !delStale.ok && delStale.status === 409 && delX.ok && (await rowOf(b1)) === undefined);
 

@@ -62,7 +62,6 @@ describe('buildSubmitSnapshot', () => {
     address: '서울 중구',
     addressDetail: '1층',
     resignReason: null,
-    rrnMasked: '900101-1******',
     sortOrder: 1,
   };
   const company = {
