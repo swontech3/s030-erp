@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { mergeLineExtra, parseLineNames, readLineNames } from './code-lang.ts';
+import { langNameLabel, langOptionLabel, mergeLineExtra, parseLineNames, readLineNames } from './code-lang.ts';
 import { pinnedRefFor } from './code-usage.ts';
 
 describe('readLineNames — extra 칸의 names', () => {
@@ -51,5 +51,17 @@ describe('기준 언어 고정', () => {
   it('ko 는 끄거나 지우지 못하는 코드값이다', () => {
     expect(pinnedRefFor('LANGUAGE', '000', 'ko')).not.toBeNull();
     expect(pinnedRefFor('LANGUAGE', '000', 'en')).toBeNull();
+  });
+});
+
+describe('코드값 팝업 글', () => {
+  it('이미 적은 언어는 목록에 「입력함」이 붙는다', () => {
+    expect(langOptionLabel('영어', 'Mail')).toBe('영어 · 입력함');
+    expect(langOptionLabel('영어', '')).toBe('영어');
+    expect(langOptionLabel('영어', '   ')).toBe('영어');
+    expect(langOptionLabel('영어', undefined)).toBe('영어');
+  });
+  it('이름 칸의 이름표는 고른 언어를 따른다', () => {
+    expect(langNameLabel('베트남어')).toBe('베트남어 이름');
   });
 });
