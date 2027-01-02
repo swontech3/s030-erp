@@ -34,7 +34,7 @@
  *   (codes.module.css 의 .blocked · .error). 바탕 누름 · ESC 로 닫힌다(저장 중에는 막는다 — closeDisabled).
  */
 import { useState } from 'react';
-import { CODE_NAME_MAX } from '@swonbiz/shared/domain/code-lang';
+import { CODE_NAME_MAX, langNameLabel, langOptionLabel } from '@swonbiz/shared/domain/code-lang';
 import { Button, Dialog } from '@/components/ds';
 import { Field, cf } from '@/features/facility/ModalShell';
 import {
@@ -48,6 +48,19 @@ import {
   type CodePartition,
 } from './codes-model';
 import styles from './codes.module.css';
+
+/** 이름표 옆에 작은 회색 글이 붙는 한 칸 — 모양은 `Field` 와 같다. */
+function HintField({ label, hint, children }: { label: string; hint: string | null; children: React.ReactNode }) {
+  return (
+    <label className={cf.field}>
+      <span className={cf.label}>
+        {label}
+        {hint ? <span className={styles.labelHint}>({hint})</span> : null}
+      </span>
+      {children}
+    </label>
+  );
+}
 
 interface Props {
   category: string;
@@ -198,7 +211,7 @@ export function LineDialog({ category, partitions, line, bizLocked = false, lang
             autoFocus={line === null}
           />
         </Field>
-        <Field label="코드값 이름">
+        <HintField label="코드값 이름" hint={languages.length > 0 ? '한국어' : null}>
           <input
             className={cf.input}
             value={form.name}
@@ -207,26 +220,26 @@ export function LineDialog({ category, partitions, line, bizLocked = false, lang
             /* ★★ 잠그지 않는다 — 이름은 언제나 바꿀 수 있어야 한다. */
             autoFocus={line !== null}
           />
-        </Field>
+        </HintField>
         {languages.length > 0 ? (
           <>
-            <Field label="언어">
+            <HintField label="언어" hint="바꿔도 유지">
               <select className={cf.input} value={lang} onChange={(e) => setLang(e.target.value)}>
                 {languages.map((l) => (
                   <option key={l.code} value={l.code}>
-                    {l.name}
+                    {langOptionLabel(l.name, names[l.code])}
                   </option>
                 ))}
               </select>
-            </Field>
-            <Field label="언어별 이름">
+            </HintField>
+            <HintField label={langNameLabel(languages.find((l) => l.code === lang)?.name ?? '언어별')} hint="비우면 삭제">
               <input
                 className={cf.input}
                 value={names[lang] ?? ''}
                 maxLength={CODE_NAME_MAX}
                 onChange={(e) => setNames((n) => ({ ...n, [lang]: e.target.value }))}
               />
-            </Field>
+            </HintField>
           </>
         ) : null}
         <Field label="순서">

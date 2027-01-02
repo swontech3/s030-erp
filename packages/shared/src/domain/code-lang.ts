@@ -13,6 +13,11 @@ export const CODE_NAME_MAX = 100;
 
 export type LineNames = Record<string, string>;
 
+/** 코드값 팝업의 「언어」 목록 글 — 이미 적은 언어는 「· 입력함」. */
+export const langOptionLabel = (name: string, typed: string | undefined): string => (typed?.trim() ? `${name} · 입력함` : name);
+/** 코드값 팝업의 언어별 이름 칸 이름표. */
+export const langNameLabel = (name: string): string => `${name} 이름`;
+
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /** `extra` → 언어별 이름. 글자가 든 값만. */

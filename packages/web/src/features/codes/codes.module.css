@@ -776,3 +776,11 @@
   padding: 0 8px;
   font-size: var(--text-micro-size);
 }
+
+/* 코드값 팝업 이름표 옆 괄호 글(2027-01-02 디자인 요청). */
+.labelHint {
+  margin-left: 4px;
+  font-size: var(--text-micro-size);
+  font-weight: 400;
+  color: var(--text-muted);
+}
