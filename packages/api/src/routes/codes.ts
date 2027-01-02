@@ -71,6 +71,14 @@ import {
 import { CODE_USAGE, pinnedRefFor, usageRefsFor } from '@swonbiz/shared/domain/code-usage';
 import { INCORP_SETUP_CATEGORIES, INCORP_SETUP_USE_TP, breaksIncorpSetup } from '@swonbiz/shared/domain/incorporation-setup';
 import { listCodes } from '../db/lookups.ts';
+import {
+  CODE_BASE_LANG,
+  CODE_LANG_CATEGORY,
+  CODE_LANG_USE_TP,
+  mergeLineExtra,
+  parseLineNames,
+  readLineNames,
+} from '@swonbiz/shared/domain/code-lang';
 import { CODE_BIZ_TP_CODES, isLockedBizTp, isLockedPartition } from '@swonbiz/shared/domain/code-biz-tp';
 
 const OPERATOR = 'operator';
@@ -194,6 +202,18 @@ async function findVisibleMaster(client: ScopedClient, category: string): Promis
   return m && !m.is_hidden ? m : null;
 }
 
+/** 이름을 넣을 수 있는 언어 — 「언어」 목록의 사용 중인 줄에서 기준 언어(ko)를 뺀 것. 목록이 없으면 빈 배열. */
+async function otherLanguages(client: ScopedClient): Promise<{ code: string; name: string }[]> {
+  const rows = await listLines(client, CODE_LANG_CATEGORY, CODE_LANG_USE_TP);
+  return rows.filter((r) => r.is_active && r.code !== CODE_BASE_LANG).map((r) => ({ code: r.code, name: r.name }));
+}
+
+/** 요청의 `names` 검사. 안 보냈으면 목록을 읽지 않는다. */
+async function parseNames(client: ScopedClient, raw: unknown) {
+  const allowed = raw === undefined ? [] : (await otherLanguages(client)).map((l) => l.code);
+  return parseLineNames(raw, allowed);
+}
+
 /** 그룹웨어 · 공통 분류의 값을 지우거나 코드값을 바꾸려 할 때의 문구. */
 const lockedText = (what: '코드값' | '삭제'): string =>
   `그룹웨어 · 공통 업무구분 분류의 코드값은 ${what === '삭제' ? '지울' : '코드값을 바꿀'} 수 없습니다. ` +
@@ -242,6 +262,8 @@ const toLine = (l: LineRow, usage: readonly UsageHit[], pinnedBy: string | null)
   sortOrder: l.sort_order,
   isActive: l.is_active,
   isSystem: l.is_system,
+  /** 언어별 이름(한국어 제외). */
+  names: readLineNames(l.extra),
   /** 이 코드값을 쓰는 업무 자료. 비어 있으면 지울 수 있다. */
   usage: usage.map((u) => ({ label: u.label, count: u.count })),
   /** 앱 코드가 이 코드값을 상수로 들고 있으면 그 자리. 있으면 코드값 변경·삭제 불가. */
@@ -343,6 +365,7 @@ export function registerCodeRoutes(app: FastifyInstance): void {
           partitions: all.filter((c) => c.category === category),
           lines: await listLinesOfMaster(client, BUILD_ID, category),
           usage: await countUsageByMaster(client, category),
+          languages: await otherLanguages(client),
         };
       });
       if (!result) return notFound(reply, '분류코드');
@@ -351,6 +374,7 @@ export function registerCodeRoutes(app: FastifyInstance): void {
 
       return reply.send({
         partitions: result.partitions.map(toCategory),
+        languages: result.languages,
         lines: result.lines.map((l) => ({
           ...toLine(
             l,
@@ -623,7 +647,7 @@ export function registerCodeRoutes(app: FastifyInstance): void {
 
   app.post<{
     Params: { category: string; useTp: string };
-    Body: { code?: string; name?: string; description?: string; sortOrder?: string | number };
+    Body: { code?: string; name?: string; description?: string; sortOrder?: string | number; names?: unknown };
   }>('/codes-admin/:category/:useTp/lines', async (req, reply) => {
     const session = requireSession(req);
     if (session.role !== OPERATOR) return forbidden(reply);
@@ -643,6 +667,9 @@ export function registerCodeRoutes(app: FastifyInstance): void {
       if (!(await findCategory(client, BUILD_ID, category, useTp))) return 'no-partition' as const;
       if (await findLineByCode(client, BUILD_ID, category, useTp, code)) return 'duplicate' as const;
 
+      const names = await parseNames(client, req.body?.names);
+      if (!names.ok) return { badNames: names.message };
+
       const order = sortOrder ?? (await nextSortOrder(client, BUILD_ID, category, useTp));
       const lineId = await insertLine(client, {
         buildId: BUILD_ID,
@@ -656,6 +683,7 @@ export function registerCodeRoutes(app: FastifyInstance): void {
           isActive: true,
         },
         actor: actorOf(session),
+        extra: mergeLineExtra(null, names.value),
       });
       return { lineId };
     });
@@ -665,6 +693,7 @@ export function registerCodeRoutes(app: FastifyInstance): void {
       /* ★ 같은 code 라도 **다른 파티션**이면 별개다. 그래서 파티션까지 넣어 말한다. */
       return conflict(reply, `이 사용타입(${category}/${useTp})에 이미 있는 코드값입니다: ${code}`);
     }
+    if (result.badNames !== undefined) return badRequest(reply, result.badNames);
     return reply.code(201).send(result);
   });
 
@@ -686,6 +715,7 @@ export function registerCodeRoutes(app: FastifyInstance): void {
       description?: string;
       sortOrder?: string | number;
       isActive?: boolean;
+      names?: unknown;
     };
   }>('/codes-admin/lines/:id', async (req, reply) => {
     const session = requireSession(req);
@@ -752,6 +782,9 @@ export function registerCodeRoutes(app: FastifyInstance): void {
         if (breaksIncorpSetup(rows, line, text(req.body?.description))) return { kind: 'bad-setup' as const };
       }
 
+      const names = await parseNames(client, req.body?.names);
+      if (!names.ok) return { kind: 'bad-names' as const, message: names.message };
+
       await updateLine(client, {
         lineId: line.line_id,
         patch: {
@@ -762,6 +795,7 @@ export function registerCodeRoutes(app: FastifyInstance): void {
           isActive,
         },
         actor: actorOf(session),
+        ...(Object.keys(names.value).length > 0 ? { extra: mergeLineExtra(line.extra, names.value) } : {}),
       });
       return { kind: 'updated' as const };
     });
@@ -769,6 +803,8 @@ export function registerCodeRoutes(app: FastifyInstance): void {
     switch (result.kind) {
       case 'missing':
         return notFound(reply, '코드값');
+      case 'bad-names':
+        return badRequest(reply, result.message);
       case 'bad-setup':
         return badRequest(reply, '법인설립 화면이 쓰는 값입니다 — 설명 칸을 비우거나 다른 모양의 값으로 바꿀 수 없습니다');
       case 'locked':
