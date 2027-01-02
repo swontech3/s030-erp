@@ -433,6 +433,8 @@ export interface IncorporationDetailResponse extends IncorporationDraftResponse 
   /** `YYYY-MM-DD`. */
   createdOn: string;
   editable: boolean;
+  /** 운영사가 연 남의 회사 건 — 보기만(`isViewOnlyOrg`). */
+  viewOnly: boolean;
   availableTransitions: CorpChangeStatus[];
   canDelete: boolean;
   statusBeforeCancel: CorpChangeStatus | null;

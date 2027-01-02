@@ -41,7 +41,7 @@ import {
   type CorpChangeStatus,
 } from '@swonbiz/shared/domain/corp-change';
 import { STALE_STATUS_MESSAGE } from '@swonbiz/shared/domain/corp-change-transition';
-import { corpChangeDateLine } from '@swonbiz/shared/domain/corp-change-detail';
+import { corpChangeDateLine, VIEW_ONLY_ORG } from '@swonbiz/shared/domain/corp-change-detail';
 import { metroSurchargeOf } from '@swonbiz/shared/domain/incorporation-tax';
 import {
   checkIncorpInfoLimits,
@@ -655,7 +655,7 @@ export function IncorporationDetail({ draft, saved: initialSaved, picked = null,
   // ── 상태 전이 · 삭제 — 처리는 이 화면 한 곳이다(목록에는 버튼이 없다) ──────────
   const [confirm, setConfirm] = useState<CorpChangeConfirmKind | null>(null);
   /** 정관을 골라 열기(`?print=articles`) — 처음 한 번만. */
-  const articlesFirst = openArticlesPrint && initialSaved !== null && canPrintCorpChange(initialSaved.status);
+  const articlesFirst = openArticlesPrint && initialSaved !== null && !initialSaved.viewOnly && canPrintCorpChange(initialSaved.status);
   const [printing, setPrinting] = useState(articlesFirst);
   const [printDocName, setPrintDocName] = useState<string | null>(
     articlesFirst && initialSaved ? incorpArticlesFormName(initialSaved.entityType) : null,
@@ -891,7 +891,7 @@ export function IncorporationDetail({ draft, saved: initialSaved, picked = null,
             </div>
           </div>
           <div className={styles.headActions}>
-            {saved && canPrintCorpChange(saved.status) ? (
+            {saved && !saved.viewOnly && canPrintCorpChange(saved.status) ? (
               <Button type="button" variant="ghost" size="sm" iconLeft={<Icon name="printer" size={16} />} disabled={busy} onClick={() => setPrinting(true)}>
                 서류 출력
               </Button>
@@ -966,7 +966,7 @@ export function IncorporationDetail({ draft, saved: initialSaved, picked = null,
           ) : saved && !saved.editable ? (
             <div className={`${styles.banner} ${styles.bannerInfo}`} role="status">
               <Icon name="lock" size={16} />
-              <span>「{saved.statusName}」 상태라 설립 정보와 사람을 고칠 수 없습니다. 서류작성중일 때만 고칩니다.</span>
+              <span>{saved.viewOnly ? VIEW_ONLY_ORG : `「${saved.statusName}」 상태라 설립 정보와 사람을 고칠 수 없습니다. 서류작성중일 때만 고칩니다.`}</span>
             </div>
           ) : null}
           <EntityTypeSection
@@ -975,7 +975,7 @@ export function IncorporationDetail({ draft, saved: initialSaved, picked = null,
             setup={setup}
             answers={answers}
             canAnswer={editable}
-            disabled={busy || saved?.status === 'X'}
+            disabled={busy || saved?.status === 'X' || saved?.viewOnly === true}
             error={errorFor('entityType')}
             onAnswers={setAnswers}
             onPick={pickEntity}

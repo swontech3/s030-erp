@@ -19,6 +19,7 @@
 import { randomUUID } from 'node:crypto';
 import type { ErpSession } from '@swonbiz/shared';
 import { canPrintCorpChange } from '@swonbiz/shared/domain/corp-change';
+import { isViewOnlyOrg, VIEW_ONLY_ORG } from '@swonbiz/shared/domain/corp-change-detail';
 import { parsePrintInputs, parsePrintLogBody, pickDocFormSetting } from '@swonbiz/shared/domain/corp-change-print';
 import { incorpTaxSettingOf } from '@swonbiz/shared/domain/doc-form-setting';
 import { definitionTokens, migrateDefinition, type FormDefinition } from '@swonbiz/shared/domain/form-template';
@@ -46,7 +47,7 @@ import {
 } from '../db/incorporations.ts';
 import type { OpResult } from './corpChangeOps.ts';
 
-const fail = (status: 400 | 404 | 409, error: string, message: string, field?: string): OpResult<never> =>
+const fail = (status: 400 | 403 | 404 | 409, error: string, message: string, field?: string): OpResult<never> =>
   field
     ? { ok: false, status, error, message, errors: [{ field, message }] }
     : { ok: false, status, error, message };
@@ -76,7 +77,7 @@ async function incorporationForms(client: ScopedClient): Promise<IncorpMarkedFor
 
 export async function readIncorporationPrint(
   client: ScopedClient,
-  _session: ErpSession,
+  session: ErpSession,
   id: string,
   query: Record<string, unknown>,
 ): Promise<OpResult<IncorporationPrintResponse<FormDefinition>>> {
@@ -85,6 +86,7 @@ export async function readIncorporationPrint(
 
   const row = await getIncorporation(client, id);
   if (!row) return NOT_FOUND();
+  if (isViewOnlyOrg(session, row.orgId)) return fail(403, 'view_only', VIEW_ONLY_ORG);
   if (!canPrintCorpChange(row.status)) return NOT_PRINTABLE();
   const snapshot = readIncorporationSnapshot(await readIncorporationSnapshotRaw(client, row.id));
   if (!snapshot) return NO_SNAPSHOT();
@@ -136,6 +138,7 @@ export async function recordIncorporationPrint(
 
   const row = await getIncorporation(client, id);
   if (!row) return NOT_FOUND();
+  if (isViewOnlyOrg(session, row.orgId)) return fail(403, 'view_only', VIEW_ONLY_ORG);
   if (!canPrintCorpChange(row.status)) return NOT_PRINTABLE();
   const snapshot = readIncorporationSnapshot(await readIncorporationSnapshotRaw(client, row.id));
   if (!snapshot) return NO_SNAPSHOT();

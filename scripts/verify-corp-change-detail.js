@@ -60,7 +60,7 @@ async function main() {
     await c.query('BEGIN');
     try {
       const companyA = `${PREFIX}company-a`;
-      const OP = session('operator', 1);
+      const OP = session('operator', ORG_A); // 운영사도 자기 회사 건만 고친다(2027-01-02)
       const TA = session('tenant', ORG_A, companyA);
       const TB = session('tenant', ORG_B, null);
       const as = (s) => applyCompanyScope(c, scopeOfSession(s));

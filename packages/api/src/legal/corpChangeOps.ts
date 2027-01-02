@@ -15,6 +15,7 @@
  * ★ 주민번호는 **받지 않고 저장하지 않는다**(결정 2027-01-02) — 본문에 실려 오면 읽기 단계에서 거절한다.
  */
 import { randomUUID } from 'node:crypto';
+import { isViewOnlyOrg, VIEW_ONLY_ORG } from '@swonbiz/shared/domain/corp-change-detail';
 import type { ErpSession } from '@swonbiz/shared';
 import {
   CHANGE_TYPE_DEFS,
@@ -119,6 +120,7 @@ const fail = (status: OpError['status'], error: string, message: string, errors?
   errors ? { ok: false, status, error, message, errors } : { ok: false, status, error, message };
 const NOT_FOUND = fail(404, 'not_found', '법인변경 건을 찾을 수 없습니다');
 const NOT_EDITABLE = fail(409, 'not_editable', '서류작성중일 때만 고칠 수 있습니다');
+const VIEW_ONLY = fail(403, 'view_only', VIEW_ONLY_ORG);
 const NOT_OFFICER = fail(409, 'no_officers', '임원변경 건에만 임원을 넣을 수 있습니다');
 
 function actorOf(session: { s020MemberId: number }): string {
@@ -126,9 +128,10 @@ function actorOf(session: { s020MemberId: number }): string {
 }
 
 /** 고칠 건을 잠가서 읽는다 — 없으면 404, P 가 아니면 409. */
-async function lockEditable(client: ScopedClient, id: string): Promise<OpResult<CorpChangeRow>> {
+async function lockEditable(client: ScopedClient, session: ErpSession, id: string): Promise<OpResult<CorpChangeRow>> {
   const row = await getCorpChange(client, id, { forUpdate: true });
   if (!row) return NOT_FOUND;
+  if (isViewOnlyOrg(session, row.orgId)) return VIEW_ONLY;
   if (!canEditCorpChange(row.status)) return NOT_EDITABLE;
   return { ok: true, value: row };
 }
@@ -396,7 +399,8 @@ export async function readCorpChangeDetail(
   const changeType: CorpChangeType = row.changeType;
 
   // ★ 회사 정보는 **이 건의 org_id** 로만 읽는다(RLS 를 통과한 값 — db 머리말 ⚠).
-  const view = await companyView(client, row, companyEditor);
+  const viewOnly = isViewOnlyOrg(session, row.orgId);
+  const view = await companyView(client, row, companyEditor && !viewOnly);
   const officers = CHANGE_TYPE_DEFS[changeType].usesOfficers ? await listOfficers(client, row.id) : [];
   const names = await codeNames(client, changeType, row.status);
   // ★ 복원 대상은 취소(X)일 때만 뜻이 있다. 다른 상태에 남은 값은 내려보내지 않는다.
@@ -407,7 +411,7 @@ export async function readCorpChangeDetail(
     : null;
   const articles = await articlesView(client, row, changeType);
   // 정관이 바뀐(최종본에 반영된) 완료 건은 완료 취소 · 취소를 막는다 — 운영사도(결정 2026-11-08)
-  const transitions = availableTransitions(row.status, session.role, statusBeforeCancel).filter(
+  const transitions = (viewOnly ? [] : availableTransitions(row.status, session.role, statusBeforeCancel)).filter(
     (to) => !(articles?.applied && row.status === 'C' && (to === 'E' || to === 'X')),
   );
 
@@ -422,12 +426,13 @@ export async function readCorpChangeDetail(
       ...names,
       payload: row.payload,
       createdOn: row.createdOn,
-      editable: canEditCorpChange(row.status),
+      editable: !viewOnly && canEditCorpChange(row.status),
+      viewOnly,
       ...view,
       officers,
       // ★ 버튼은 서버가 전이를 받을 때와 **같은 표**로 고른다(`corp-change.ts` 머리말 ★★★).
       availableTransitions: transitions,
-      canDelete: checkDelete(row.status, session.role).ok,
+      canDelete: !viewOnly && checkDelete(row.status, session.role).ok,
       statusBeforeCancel,
       statusBeforeCancelName,
       cancelReason: row.status === 'X' ? row.cancelReason : null,
@@ -511,6 +516,7 @@ export async function transitionCorpChange(
 
   const row = await getCorpChange(client, id, { forUpdate: true });
   if (!row) return NOT_FOUND;
+  if (isViewOnlyOrg(session, row.orgId)) return VIEW_ONLY;
   if (row.status !== from) return STALE;
   if (!isCorpChangeType(row.changeType)) return fail(409, 'unknown_type', '앱이 모르는 변경 구분입니다');
   const completing = row.status === 'P' && to === 'E';
@@ -670,6 +676,7 @@ export async function deleteCorpChangeOp(
 
   const row = await getCorpChange(client, id, { forUpdate: true });
   if (!row) return NOT_FOUND;
+  if (isViewOnlyOrg(session, row.orgId)) return VIEW_ONLY;
   if (row.status !== parsed.value) return STALE;
   const check = checkDelete(row.status, session.role);
   if (!check.ok) return fail(REFUSAL_STATUS[check.code], check.code, check.reason);
@@ -699,7 +706,7 @@ export async function saveCorpChangePayload(
   body: unknown,
   companyEditor = session.role === 'operator',
 ): Promise<OpResult<CorpChangeDetailResponse>> {
-  const locked = await lockEditable(client, id);
+  const locked = await lockEditable(client, session, id);
   if (!locked.ok) return locked;
   const row = locked.value;
   if (!isCorpChangeType(row.changeType)) return fail(409, 'unknown_type', '앱이 모르는 변경 구분입니다');
@@ -736,8 +743,8 @@ export async function saveCorpChangePayload(
 // =============================================================================
 
 /** 임원을 고칠 수 있는 건 — 보이고 · P 이고 · 임원변경이다. */
-async function lockOfficerParent(client: ScopedClient, id: string): Promise<OpResult<CorpChangeRow>> {
-  const locked = await lockEditable(client, id);
+async function lockOfficerParent(client: ScopedClient, session: ErpSession, id: string): Promise<OpResult<CorpChangeRow>> {
+  const locked = await lockEditable(client, session, id);
   if (!locked.ok) return locked;
   const row = locked.value;
   if (!isCorpChangeType(row.changeType) || !CHANGE_TYPE_DEFS[row.changeType].usesOfficers) return NOT_OFFICER;
@@ -753,7 +760,7 @@ export async function addOfficer(
   // ★ 본문을 먼저 읽는다 — 주민번호가 실려 오면 건 상태와 상관없이 400 이다.
   const parsed = parseOfficerBody(body);
   if (!parsed.ok) return fail(400, 'invalid_request', parsed.message, parsed.errors);
-  const parent = await lockOfficerParent(client, id);
+  const parent = await lockOfficerParent(client, session, id);
   if (!parent.ok) return parent;
 
   const input = parsed.value;
@@ -776,7 +783,7 @@ export async function editOfficer(
 ): Promise<OpResult<CorpChangeOfficerView>> {
   const parsed = parseOfficerBody(body);
   if (!parsed.ok) return fail(400, 'invalid_request', parsed.message, parsed.errors);
-  const parent = await lockOfficerParent(client, id);
+  const parent = await lockOfficerParent(client, session, id);
   if (!parent.ok) return parent;
 
   const input = parsed.value;
@@ -797,7 +804,7 @@ export async function removeOfficer(
   id: string,
   officerId: string,
 ): Promise<OpResult<null>> {
-  const parent = await lockOfficerParent(client, id);
+  const parent = await lockOfficerParent(client, session, id);
   if (!parent.ok) return parent;
   const gone = await deleteOfficer(client, { id: officerId, corpChangeId: id });
   if (!gone) return fail(404, 'not_found', '임원을 찾을 수 없습니다');

@@ -57,7 +57,7 @@ async function main() {
     await c.query('BEGIN');
     try {
       const companyA = `${PREFIX}company-a`;
-      const OP = session('operator', 1);
+      const OP = session('operator', ORG_A); // 운영사도 자기 회사 건만 고친다(2027-01-02)
       const TA = session('tenant', ORG_A, companyA);
       const TB = session('tenant', ORG_B, null);
       const as = (s) => applyCompanyScope(c, scopeOfSession(s));
@@ -274,9 +274,10 @@ async function main() {
         ka1.moved.ok && (await rowOf(ka)).submit_snapshot?.company?.ceoHome?.address === '서울 중구 자택로 1');
 
       // ── 취소 · 복원 ──────────────────────────────────────────────────
-      const b1 = (await firstSave(OP, { changeType: 'NAME', orgId: ORG_B, orgCode: 'Z92', payload: { newName: '새상호', resolutionDate: '2026-10-01' } })).value.id;
-      await press(OP, b1, 'P', 'E');
-      const cancel = await press(OP, b1, 'E', 'X', '  고객 요청  ');
+      const OPB = session('operator', ORG_B); // b1 은 B 의 건 — 그 회사의 운영사만 만진다
+      const b1 = (await firstSave(OPB, { changeType: 'NAME', orgId: ORG_B, orgCode: 'Z92', payload: { newName: '새상호', resolutionDate: '2026-10-01' } })).value.id;
+      await press(OPB, b1, 'P', 'E');
+      const cancel = await press(OPB, b1, 'E', 'X', '  고객 요청  ');
       const x1 = await rowOf(b1);
       await as(TB);
       const bSees = await readCorpChangeDetail(c, TB, b1);
@@ -284,23 +285,23 @@ async function main() {
         cancel.ok && x1.status === 'X' && x1.status_before_cancel === 'E' && x1.cancelled_at !== null && x1.cancel_reason === '고객 요청' &&
           bSees.ok && bSees.value.cancelReason === '고객 요청' && bSees.value.availableTransitions.length === 0 && !bSees.value.canDelete,
         x1);
-      const wrongRestore = await press(OP, b1, 'X', 'P');
+      const wrongRestore = await press(OPB, b1, 'X', 'P');
       const tRestore = await press(TB, b1, 'X', 'E');
       check('X2', '★ 복원 — 취소 직전이 아닌 상태로는 409 · 회사는 403',
         !wrongRestore.ok && wrongRestore.status === 409 && wrongRestore.error === 'restore_target' && !tRestore.ok && tRestore.status === 403);
-      const restore = await press(OP, b1, 'X', 'E');
+      const restore = await press(OPB, b1, 'X', 'E');
       const x2 = await rowOf(b1);
       check('X3', '복원 — 직전 상태로 · 취소 칸 셋을 비운다',
         restore.ok && x2.status === 'E' && x2.status_before_cancel === null && x2.cancelled_at === null && x2.cancel_reason === null, x2);
 
       // ── 삭제 ────────────────────────────────────────────────────────
-      await as(OP);
-      const delE = await deleteCorpChangeOp(c, OP, b1, 'E');
+      await as(OPB);
+      const delE = await deleteCorpChangeOp(c, OPB, b1, 'E');
       check('D1', '★ 진행 중(E) 삭제는 409', !delE.ok && delE.status === 409 && (await rowOf(b1)).status === 'E');
-      await press(OP, b1, 'E', 'X');
-      await as(OP);
-      const delStale = await deleteCorpChangeOp(c, OP, b1, 'E');
-      const delX = await deleteCorpChangeOp(c, OP, b1, 'X');
+      await press(OPB, b1, 'E', 'X');
+      await as(OPB);
+      const delStale = await deleteCorpChangeOp(c, OPB, b1, 'E');
+      const delX = await deleteCorpChangeOp(c, OPB, b1, 'X');
       check('D2', '취소(X) 건 삭제 — 본 상태가 낡으면 409, 맞으면 지운다',
         !delStale.ok && delStale.status === 409 && delX.ok && (await rowOf(b1)) === undefined);
 

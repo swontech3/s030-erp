@@ -29,3 +29,14 @@ describe('생년월일 — 미성년자를 서버에서 막는다', () => {
     expect(bad.ok ? [] : bad.errors!.map((e) => e.field)).toEqual(['persons.0.birthDate']);
   });
 });
+
+describe('발기인 생년월일은 필수(결정 2027-01-02)', () => {
+  it('비면 생년월일 칸 오류 · 발기인이 아니면 안 받아도 된다', () => {
+    expect(checkIncorpPersonLimits(P, ctx)).toEqual([{ field: 'birthDate', message: '발기인 생년월일을 입력하세요' }]);
+    expect(checkIncorpPersonLimits(P, { ...ctx, entity: 'A' })).toEqual([{ field: 'birthDate', message: '사원 생년월일을 입력하세요' }]);
+    expect(checkIncorpPersonLimits({ ...P, isFounder: false }, ctx)).toEqual([]);
+  });
+  it('동의 전이면 동의부터 알려 준다', () => {
+    expect(checkIncorpPersonLimits(P, { ...ctx, consented: false }).map((e) => e.field)).toEqual(['consent', 'birthDate']);
+  });
+});

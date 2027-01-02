@@ -20,6 +20,7 @@
  * 출력 이력(040) — `recordCorpChangePrint` · `listCorpChangePrints`. [인쇄] 를 누를 때 한 줄.
  * 기록이 실패해도 인쇄는 막지 않는다(화면이 결과를 기다리지 않는다 — 실패는 서버 로그, 라우트).
  */
+import { isViewOnlyOrg, VIEW_ONLY_ORG } from '@swonbiz/shared/domain/corp-change-detail';
 import type { ErpSession } from '@swonbiz/shared';
 import {
   CORP_CHANGE_CODE_USE_TP,
@@ -68,7 +69,7 @@ import { articleContextOfSnapshot, readArticlesRules } from './articlesOps.ts';
 import { completedIncorpNamePosition } from '../db/incorporations.ts';
 import type { OpResult } from './corpChangeOps.ts';
 
-const fail = (status: 400 | 404 | 409, error: string, message: string, field?: string): OpResult<never> =>
+const fail = (status: 400 | 403 | 404 | 409, error: string, message: string, field?: string): OpResult<never> =>
   field
     ? { ok: false, status, error, message, errors: [{ field, message }] }
     : { ok: false, status, error, message };
@@ -92,7 +93,7 @@ async function markedForms(client: ScopedClient): Promise<MarkedForm<FormDefinit
 
 export async function readCorpChangePrint(
   client: ScopedClient,
-  _session: ErpSession,
+  session: ErpSession,
   id: string,
   query: Record<string, unknown>,
 ): Promise<OpResult<CorpChangePrintResponse<FormDefinition>>> {
@@ -101,6 +102,7 @@ export async function readCorpChangePrint(
 
   const row = await getCorpChange(client, id);
   if (!row) return fail(404, 'not_found', '법인변경 건을 찾을 수 없습니다');
+  if (isViewOnlyOrg(session, row.orgId)) return fail(403, 'view_only', VIEW_ONLY_ORG);
   if (!canPrintCorpChange(row.status)) return fail(409, 'not_printable', '서류는 작성완료 · 완료 건만 출력할 수 있습니다');
 
   const snapshot = readSubmitSnapshot(await readSubmitSnapshotRaw(client, row.id));
@@ -215,6 +217,7 @@ export async function recordCorpChangePrint(
 
   const row = await getCorpChange(client, id);
   if (!row) return fail(404, 'not_found', '법인변경 건을 찾을 수 없습니다');
+  if (isViewOnlyOrg(session, row.orgId)) return fail(403, 'view_only', VIEW_ONLY_ORG);
   if (!canPrintCorpChange(row.status)) return fail(409, 'not_printable', '서류는 작성완료 · 완료 건만 출력할 수 있습니다');
   const snapshot = readSubmitSnapshot(await readSubmitSnapshotRaw(client, row.id));
   if (!snapshot || snapshot.changeType !== row.changeType) return fail(409, 'no_snapshot', '작성완료 기록이 없습니다');

@@ -74,6 +74,7 @@ import {
   type CorpChangeDraftResponse,
   type CorpChangeOfficerView,
   type LegalOrgSyncResult,
+  VIEW_ONLY_ORG,
 } from '@swonbiz/shared/domain/corp-change-detail';
 import { parseDay } from '@swonbiz/shared/domain/day';
 import { DIGIT_MASK_RULE, isDigitMaskComplete, maskValue, type DigitMaskKind } from '@swonbiz/shared/domain/masked-caret';
@@ -731,7 +732,7 @@ export function CorpChangeDetail({ draft, saved: initialSaved, canOpenTenantScre
             ) : null}
           </div>
           <div className={styles.headActions}>
-            {saved && canPrintCorpChange(saved.status) ? (
+            {saved && !saved.viewOnly && canPrintCorpChange(saved.status) ? (
               <Button type="button" variant="ghost" size="sm" iconLeft={<Icon name="printer" size={16} />} disabled={busy} onClick={() => setPrinting(true)}>
                 서류 출력
               </Button>
@@ -810,7 +811,7 @@ export function CorpChangeDetail({ draft, saved: initialSaved, canOpenTenantScre
             <div className={`${styles.banner} ${styles.bannerInfo}`} role="status">
               <Icon name="lock" size={16} />
               <span>
-                「{saved.statusName}」 상태라 변경 내용과 임원을 고칠 수 없습니다. 서류작성중일 때만 고칩니다.
+                {saved.viewOnly ? VIEW_ONLY_ORG : `「${saved.statusName}」 상태라 변경 내용과 임원을 고칠 수 없습니다. 서류작성중일 때만 고칩니다.`}
               </span>
             </div>
           ) : null}

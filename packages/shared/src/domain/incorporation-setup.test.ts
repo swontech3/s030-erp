@@ -74,7 +74,7 @@ describe('주민번호 판단', () => {
 });
 
 describe('사람 저장 제한', () => {
-  const P = { isFounder: true, isDirector: false, isAuditor: false, isRepresentative: false, hasAddress: false, birthDate: null };
+  const P = { isFounder: true, isDirector: false, isAuditor: false, isRepresentative: false, hasAddress: false, birthDate: '1990-01-01' };
   const ctx = { setup: S, entity: 'R' as const, otherFounders: 0, consented: true };
   const f = (p: object, c: object = {}) => checkIncorpPersonLimits({ ...P, ...p }, { ...ctx, ...c }).map((e) => e.field);
   it('3명째 발기인 — 유한회사는 정한 글', () => {
@@ -84,8 +84,8 @@ describe('사람 저장 제한', () => {
   });
   it('발기인이 아닌 임원 · 동의 없는 주소', () => {
     expect(f({ isFounder: false, isDirector: true })).toEqual(['roles']);
-    expect(f({ hasAddress: true }, { consented: false })).toEqual(['consent']);
-    expect(f({}, { consented: false })).toEqual([]);
+    expect(f({ hasAddress: true, isFounder: false }, { consented: false })).toEqual(['consent']);
+    expect(f({ birthDate: null, isFounder: false }, { consented: false })).toEqual([]);
   });
 });
 

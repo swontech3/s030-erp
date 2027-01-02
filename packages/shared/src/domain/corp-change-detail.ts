@@ -137,6 +137,12 @@ export function parseOrgTarget(
 
 export const NEW_FOR_OTHER_ORG = '다른 회사의 건은 새로 만들 수 없습니다';
 
+export const VIEW_ONLY_ORG = '다른 회사의 건은 보기만 할 수 있습니다';
+
+/** 운영사가 남의 회사 건을 열었는가 — 보기만 한다(수정 · 삭제 · 출력 없음, 결정 2027-01-02). 회사 세션은 RLS 가 자기 건만 준다. */
+export const isViewOnlyOrg = (session: { role: ScopeRole; s020OrgId: number }, orgId: number): boolean =>
+  session.role === 'operator' && session.s020OrgId !== orgId;
+
 /** 새 건의 단체 — **운영사도 자기 회사만**(결정 2027-01-02). 다른 회사의 건은 보기만 한다(`parseOrgTarget`). */
 export function parseNewOrgTarget(
   rawOrgId: unknown,
@@ -684,6 +690,8 @@ export interface CorpChangeDetailResponse extends CorpChangeDraftResponse {
   createdOn: string;
   /** 변경 내용 · 임원을 고칠 수 있는가 — 서류작성중(P)일 때만(`canEditCorpChange`). */
   editable: boolean;
+  /** 운영사가 연 남의 회사 건 — 보기만(`isViewOnlyOrg`). */
+  viewOnly: boolean;
   /** 임원변경(OFFICER)만 채운다. 다른 구분은 빈 배열. */
   officers: CorpChangeOfficerView[];
 

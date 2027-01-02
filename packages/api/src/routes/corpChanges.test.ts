@@ -1796,3 +1796,40 @@ describe('본점이전 구분 · 회사 형태(결정 2026-11-01)', () => {
     expect(await save('HQ', 'R', [])).toBe(201);
   });
 });
+
+describe('운영사는 다른 회사의 건을 보기만 한다(결정 2027-01-02)', () => {
+  const URL = '/legal/corp-changes/cc-1';
+  const other = () => session('operator', 1); // 건의 단체는 9003
+
+  it.each([
+    ['PATCH', URL, { payload: {} }],
+    ['POST', `${URL}/transition`, { from: 'P', to: 'X', cancelReason: '중복' }],
+    ['DELETE', `${URL}?from=P`, undefined],
+    ['POST', `${URL}/officers`, { name: '김', changeKind: 'APPOINT' }],
+    ['PATCH', `${URL}/officers/o1`, { name: '김', changeKind: 'APPOINT' }],
+    ['DELETE', `${URL}/officers/o1`, undefined],
+    ['GET', `${URL}/print`, undefined],
+    ['POST', `${URL}/prints`, { formId: 'f', sheet: 0 }],
+  ] as const)('★★ %s %s → 403 · 아무것도 쓰지 않는다', async (method, url, payload) => {
+    const db = fakeDb([CHANGE_ROW({ status: url.includes('print') ? 'E' : 'P' })]);
+    const a = await build(other(), db.deps);
+    const res = await a.inject({ method, url, ...(payload ? { payload } : {}) });
+    expect(res.statusCode).toBe(403);
+    expect(res.json().message).toBe('다른 회사의 건은 보기만 할 수 있습니다');
+    expect(db.seen.filter((s) => /^\s*(INSERT|UPDATE|DELETE)/.test(s.sql))).toEqual([]);
+  });
+
+  it('상세는 열린다 — 버튼 · 입력이 모두 잠긴 모양', async () => {
+    const db = fakeDb([CHANGE_ROW()]);
+    const a = await build(other(), db.deps);
+    const body = (await a.inject({ method: 'GET', url: URL })).json();
+    expect(body).toMatchObject({ viewOnly: true, editable: false, availableTransitions: [], canDelete: false, canEditCompany: false });
+  });
+
+  it('자기 회사 건은 그대로', async () => {
+    const db = fakeDb([CHANGE_ROW()]);
+    const a = await build(session('operator', 9003), db.deps);
+    const body = (await a.inject({ method: 'GET', url: URL })).json();
+    expect(body).toMatchObject({ viewOnly: false, editable: true, canDelete: true });
+  });
+});
