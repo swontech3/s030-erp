@@ -94,6 +94,8 @@ export interface LineRow {
   sort_order: number;
   is_active: boolean;
   is_system: boolean;
+  /** 언어별 이름이 든 칸(`names`) — 다른 값이 있어도 지우지 않는다(`domain/code-lang.ts`). */
+  extra?: unknown;
 }
 
 /**
@@ -145,7 +147,7 @@ export async function listLines(
   const { rows } = await q<LineRow>(
     client,
     `SELECT line_id, build_id, category, use_tp, code, name, description,
-            sort_order, is_active, is_system
+            sort_order, is_active, is_system, extra
        FROM public.tb_s080_codes_line
       WHERE category = $1 AND use_tp = $2
       ORDER BY sort_order, code`,
@@ -171,7 +173,7 @@ export async function listLinesOfMaster(
   const { rows } = await q<LineRow>(
     client,
     `SELECT line_id, build_id, category, use_tp, code, name, description,
-            sort_order, is_active, is_system
+            sort_order, is_active, is_system, extra
        FROM public.tb_s080_codes_line
       WHERE build_id = $1 AND category = $2
       ORDER BY use_tp, sort_order, code`,
@@ -259,7 +261,7 @@ export async function findLine(client: ScopedClient, lineId: string): Promise<Li
   const { rows } = await q<LineRow>(
     client,
     `SELECT line_id, build_id, category, use_tp, code, name, description,
-            sort_order, is_active, is_system
+            sort_order, is_active, is_system, extra
        FROM public.tb_s080_codes_line
       WHERE line_id = $1`,
     [lineId],
@@ -577,6 +579,7 @@ export async function insertLine(
     useTp: string;
     patch: LinePatch;
     actor: string;
+    extra?: Record<string, unknown> | null;
   },
 ): Promise<string> {
   const lineId = newId();
@@ -584,8 +587,8 @@ export async function insertLine(
     client,
     `INSERT INTO public.tb_s080_codes_line
        (line_id, build_id, category, use_tp, code, name, description, sort_order,
-        is_active, is_system, updated_at, created_by, updated_by)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, false, CURRENT_TIMESTAMP, $10, $10)`,
+        is_active, is_system, updated_at, created_by, updated_by, extra)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, false, CURRENT_TIMESTAMP, $10, $10, $11::jsonb)`,
     [
       lineId,
       input.buildId,
@@ -597,6 +600,7 @@ export async function insertLine(
       input.patch.sortOrder,
       input.patch.isActive,
       input.actor,
+      input.extra ? JSON.stringify(input.extra) : null,
     ],
   );
   return lineId;
@@ -605,19 +609,22 @@ export async function insertLine(
 /**
  * 값을 고친다.
  *
+ * ★ `extra` 는 **넘길 때만** 바꾼다(언어별 이름). 안 넘기면 그 칸을 건드리지 않는다.
+ *
  * ★ `code` 도 고칠 수 있는 칸이다 — 다만 **쓰이는 중이면 라우트가 먼저 막는다**.
  *   저장소는 막지 않는다. 막는 자리를 라우트 하나로 모아야 「세지 않고 쓰는 경로」가
  *   생기지 않는다(`routes/facility.ts` 와 같은 구조).
  */
 export async function updateLine(
   client: ScopedClient,
-  input: { lineId: string; patch: LinePatch; actor: string },
+  input: { lineId: string; patch: LinePatch; actor: string; extra?: Record<string, unknown> | null },
 ): Promise<number> {
+  const withExtra = input.extra !== undefined;
   const { rowCount } = await q(
     client,
     `UPDATE public.tb_s080_codes_line
         SET code = $2, name = $3, description = $4, sort_order = $5, is_active = $6,
-            updated_at = CURRENT_TIMESTAMP, updated_by = $7
+            updated_at = CURRENT_TIMESTAMP, updated_by = $7${withExtra ? ', extra = $8::jsonb' : ''}
       WHERE line_id = $1`,
     [
       input.lineId,
@@ -627,6 +634,7 @@ export async function updateLine(
       input.patch.sortOrder,
       input.patch.isActive,
       input.actor,
+      ...(withExtra ? [input.extra ? JSON.stringify(input.extra) : null] : []),
     ],
   );
   return rowCount ?? 0;
@@ -652,7 +660,7 @@ export async function findLineByCode(
   const { rows } = await q<LineRow>(
     client,
     `SELECT line_id, build_id, category, use_tp, code, name, description,
-            sort_order, is_active, is_system
+            sort_order, is_active, is_system, extra
        FROM public.tb_s080_codes_line
       WHERE build_id = $1 AND category = $2 AND use_tp = $3 AND code = $4`,
     [buildId, category, useTp, code],
