@@ -73,6 +73,7 @@ import {
   type CodeLine,
   type CodeMaster,
   type CodeOwner,
+  type CodeLanguage,
   type CodePartition,
 } from './codes-model';
 import { codeBizTpLabel } from '@swonbiz/shared/domain/code-biz-tp';
@@ -106,6 +107,8 @@ const LINE_COLS = 'minmax(0, 1fr) minmax(0, 1fr) minmax(0, 2fr) 56px 96px 112px'
 export function CodesView() {
   const [masters, setMasters] = useState<CodeMaster[]>([]);
   const [partitions, setPartitions] = useState<CodePartition[]>([]);
+  /** 코드값 팝업의 「언어」 선택지 — 코드값 목록과 함께 받는다. */
+  const [languages, setLanguages] = useState<CodeLanguage[]>([]);
   const [lines, setLines] = useState<CodeLine[]>([]);
   /** 고른 분류코드. `null` 이면 오른쪽은 빈 상태다. */
   const [category, setCategory] = useState<string | null>(null);
@@ -157,6 +160,7 @@ export function CodesView() {
       const page = await loadMasterLines(cat);
       setLines(page.lines);
       setPartitions(page.partitions);
+      setLanguages(page.languages ?? []);
       setError(null);
     } catch (err) {
       setLines([]);
@@ -608,6 +612,7 @@ export function CodesView() {
           partitions={partitions}
           line={dialog.line}
           bizLocked={bizLocked}
+          languages={languages}
           onClose={() => setDialog(null)}
           onSaved={afterWrite}
         />

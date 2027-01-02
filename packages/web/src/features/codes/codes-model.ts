@@ -63,6 +63,8 @@ export interface CodeLine {
   sortOrder: number;
   isActive: boolean;
   isSystem: boolean;
+  /** 언어별 이름(한국어 제외) — 언어 코드 → 이름. */
+  names?: Record<string, string>;
   /** 쓰는 업무 자료. ★ 비어 있지 않으면 코드값 변경·끄기·삭제가 막힌다. */
   usage: CodeUsage[];
   /** 앱이 이 코드값을 상수로 박아 둔 자리. ★ 있으면 자료가 0건이어도 막힌다. */
@@ -98,6 +100,14 @@ export interface MasterLinesPage {
   partitions: CodePartition[];
   lines: CodeLine[];
   usageRefs: UsageRef[];
+  /** 이름을 넣을 수 있는 언어(「언어」 목록의 사용 중 줄 · 한국어 제외). */
+  languages?: CodeLanguage[];
+}
+
+/** 「언어」 목록의 한 줄. */
+export interface CodeLanguage {
+  code: string;
+  name: string;
 }
 
 export class CodesError extends Error {
@@ -213,7 +223,7 @@ export const removePartition = (category: string, useTp: string) =>
 export const createLine = (
   category: string,
   useTp: string,
-  input: { code: string; name: string; description: string; sortOrder: string },
+  input: { code: string; name: string; description: string; sortOrder: string; names?: Record<string, string> },
 ) => call<{ lineId: string }>(`/api/codes-admin/${seg(category)}/${seg(useTp)}/lines`, json('POST', input));
 
 export const saveLine = (
@@ -224,6 +234,7 @@ export const saveLine = (
     description: string;
     sortOrder: string;
     isActive: boolean;
+    names?: Record<string, string>;
   },
 ) => call<{ lineId: string }>(`/api/codes-admin/lines/${seg(lineId)}`, json('PATCH', input));
 

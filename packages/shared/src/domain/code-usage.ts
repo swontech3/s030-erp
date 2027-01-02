@@ -534,6 +534,14 @@ export const PINNED_CODES: readonly PinnedCodeRef[] = [
     source: 'packages/shared/src/domain/code-biz-tp.ts (CODE_BIZ_TP_CODES)',
     label: '코드 관리 업무구분',
   },
+  /** 언어별 이름의 「언어」 목록 — ko 는 `name` 칸의 말이라 끄거나 지우지 못한다. 담는 칸은 없다. 2027-01-02 추가(일회용 52). */
+  {
+    category: 'LANGUAGE',
+    useTp: '000',
+    codes: ['ko'],
+    source: 'packages/shared/src/domain/code-lang.ts (CODE_BASE_LANG)',
+    label: '코드 이름의 기준 언어',
+  },
 ] as const;
 
 /**

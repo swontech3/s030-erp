@@ -13,6 +13,9 @@
  * ★ 레거시는 인라인 편집이었다. 우리는 센터 관리와 같이 **팝업**이다 — 모양을 맞추라는
  *   지시이고, 60px 행에 입력칸 여섯을 넣으면 표가 폼이 된다.
  *
+ * ★ 2027-01-02 대표 결정 — 언어별 이름: 「언어」를 고르고 한 칸에 적는다. 언어를 바꿔도 적던 값은 남고
+ *   [저장] 한 번에 함께 저장한다. 비우면 그 언어의 이름을 지운다. 「언어」 목록이 없으면 두 칸을 숨긴다.
+ *
  * =============================================================================
  * ★★★ 이름은 **언제나** 바뀐다. 코드값·사용여부는 쓰이는 중이면 잠긴다
  * =============================================================================
@@ -31,6 +34,7 @@
  *   (codes.module.css 의 .blocked · .error). 바탕 누름 · ESC 로 닫힌다(저장 중에는 막는다 — closeDisabled).
  */
 import { useState } from 'react';
+import { CODE_NAME_MAX } from '@swonbiz/shared/domain/code-lang';
 import { Button, Dialog } from '@/components/ds';
 import { Field, cf } from '@/features/facility/ModalShell';
 import {
@@ -39,6 +43,7 @@ import {
   codeLocked,
   createLine,
   saveLine,
+  type CodeLanguage,
   type CodeLine,
   type CodePartition,
 } from './codes-model';
@@ -60,11 +65,15 @@ interface Props {
    * 이름 · 순서 · 사용여부는 연다. 판정은 서버(`routes/codes.ts`)가 다시 한다.
    */
   bizLocked?: boolean;
+  /** 이름을 넣을 수 있는 언어(한국어 제외). */
+  languages?: readonly CodeLanguage[];
   onClose: () => void;
   onSaved: () => void;
 }
 
-export function LineDialog({ category, partitions, line, bizLocked = false, onClose, onSaved }: Props) {
+export function LineDialog({ category, partitions, line, bizLocked = false, languages = [], onClose, onSaved }: Props) {
+  const [lang, setLang] = useState(languages[0]?.code ?? '');
+  const [names, setNames] = useState<Record<string, string>>(line?.names ?? {});
   const [form, setForm] = useState({
     /* 신규는 공통(000)을 기본으로 — 24개 분류가 그것 하나뿐이다. */
     useTp: line?.useTp ?? partitions.find((p) => p.useTp === '000')?.useTp ?? partitions[0]?.useTp ?? '000',
@@ -93,6 +102,8 @@ export function LineDialog({ category, partitions, line, bizLocked = false, onCl
     setBusy(true);
     setError(null);
     setBlocked(null);
+    /* 고를 수 있는 언어만 보낸다 — 끈 언어의 저장된 이름은 서버가 그대로 둔다. 빈 값은 지우기다. */
+    const namesOut = Object.fromEntries(languages.map((l) => [l.code, names[l.code] ?? '']));
     try {
       if (line) {
         await saveLine(line.lineId, {
@@ -101,6 +112,7 @@ export function LineDialog({ category, partitions, line, bizLocked = false, onCl
           description: form.description,
           sortOrder: form.sortOrder,
           isActive: form.isActive,
+          names: namesOut,
         });
       } else {
         await createLine(category, form.useTp, {
@@ -108,6 +120,7 @@ export function LineDialog({ category, partitions, line, bizLocked = false, onCl
           name: form.name,
           description: form.description,
           sortOrder: form.sortOrder,
+          names: namesOut,
         });
       }
       onSaved();
@@ -195,6 +208,27 @@ export function LineDialog({ category, partitions, line, bizLocked = false, onCl
             autoFocus={line !== null}
           />
         </Field>
+        {languages.length > 0 ? (
+          <>
+            <Field label="언어">
+              <select className={cf.input} value={lang} onChange={(e) => setLang(e.target.value)}>
+                {languages.map((l) => (
+                  <option key={l.code} value={l.code}>
+                    {l.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="언어별 이름">
+              <input
+                className={cf.input}
+                value={names[lang] ?? ''}
+                maxLength={CODE_NAME_MAX}
+                onChange={(e) => setNames((n) => ({ ...n, [lang]: e.target.value }))}
+              />
+            </Field>
+          </>
+        ) : null}
         <Field label="순서">
           <input
             className={cf.input}
