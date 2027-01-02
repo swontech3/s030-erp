@@ -14,8 +14,8 @@
  *    (`FormDocument`)다 — 미리보기는 빈 자리표시를 이름표로 흐리게, 종이는 빈칸.
  * ★★ 출력 직전 입력은 신청일 · 작성일뿐이다(Q8). 내용을 고치려면 [서류수정](E→P)으로 간다.
  *    날짜를 바꾸면 서버에 다시 묻는다 — 날짜 글자 모양도 서버 한 곳에서 만든다.
- * ★★ 응답에 주민번호 평문이 있다(Q4). 이 화면은 값을 **어디에도 남기지 않는다** — 상태로만 들고,
- *    대화상자를 닫으면 사라진다(인쇄용 포털도 함께 내려간다). 저장소 · 콘솔에 쓰지 않는다.
+ * ★★ 응답에 주민번호는 없다(결정 2027-01-02) — 서류 값에는 자리 표시만 있고, 번호는 이 창의 「주민등록번호」 칸에서 적어
+ *    브라우저 안에서 채운다. 상태로만 들고, 대화상자를 닫으면 사라진다(인쇄용 포털도 함께 내려간다). 저장소 · 콘솔에 쓰지 않는다.
  * ★ 「기본 양식입니다 …」 안내는 지웠다(사용자 지시 2026-11-07).
  * ★ [인쇄] 를 누르면 출력 이력(043)을 한 줄 남긴다 — 양식 id 와 장 번호만 보낸다(이름은 서버가 찾는다).
  *   **결과를 기다리지 않는다** — 기록이 실패해도 인쇄는 한다(결정 2026-10-11, 실패는 서버 로그).
@@ -23,10 +23,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { INCORP_PRINT_FIELDS, type IncorporationPrintResponse } from '@swonbiz/shared/domain/incorporation-print';
 import type { FormDefinition } from '@swonbiz/shared/domain/form-template';
+import { fillRrnSlots } from '@swonbiz/shared/domain/rrn-print';
 import { Button, Dialog, Icon } from '@/components/ds';
 import { FormDocument } from '@/features/forms/FormDocument';
 import { FormPrintPortal, printFormDocument } from '@/features/forms/FormPrintPortal';
 import { LoadingBar } from '@/components/patterns/LoadingBar';
+import { PrintRrnFields, printRrnErrors } from './PrintRrnFields';
 import styles from './corp-change-detail.module.css';
 
 type PrintData = IncorporationPrintResponse<FormDefinition>;
@@ -75,6 +77,8 @@ export function IncorporationPrintDialog({
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [pick, setPick] = useState<Pick>({ doc: 0, sheet: 0 });
+  /** 주민번호 — 자리 → 적은 글. 화면에만 든다(`PrintRrnFields`). */
+  const [numbers, setNumbers] = useState<Record<string, string>>({});
   const seq = useRef(0);
   /** 처음 고를 서류 이름 — 첫 목록에서 한 번만 쓴다. */
   const wanted = useRef(initialDocName);
@@ -128,6 +132,9 @@ export function IncorporationPrintDialog({
 
   const title = doc ? `${doc.name}${sheet?.personName ? ` · ${sheet.personName}` : ''}` : '서류 출력';
 
+  const rrnErrors = printRrnErrors(data?.rrnSlots ?? [], numbers, data?.rrnRule ?? null);
+  const values = useMemo(() => (sheet ? fillRrnSlots(sheet.values, numbers) : {}), [sheet, numbers]);
+
   /*
    * ★ 2026-11-25 법무 일관성 — 창 틀 = 공통 Dialog(아쿠아 제목줄 「서류 출력」 · 아래 가운데 [인쇄][닫기] 보통 단추).
    *   인쇄는 그대로다 — 종이는 아래 `FormPrintPortal`(body 포털 · `data-print-portal`)만 나가고, 인쇄 규칙(print.css)이
@@ -146,7 +153,7 @@ export function IncorporationPrintDialog({
             variant="ghost"
             size="sm"
             iconLeft={<Icon name="printer" size={16} />}
-            disabled={loading || !sheet}
+            disabled={loading || !sheet || rrnErrors.length > 0}
             onClick={() => {
               if (doc) recordPrint(id, { formId: doc.formId, sheet: pick.sheet, applyDate, writeDate });
               printFormDocument();
@@ -171,6 +178,13 @@ export function IncorporationPrintDialog({
             <input type="date" className={styles.input} value={writeDate} onChange={(e) => setWriteDate(e.target.value)} />
           </label>
         </div>
+
+        <PrintRrnFields
+          people={data?.rrnSlots ?? []}
+          numbers={numbers}
+          errors={rrnErrors}
+          onChange={(slot, value) => setNumbers((prev) => ({ ...prev, [slot]: value }))}
+        />
 
         <div className={styles.printBody}>
           <nav className={styles.printList} aria-label="서류">
@@ -225,13 +239,13 @@ export function IncorporationPrintDialog({
               </div>
             ) : null}
             {loading && !data ? <LoadingBar /> : null}
-            {doc && sheet ? <FormDocument definition={doc.definition} values={sheet.values} labels={LABELS} showEmpty /> : null}
+            {doc && sheet ? <FormDocument definition={doc.definition} values={values} labels={LABELS} showEmpty /> : null}
           </div>
         </div>
       </div>
 
       {/* 종이에 나갈 문서 — 고른 장 하나. 대화상자를 닫으면 함께 내려간다(포털이라 Dialog 안에 두어도 body 바로 밑에 붙는다). */}
-      {doc && sheet ? <FormPrintPortal definition={doc.definition} values={sheet.values} inlineBlanks /> : null}
+      {doc && sheet ? <FormPrintPortal definition={doc.definition} values={values} inlineBlanks /> : null}
     </Dialog>
   );
 }

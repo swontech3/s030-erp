@@ -27,6 +27,7 @@ import {
   type ArticlesFileView,
 } from '@swonbiz/shared/domain/legal-articles-file';
 import { requireSession } from '../session/hook.ts';
+import { LEGAL_SCREENS as S, requireLegalScreen, sessionScreens, type ScreensOf } from '../legal/screenGuard.ts';
 import { scopeOfSession, withCompanyScope, type ScopedClient } from '../db/withCompanyScope.ts';
 import { readCompanySource } from '../db/corpChanges.ts';
 import { replaceFile, type FileRow } from '../db/files.ts';
@@ -43,6 +44,8 @@ import { canEditLegalCompany } from '../legal/companyEditGrant.ts';
 
 /** 바꿔 끼울 수 있는 바깥 — 시험이 DB · 저장소 · 삐용 없이 순서와 권한을 본다. */
 export interface LegalArticlesFileDeps {
+  /** 이 세션이 받은 화면 — 법무 API 의 권한 · 구독 확인(`legal/screenGuard.ts`). */
+  screens: ScreensOf;
   run<T>(session: ErpSession, fn: (client: ScopedClient) => Promise<T>): Promise<T>;
   /** 회사 정보를 고칠 수 있는가(`canEditLegalCompany`) — 트랜잭션 밖에서 부른다. */
   companyEditor(session: ErpSession): Promise<boolean>;
@@ -52,6 +55,7 @@ export interface LegalArticlesFileDeps {
 }
 
 const defaultDeps: LegalArticlesFileDeps = {
+  screens: sessionScreens,
   run: (session, fn) => withCompanyScope(scopeOfSession(session), fn),
   companyEditor: (session) => canEditLegalCompany(session),
   putObject,
@@ -96,10 +100,13 @@ const bad = (reply: FastifyReply, status: number, message: string) =>
   reply.code(status).send({ error: status === 403 ? 'forbidden' : status === 404 ? 'not_found' : 'invalid_request', message });
 
 export function registerLegalArticlesFileRoutes(app: FastifyInstance, deps: LegalArticlesFileDeps = defaultDeps): void {
+  /** 법인설립 · 법인변경 상세에서 같이 쓴다. */
+  const guarded = { preHandler: requireLegalScreen(deps.screens, S.incorpDetail, S.changeDetail) };
+
   /** 주소의 단체 — 회사 세션은 자기 단체만(403). */
   const orgOf = (session: ErpSession, raw: string) => parseOrgTarget(raw, null, session);
 
-  app.get<{ Params: { orgId: string } }>('/legal/orgs/:orgId/articles-file', async (req, reply) => {
+  app.get<{ Params: { orgId: string } }>('/legal/orgs/:orgId/articles-file', guarded, async (req, reply) => {
     const session = requireSession(req);
     const org = orgOf(session, req.params.orgId);
     if (!org.ok) return bad(reply, org.status, org.message);
@@ -107,7 +114,7 @@ export function registerLegalArticlesFileRoutes(app: FastifyInstance, deps: Lega
     return reply.send(await deps.run(session, (client) => readView(client, session, org.value.orgId, editor)));
   });
 
-  app.get<{ Params: { orgId: string } }>('/legal/orgs/:orgId/articles-file/url', async (req, reply) => {
+  app.get<{ Params: { orgId: string } }>('/legal/orgs/:orgId/articles-file/url', guarded, async (req, reply) => {
     const session = requireSession(req);
     reply.header('Cache-Control', 'no-store');
     const org = orgOf(session, req.params.orgId);
@@ -117,7 +124,7 @@ export function registerLegalArticlesFileRoutes(app: FastifyInstance, deps: Lega
     return reply.send({ url: fileViewHref({ kind: 'articles', orgId: org.value.orgId }), originalName: row.original_name });
   });
 
-  app.get<{ Params: { orgId: string } }>('/legal/orgs/:orgId/articles-file/view', async (req, reply) => {
+  app.get<{ Params: { orgId: string } }>('/legal/orgs/:orgId/articles-file/view', guarded, async (req, reply) => {
     const session = requireSession(req);
     reply.header('Cache-Control', 'no-store');
     const org = orgOf(session, req.params.orgId);
@@ -127,7 +134,7 @@ export function registerLegalArticlesFileRoutes(app: FastifyInstance, deps: Lega
     return sendStoredFile(req, reply, row, deps.getObject);
   });
 
-  app.post<{ Params: { orgId: string } }>('/legal/orgs/:orgId/articles-file', async (req, reply) => {
+  app.post<{ Params: { orgId: string } }>('/legal/orgs/:orgId/articles-file', guarded, async (req, reply) => {
     const session = requireSession(req);
     const org = orgOf(session, req.params.orgId);
     if (!org.ok) return bad(reply, org.status, org.message);

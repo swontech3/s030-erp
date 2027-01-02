@@ -95,7 +95,7 @@ async function lookup<T>(log: Log, run: () => Promise<T>): Promise<T> {
 }
 
 export function registerOrgLookupRoutes(app: FastifyInstance, deps: OrgLookupDeps = defaultDeps): void {
-  app.get<{ Querystring: { q?: string; moduleCode?: string } }>('/org-lookup', async (req, reply) => {
+  app.get<{ Querystring: { q?: string; moduleCode?: string; own?: string } }>('/org-lookup', async (req, reply) => {
     const session = requireSession(req);
     if (session.role !== 'operator') return reply.code(403).send(FORBIDDEN);
 
@@ -108,7 +108,8 @@ export function registerOrgLookupRoutes(app: FastifyInstance, deps: OrgLookupDep
     if (refuseOutcome(out, reply, req.log) || out.kind !== 'ok') return reply;
     // ★ 받은 목록을 그대로 보여 준다 — 구독으로 거르는 것은 삐용 몫이다(`moduleCode`, 2026-11-27).
     //   단체코드 대역(Z 등)으로 거르지 않는다.
-    const orgs = out.value;
+    // ★ `own=1` — 법무 [새 건]은 운영사도 자기 회사만 고른다(결정 2027-01-02)
+    const orgs = req.query.own === '1' ? out.value.filter((o) => o.orgId === session.s020OrgId) : out.value;
     const linked = await deps.linkedOrgIds(session, orgs.map((o) => o.orgId));
     return reply.send({ orgs: markTenants(orgs, linked) });
   });

@@ -2,7 +2,7 @@
  * 법인변경(s040200010 · s040200011) — 목록 + 선택지(2단계) · 새 건 · 상세 · 변경 내용 · 임원 ·
  * 비입주사 법무 회사 정보(3단계) · 상태 전이 · 삭제 · 작성완료 스냅샷(4단계, 2026-10-10).
  *
- * 서류 출력(5-2, 2026-10-11) — 판정은 `legal/corpChangePrint.ts`. ★ 응답에 주민번호 평문이 있다 —
+ * 서류 출력(5-2, 2026-10-11) — 판정은 `legal/corpChangePrint.ts`. ★ 주민번호는 싣지 않는다(자리 표시, 2027-01-02). 개인정보 응답이라
  * 성공 · 거절 모두 `Cache-Control: no-store` 다.
  *
  *   GET    /legal/corp-changes                       목록
@@ -77,7 +77,7 @@ import {
   parseCompanyPart,
   parseCreateBody,
   parseFirstSave,
-  parseOrgTarget,
+  parseNewOrgTarget,
   type BbiyongCompanyDefaults,
   type CorpChangeDraftResponse,
   type LegalOrgInput,
@@ -101,10 +101,13 @@ import {
   saveCorpChangePayload,
   type OpResult,
 } from '../legal/corpChangeOps.ts';
+import { LEGAL_SCREENS as S, requireLegalScreen, sessionScreens, type ScreensOf } from '../legal/screenGuard.ts';
 import { listCorpChangePrints, readCorpChangePrint, recordCorpChangePrint } from '../legal/corpChangePrint.ts';
 
 /** 바꿔 끼울 수 있는 바깥 — 시험이 DB 없이 필터 · 선택지 · 스코프를 본다. */
 export interface CorpChangeDeps {
+  /** 이 세션이 받은 화면 — 법무 API 의 권한 · 구독 확인(`legal/screenGuard.ts`). */
+  screens: ScreensOf;
   list(session: ErpSession, filter: CorpChangeListFilter): Promise<CorpChangeListItem[]>;
   /** 코드표의 두 분류(코드표 순서). */
   codes(session: ErpSession): Promise<{ types: CodeOption[]; statuses: CodeOption[] }>;
@@ -148,6 +151,7 @@ async function readCompanyDefaults(session: ErpSession, orgId: number): Promise<
 }
 
 const defaultDeps: CorpChangeDeps = {
+  screens: sessionScreens,
   list: (session, filter) => withCompanyScope(scopeOfSession(session), (client) => listCorpChanges(client, filter)),
   codes: async (session) => {
     const rows = await withCompanyScope(scopeOfSession(session), (client) =>
@@ -167,7 +171,12 @@ const defaultDeps: CorpChangeDeps = {
 };
 
 export function registerCorpChangeRoutes(app: FastifyInstance, deps: CorpChangeDeps = defaultDeps): void {
-  app.get<{ Querystring: Record<string, unknown> }>('/legal/corp-changes', async (req, reply) => {
+  const guard = (...codes: string[]) => ({ preHandler: requireLegalScreen(deps.screens, ...codes) });
+  /** 읽기 — 목록 화면의 오른쪽 칸 · 새 건 대화상자도 부른다. */
+  const read = guard(S.changeList, S.changeDetail);
+  const write = guard(S.changeDetail);
+
+  app.get<{ Querystring: Record<string, unknown> }>('/legal/corp-changes', read, async (req, reply) => {
     const session = requireSession(req);
 
     const parsed = parseCorpChangeListQuery(req.query ?? {});
@@ -213,7 +222,7 @@ export function registerCorpChangeRoutes(app: FastifyInstance, deps: CorpChangeD
    * ★ 본문을 **DB 에 닿기 전에** 다 읽는다(`parseFirstSave`). 하나라도 틀리면 400 이고 아무것도
    *   만들지 않는다. 회사 세션이 남의 단체 ID 를 적으면 403 — RLS 의 `WITH CHECK` 가 한 번 더 막는다.
    */
-  app.post<{ Body: unknown }>('/legal/corp-changes', async (req, reply) => {
+  app.post<{ Body: unknown }>('/legal/corp-changes', write, async (req, reply) => {
     const session = requireSession(req);
     const parsed = parseFirstSave(req.body, session);
     if (!parsed.ok) return refuse(reply, parsed);
@@ -229,7 +238,7 @@ export function registerCorpChangeRoutes(app: FastifyInstance, deps: CorpChangeD
    * 임시 모드의 기본정보 — 건을 읽지 않는다. 주소의 조건을 새 건과 같은 규칙으로 읽는다
    * (`parseCreateBody`) — 회사 세션이 남의 단체를 적으면 403. 화면은 주소의 단체를 믿지 않는다.
    */
-  app.get<{ Querystring: Record<string, unknown> }>('/legal/corp-changes/draft', async (req, reply) => {
+  app.get<{ Querystring: Record<string, unknown> }>('/legal/corp-changes/draft', read, async (req, reply) => {
     const session = requireSession(req);
     const q = req.query ?? {};
     const parsed = parseCreateBody({ changeType: q.changeType, orgId: q.orgId, orgCode: q.orgCode }, session);
@@ -241,19 +250,19 @@ export function registerCorpChangeRoutes(app: FastifyInstance, deps: CorpChangeD
 
   /**
    * 새 건 대화상자의 회사유형 — 구분 선택지를 거르는 데만 쓴다(결정 2026-11-01, `changeTypeAllowedFor`).
-   * 주소의 단체는 새 건과 같은 규칙으로 읽는다(`parseOrgTarget`) — 회사 세션이 남의 단체를 적으면 403.
+   * 주소의 단체는 새 건과 같은 규칙으로 읽는다(`parseNewOrgTarget`) — 남의 단체를 적으면 · 회사 세션이 남의 단체를 적으면 403.
    */
-  app.get<{ Querystring: Record<string, unknown> }>('/legal/corp-changes/company-type', async (req, reply) => {
+  app.get<{ Querystring: Record<string, unknown> }>('/legal/corp-changes/company-type', read, async (req, reply) => {
     const session = requireSession(req);
     const q = req.query ?? {};
-    const parsed = parseOrgTarget(q.orgId, q.orgCode, session);
+    const parsed = parseNewOrgTarget(q.orgId, q.orgCode, session);
     if (!parsed.ok) return refuse(reply, parsed);
     // 회사 정보를 고칠 수 있는가 — 기본정보와 같은 판정(트랜잭션 밖에서 한 번, 결정 2026-11-07)
     const editor = await deps.companyEditor(session);
     return send(reply, await deps.run(session, (client) => readCorpChangeCompanyType(client, parsed.value, editor)));
   });
 
-  app.get<{ Params: { id: string } }>('/legal/corp-changes/:id', async (req, reply) => {
+  app.get<{ Params: { id: string } }>('/legal/corp-changes/:id', read, async (req, reply) => {
     const session = requireSession(req);
     const editor = await deps.companyEditor(session);
     const result = await deps.run(session, (client) => readCorpChangeDetail(client, session, req.params.id, editor));
@@ -264,7 +273,7 @@ export function registerCorpChangeRoutes(app: FastifyInstance, deps: CorpChangeD
    * 상태 전이 `{ from, to, cancelReason? }` — 성공하면 새 상세(버튼까지)를 돌려준다.
    * 400 검증 실패(칸별 오류) · 403 역할 · 404 안 보이는 건 · 409 표에 없음 · 복원 대상 · 본 상태가 바뀜.
    */
-  app.post<{ Params: { id: string }; Body: unknown }>('/legal/corp-changes/:id/transition', async (req, reply) => {
+  app.post<{ Params: { id: string }; Body: unknown }>('/legal/corp-changes/:id/transition', write, async (req, reply) => {
     const session = requireSession(req);
     const editor = await deps.companyEditor(session);
     const result = await deps.run(session, (client) => transitionCorpChange(client, session, req.params.id, req.body, editor));
@@ -275,13 +284,13 @@ export function registerCorpChangeRoutes(app: FastifyInstance, deps: CorpChangeD
    * 삭제 `?from=` — 운영사만, P · X 만(`checkDelete`). 임원도 함께 지운다. 성공은 204.
    * ★ 본 상태는 쿼리로 받는다 — 웹 중계(`forwardDelete`)는 본문을 싣지 않는다.
    */
-  app.delete<{ Params: { id: string }; Querystring: { from?: unknown } }>('/legal/corp-changes/:id', async (req, reply) => {
+  app.delete<{ Params: { id: string }; Querystring: { from?: unknown } }>('/legal/corp-changes/:id', write, async (req, reply) => {
     const session = requireSession(req);
     const result = await deps.run(session, (client) => deleteCorpChangeOp(client, session, req.params.id, req.query?.from));
     return result.ok ? reply.code(204).send() : send(reply, result);
   });
 
-  app.patch<{ Params: { id: string }; Body: unknown }>('/legal/corp-changes/:id', async (req, reply) => {
+  app.patch<{ Params: { id: string }; Body: unknown }>('/legal/corp-changes/:id', write, async (req, reply) => {
     const session = requireSession(req);
     const editor = await deps.companyEditor(session);
     const result = await deps.run(session, (client) => saveCorpChangePayload(client, session, req.params.id, req.body, editor));
@@ -295,7 +304,7 @@ export function registerCorpChangeRoutes(app: FastifyInstance, deps: CorpChangeD
     return send(reply, withDefaults.ok ? { ok: true, value: { ...withDefaults.value, companySync } } : withDefaults);
   });
 
-  app.post<{ Params: { id: string }; Body: unknown }>('/legal/corp-changes/:id/officers', async (req, reply) => {
+  app.post<{ Params: { id: string }; Body: unknown }>('/legal/corp-changes/:id/officers', write, async (req, reply) => {
     const session = requireSession(req);
     const result = await deps.run(session, (client) => addOfficer(client, session, req.params.id, req.body));
     return send(reply, result, 201);
@@ -303,6 +312,7 @@ export function registerCorpChangeRoutes(app: FastifyInstance, deps: CorpChangeD
 
   app.patch<{ Params: { id: string; oid: string }; Body: unknown }>(
     '/legal/corp-changes/:id/officers/:oid',
+    write,
     async (req, reply) => {
       const session = requireSession(req);
       const result = await deps.run(session, (client) =>
@@ -314,9 +324,9 @@ export function registerCorpChangeRoutes(app: FastifyInstance, deps: CorpChangeD
 
   /**
    * 서류 출력 — 이 건에 뜨는 양식(법무 표시)과 장마다의 값. 작성완료(E) · 완료(C)만.
-   * ★★ 주민번호 평문이 실린다(Q4) — 캐시 금지. 거절 응답에도 같은 머리를 단다(경로가 하나가 되게).
+   * ★★ 번호는 실리지 않지만(자리 표시) 개인정보가 실린다 — 캐시 금지. 거절 응답에도 같은 머리를 단다(경로가 하나가 되게).
    */
-  app.get<{ Params: { id: string }; Querystring: Record<string, unknown> }>('/legal/corp-changes/:id/print', async (req, reply) => {
+  app.get<{ Params: { id: string }; Querystring: Record<string, unknown> }>('/legal/corp-changes/:id/print', write, async (req, reply) => {
     const session = requireSession(req);
     reply.header('Cache-Control', 'no-store');
     const result = await deps.run(session, (client) => readCorpChangePrint(client, session, req.params.id, req.query ?? {}));
@@ -328,7 +338,7 @@ export function registerCorpChangeRoutes(app: FastifyInstance, deps: CorpChangeD
    * ★ 화면은 결과를 기다리지 않는다(기록이 실패해도 인쇄는 한다, 결정 2026-10-11). 그래서 **실패는 여기서
    *   서버 로그에 남긴다** — 사람이 볼 곳은 로그뿐이다. 본문은 로그에 싣지 않는다.
    */
-  app.post<{ Params: { id: string }; Body: unknown }>('/legal/corp-changes/:id/prints', async (req, reply) => {
+  app.post<{ Params: { id: string }; Body: unknown }>('/legal/corp-changes/:id/prints', write, async (req, reply) => {
     const session = requireSession(req);
     try {
       const result = await deps.run(session, (client) => recordCorpChangePrint(client, session, req.params.id, req.body));
@@ -343,13 +353,13 @@ export function registerCorpChangeRoutes(app: FastifyInstance, deps: CorpChangeD
     }
   });
 
-  app.get<{ Params: { id: string } }>('/legal/corp-changes/:id/prints', async (req, reply) => {
+  app.get<{ Params: { id: string } }>('/legal/corp-changes/:id/prints', read, async (req, reply) => {
     const session = requireSession(req);
     const result = await deps.run(session, (client) => listCorpChangePrints(client, req.params.id));
     return send(reply, result);
   });
 
-  app.delete<{ Params: { id: string; oid: string } }>('/legal/corp-changes/:id/officers/:oid', async (req, reply) => {
+  app.delete<{ Params: { id: string; oid: string } }>('/legal/corp-changes/:id/officers/:oid', write, async (req, reply) => {
     const session = requireSession(req);
     const result = await deps.run(session, (client) => removeOfficer(client, session, req.params.id, req.params.oid));
     return result.ok ? reply.code(204).send() : send(reply, result);

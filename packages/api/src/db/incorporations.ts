@@ -23,7 +23,6 @@ import { CONTRACT_PREMISES, type ScopeRole } from '@swonbiz/shared';
 import { subleaseTargetLabel } from '@swonbiz/shared/domain/contract-document';
 import type { IncorpPrintLogItem } from '@swonbiz/shared/domain/incorporation-print';
 import type { ScopedClient } from './withCompanyScope.ts';
-import type { RrnStored } from './corpChanges.ts';
 import { listCodes } from './lookups.ts';
 
 interface Rows<T> {
@@ -400,16 +399,17 @@ interface PersonRow {
   is_representative: boolean;
   units_subscribed: unknown;
   appointment_date: string | null;
+  birth_date: string | null;
   zip_code: string | null;
   address: string | null;
   address_detail: string | null;
-  rrn_masked: string | null;
   sort_order: number;
 }
 
 const PERSON_COLUMNS = `id, name, is_founder, is_director, is_auditor, is_representative, units_subscribed,
        to_char(appointment_date, 'YYYY-MM-DD') AS appointment_date,
-       zip_code, address, address_detail, rrn_masked, sort_order`;
+       zip_code, address, address_detail, sort_order,
+       to_char(birth_date, 'YYYY-MM-DD') AS birth_date`;
 
 const toPerson = (r: PersonRow): IncorpPersonView => ({
   id: r.id,
@@ -420,10 +420,10 @@ const toPerson = (r: PersonRow): IncorpPersonView => ({
   isRepresentative: r.is_representative,
   unitsSubscribed: num(r.units_subscribed) ?? 0,
   appointmentDate: r.appointment_date,
+  birthDate: r.birth_date,
   zipCode: r.zip_code,
   address: r.address,
   addressDetail: r.address_detail,
-  rrnMasked: r.rrn_masked,
   sortOrder: r.sort_order,
 });
 
@@ -440,7 +440,7 @@ export async function listIncorpPersons(client: ScopedClient, incorporationId: s
 /** 사람 추가 — 단체 ID 는 부모 건의 것(복합 FK, 042). 순서는 끝에. */
 export async function insertIncorpPerson(
   client: ScopedClient,
-  args: { id: string; incorporationId: string; orgId: number; input: IncorpPersonInput; rrn: RrnStored | null },
+  args: { id: string; incorporationId: string; orgId: number; input: IncorpPersonInput },
 ): Promise<IncorpPersonView> {
   const p = args.input;
   const { rows } = await q<PersonRow>(
@@ -448,41 +448,35 @@ export async function insertIncorpPerson(
     `INSERT INTO public.tb_s080_incorp_persons
        (id, incorporation_id, org_id, name, is_founder, is_director, is_auditor, is_representative,
         units_subscribed, appointment_date, zip_code, address, address_detail,
-        rrn_cipher, rrn_iv, rrn_masked, sort_order, created_at, updated_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::date, $11, $12, $13, $14, NULL, $15,
+        birth_date, sort_order, created_at, updated_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::date, $11, $12, $13, $14::date,
              (SELECT coalesce(max(sort_order), 0) + 1 FROM public.tb_s080_incorp_persons WHERE incorporation_id = $2),
              now(), now())
      RETURNING ${PERSON_COLUMNS}`,
     [
       args.id, args.incorporationId, args.orgId, p.name, p.isFounder, p.isDirector, p.isAuditor, p.isRepresentative,
-      p.unitsSubscribed, p.appointmentDate, p.zipCode, p.address, p.addressDetail,
-      args.rrn?.cipher ?? null, args.rrn?.masked ?? null,
+      p.unitsSubscribed, p.appointmentDate, p.zipCode, p.address, p.addressDetail, p.birthDate,
     ],
   );
   return toPerson(rows[0]!);
 }
 
-/** 사람 수정 — `incorporation_id` 를 함께 건다. 주민번호는 새로 받았을 때만 바꾼다. 맞는 줄이 없으면 null. */
+/** 사람 수정 — `incorporation_id` 를 함께 건다. 맞는 줄이 없으면 null. */
 export async function updateIncorpPerson(
   client: ScopedClient,
-  args: { id: string; incorporationId: string; input: IncorpPersonInput; rrn: RrnStored | undefined },
+  args: { id: string; incorporationId: string; input: IncorpPersonInput },
 ): Promise<IncorpPersonView | null> {
   const p = args.input;
   const params: unknown[] = [
     args.id, args.incorporationId, p.name, p.isFounder, p.isDirector, p.isAuditor, p.isRepresentative,
-    p.unitsSubscribed, p.appointmentDate, p.zipCode, p.address, p.addressDetail,
+    p.unitsSubscribed, p.appointmentDate, p.zipCode, p.address, p.addressDetail, p.birthDate,
   ];
-  let rrnSet = '';
-  if (args.rrn) {
-    params.push(args.rrn.cipher, args.rrn.masked);
-    rrnSet = `, rrn_cipher = $13, rrn_iv = NULL, rrn_masked = $14`;
-  }
   const { rows } = await q<PersonRow>(
     client,
     `UPDATE public.tb_s080_incorp_persons
         SET name = $3, is_founder = $4, is_director = $5, is_auditor = $6, is_representative = $7,
             units_subscribed = $8, appointment_date = $9::date,
-            zip_code = $10, address = $11, address_detail = $12, updated_at = now()${rrnSet}
+            zip_code = $10, address = $11, address_detail = $12, birth_date = $13::date, updated_at = now()
       WHERE id = $1 AND incorporation_id = $2
       RETURNING ${PERSON_COLUMNS}`,
     params,
@@ -510,29 +504,8 @@ export async function deleteIncorpPerson(client: ScopedClient, args: { id: strin
 }
 
 // =============================================================================
-// 서류 출력(10-5) — 사람 암호문 · 출력 이력(043, FK 없음 · 덧붙이기만)
+// 서류 출력(10-5) — 출력 이력(043, FK 없음 · 덧붙이기만)
 // =============================================================================
-
-/** 출력용 사람 — 짝 맞추기용 이름과 **암호문**. */
-export interface IncorpPersonSecretRow {
-  name: string;
-  /** `encrypt()` 덩어리. 없으면 null. ★ 복호화는 출력 응답을 만드는 순간에만(`legal/incorporationPrint.ts`). */
-  rrnCipher: string | null;
-}
-
-/**
- * 출력용 사람 — `listIncorpPersons` 와 **같은 순서**다(스냅샷이 그 순서로 만들어졌다).
- * ★ 암호문 칸을 고르는 곳은 여기 하나다 — 출력만 부른다.
- */
-export async function listIncorpPersonSecrets(client: ScopedClient, incorporationId: string): Promise<IncorpPersonSecretRow[]> {
-  const { rows } = await q<{ name: string; rrn_cipher: string | null }>(
-    client,
-    `SELECT name, rrn_cipher FROM public.tb_s080_incorp_persons
-      WHERE incorporation_id = $1 ORDER BY sort_order, created_at, id`,
-    [incorporationId],
-  );
-  return rows.map((r) => ({ name: r.name, rrnCipher: r.rrn_cipher }));
-}
 
 /** 출력 이력 한 줄. ★ `orgId` 는 RLS 를 통과한 건의 것만(화면 값 아님). 주민번호 · 서류 값은 없다. */
 export async function insertIncorpPrintLog(

@@ -110,12 +110,12 @@ describe('validateIncorporation', () => {
     ]);
   });
 
-  it('사람 칸 — 성명 · 역할 하나 이상 · 인수수량 · 취임일 · 주민번호 모양', () => {
+  it('사람 칸 — 성명 · 역할 하나 이상 · 인수수량 · 취임일', () => {
     const e = fields({
       ...OK,
-      persons: [CEO, { name: ' ', unitsSubscribed: -1, appointmentDate: '2026-13-01', rrn: '12345' }],
+      persons: [CEO, { name: ' ', unitsSubscribed: -1, appointmentDate: '2026-13-01' }],
     });
-    expect(e).toEqual(['persons.1.name', 'persons.1.roles', 'persons.1.unitsSubscribed', 'persons.1.appointmentDate', 'persons.1.rrn']);
+    expect(e).toEqual(['persons.1.name', 'persons.1.roles', 'persons.1.unitsSubscribed', 'persons.1.appointmentDate']);
   });
 });
 

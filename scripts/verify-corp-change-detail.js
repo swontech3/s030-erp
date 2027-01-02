@@ -21,7 +21,6 @@
 import { pool, closePool } from '../packages/api/src/db/pool.ts';
 import { applyCompanyScope, scopeOfSession } from '../packages/api/src/db/withCompanyScope.ts';
 import { listCorpChanges, insertCorpChange, upsertLegalOrg } from '../packages/api/src/db/corpChanges.ts';
-import { decrypt } from '../packages/api/src/lib/crypto.ts';
 import {
   addOfficer,
   createCorpChange,
@@ -95,7 +94,8 @@ async function main() {
       // ── 첫 저장 = 새 건 (결정 2026-10-10 — [새 건] 대화상자는 아무것도 쓰지 않는다) ─────────
       /** 라우트와 같은 순서 — 본문을 다 읽고(`parseFirstSave`), 통과하면 한 번에 넣는다. */
       const firstSave = async (s, body) => {
-        const parsed = parseFirstSave(body, s);
+        // ★ 새 건은 자기 회사만(2027-01-02) — 운영사가 만드는 바탕 건은 그 단체를 자기 단체로 읽는다
+        const parsed = parseFirstSave(body, s.role === 'operator' && body.orgId ? { ...s, s020OrgId: body.orgId } : s);
         return parsed.ok ? createCorpChange(c, s, parsed.value) : parsed;
       };
       const countOf = async (org) => {
@@ -141,7 +141,7 @@ async function main() {
         changeType: 'OFFICER',
         payload: {},
         officers: [
-          { name: '첫임원', changeKind: 'APPOINT', position: '이사', rrn: '900101-1234567' },
+          { name: '첫임원', changeKind: 'APPOINT', position: '이사' },
           { name: '둘째', changeKind: 'RESIGN' },
         ],
       });
@@ -150,10 +150,8 @@ async function main() {
       const a4Officers = a4
         ? (await c.query(`SELECT org_id, name, rrn_cipher, rrn_iv, rrn_masked FROM public.tb_s080_corp_change_officers WHERE corp_change_id = $1 ORDER BY sort_order`, [a4])).rows
         : [];
-      check('F1', '★ 첫 저장 — 임원도 같이 · 단체는 건의 것 · 주민번호 암호화(평문 없음)',
-        withOfficers.ok && a4Officers.length === 2 && a4Officers.every((o) => o.org_id === ORG_A) &&
-          /^v1\./.test(a4Officers[0].rrn_cipher) && a4Officers[0].rrn_iv === null && a4Officers[1].rrn_cipher === null &&
-          !JSON.stringify(a4Officers).includes(RRN) && !JSON.stringify(withOfficers).includes(RRN),
+      check('F1', '★ 첫 저장 — 임원도 같이 · 단체는 건의 것 · 주민번호 칸은 비어 있다',
+        withOfficers.ok && a4Officers.length === 2 && a4Officers.every((o) => o.org_id === ORG_A && o.rrn_cipher === null && o.rrn_iv === null && o.rrn_masked === null),
         a4Officers.map((o) => ({ name: o.name, masked: o.rrn_masked })));
 
       const beforeA = await countOf(ORG_A);
@@ -161,9 +159,9 @@ async function main() {
       const badOne = await firstSave(TA, {
         changeType: 'OFFICER',
         payload: { resolutionDate: '2026-10-01' },
-        officers: [{ name: '정상', rrn: '900101-1234567' }, { name: '형식오류', rrn: '900101-12345' }],
+        officers: [{ name: '정상' }, { name: '번호', rrn: '900101-1234567' }],
       });
-      check('F2', '★ 원자성(형식) — 임원 하나가 형식 오류면 건도 임원도 생기지 않는다(400 · 칸별 오류)',
+      check('F2', '★ 원자성 — 임원 하나에 주민번호가 오면 건도 임원도 생기지 않는다(400 · 칸별 오류)',
         !badOne.ok && badOne.status === 400 && badOne.errors?.[0]?.field === 'officers.1.rrn' && (await countOf(ORG_A)) === beforeA,
         { errors: badOne.errors, count: beforeA });
 
@@ -212,26 +210,19 @@ async function main() {
 
       // ── 임원 · 주민번호 ─────────────────────────────────────────────────
       await as(TA);
-      const added = await addOfficer(c, TA, a1, { name: '김임원', changeKind: 'APPOINT', position: '이사', rrn: '900101-1234567' });
+      const sentRrn = await addOfficer(c, TA, a1, { name: '김임원', changeKind: 'APPOINT', position: '이사', rrn: '900101-1234567' });
+      check('P1', '★ 주민번호가 오면 받지 않는다(400)', !sentRrn.ok && sentRrn.status === 400, sentRrn);
+      const added = await addOfficer(c, TA, a1, { name: '김임원', changeKind: 'APPOINT', position: '이사' });
       const o1 = added.value?.id;
-      const stored = (await c.query(
-        `SELECT rrn_cipher, rrn_iv, rrn_masked, name, position, address FROM public.tb_s080_corp_change_officers WHERE id = $1`,
-        [o1],
-      )).rows[0];
-      check('P1', '★ 주민번호 — 암호화 저장(v1 덩어리) · rrn_iv NULL · 마스킹 앞 7자리',
-        stored && /^v1\./.test(stored.rrn_cipher) && stored.rrn_iv === null && stored.rrn_masked === '900101-1******',
-        { iv: stored?.rrn_iv, masked: stored?.rrn_masked });
-      check('P2', '★ 저장된 칸 어디에도 평문이 없다 · ERP 키로 풀면 원래 번호', !JSON.stringify(stored).includes(RRN) && decrypt(stored.rrn_cipher) === RRN);
+      const stored = (await c.query(`SELECT rrn_cipher, rrn_iv, rrn_masked FROM public.tb_s080_corp_change_officers WHERE id = $1`, [o1])).rows[0];
+      check('P2', '★ 저장한 임원의 주민번호 칸은 모두 비어 있다', stored && stored.rrn_cipher === null && stored.rrn_iv === null && stored.rrn_masked === null, stored);
       const detailA = await readCorpChangeDetail(c, TA, a1);
-      const detailJson = JSON.stringify(detailA.value);
-      check('P3', '★ 응답(추가 · 상세)에 평문 · 암호문이 없다 — 마스킹만',
-        !JSON.stringify(added.value).includes(RRN) && !detailJson.includes(RRN) && !detailJson.includes(stored.rrn_cipher) &&
-          detailA.value.officers[0]?.rrnMasked === '900101-1******');
-      const badRrn = await addOfficer(c, TA, a1, { name: '박', rrn: '900101-12345' });
-      check('P4', '★ 주민번호 형식 오류는 저장 거절(400)', !badRrn.ok && badRrn.status === 400, badRrn);
-      const keep = await editOfficer(c, TA, a1, o1, { name: '김임원', changeKind: 'REELECT', position: '대표이사', rrn: '' });
+      check('P3', '★ 응답(추가 · 상세)에 번호 · 번호 칸이 없다', !JSON.stringify(added.value).includes(RRN) && !/rrn/i.test(JSON.stringify(detailA.value.officers)));
+      const badRrn = await editOfficer(c, TA, a1, o1, { name: '김임원', changeKind: 'APPOINT', position: '이사', rrn: '900101-1234567' });
+      check('P4', '★ 수정에 주민번호가 와도 받지 않는다(400)', !badRrn.ok && badRrn.status === 400, badRrn);
+      const keep = await editOfficer(c, TA, a1, o1, { name: '김임원', changeKind: 'REELECT', position: '대표이사' });
       const after = (await c.query(`SELECT rrn_cipher, change_kind FROM public.tb_s080_corp_change_officers WHERE id = $1`, [o1])).rows[0];
-      check('P5', '수정 때 주민번호를 비우면 그대로', keep.ok && after.rrn_cipher === stored.rrn_cipher && after.change_kind === 'REELECT');
+      check('P5', '번호 없이 수정', keep.ok && after.rrn_cipher === null && after.change_kind === 'REELECT', keep);
 
       // 다른 건의 임원 ID — 같은 회사 A 의 두 번째 임원변경 건
       await as(OP);

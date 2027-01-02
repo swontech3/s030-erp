@@ -2,19 +2,16 @@
  * 법인설립 서류 출력(10-5, 2026-10-11) — `GET /legal/incorporations/:id/print?applyDate=&writeDate=` · 출력 이력(043).
  *
  * 법인변경(`legal/corpChangePrint.ts`)과 같은 모양이다. 규칙은 shared `incorporation-print.ts` ·
- * `legal-form-mark.ts` 에 있고, 이 파일은 읽고 · 복호화하고 · 묶을 뿐이다.
+ * `legal-form-mark.ts` 에 있고, 이 파일은 읽고 · 묶을 뿐이다.
  *
  * =============================================================================
- * ★★★ 주민번호는 이 함수 안에서만 평문이 된다
+ * ★★★ 주민번호는 서버에 없다 (결정 2027-01-02)
  * =============================================================================
- *   · 설립 서류는 건마다 서류의 목록 칸(이사 · 감사 · 발기인 · 조사보고인)에도 주민번호가 든다(레거시와 같다).
- *     사람은 모두 역할이 하나 이상이라(작성완료 검증) 어느 서류엔가 든다 — 그래서 설립 양식이 하나라도
- *     있으면 사람 전부를 복호화한다. 설립 양식이 없으면 복호화하지 않는다
- *   · 평문은 응답 값으로만 나간다. 저장 · 로그 · 스냅샷 · 오류 문구에 남기지 않는다. 응답은 no-store(라우트)
- *   · 복호화가 실패하면 **출력하지 않는다**(409)
+ *   · 값에는 **자리 표시**만 넣고(`rrnSlot`), 그 자리가 든 사람을 `rrnSlots` 로 알린다
+ *   · 번호는 [서류 출력] 창에서 적어 브라우저 안에서만 채운다(`shared/domain/rrn-print.ts`).
+ *     외국인 · 미성년자 기준과 문구(`rrnRule`)도 같이 보낸다
  *
- * ★★ 값은 작성완료 스냅샷이다. 주민번호만 DB 사람 줄에서 꺼낸다 — E · C 에서는 사람을 고칠 수 없으므로
- *    같은 순서 · 같은 사람이다. 그래도 **짝이 어긋나면 출력하지 않는다**(409).
+ * ★★ 값은 작성완료 스냅샷이다.
  *
  * 누가 부르나 — 운영사 · 회사 모두. 건이 보이는지는 RLS(042)가 가른다. 안 보이면 404.
  * 출력 이력(043) — [인쇄] 를 누를 때 한 줄. 기록이 실패해도 인쇄는 막지 않는다(라우트가 로그에 남긴다).
@@ -35,7 +32,8 @@ import {
   type IncorporationPrintResponse,
 } from '@swonbiz/shared/domain/incorporation-print';
 import { incorpMarkCompanyType, personsForIncorpMark } from '@swonbiz/shared/domain/legal-form-mark';
-import { decrypt } from '../lib/crypto.ts';
+import { rrnSlot, usedRrnSlots } from '@swonbiz/shared/domain/rrn-print';
+import { setupOf } from './incorporationOps.ts';
 import type { ScopedClient } from '../db/withCompanyScope.ts';
 import { listCodes } from '../db/lookups.ts';
 import { listMarkedFormTemplates } from '../db/formTemplates.ts';
@@ -43,7 +41,6 @@ import { listIncorporationSettings } from '../db/docFormSettings.ts';
 import {
   getIncorporation,
   insertIncorpPrintLog,
-  listIncorpPersonSecrets,
   listIncorpPrintLogs,
   readIncorporationSnapshotRaw,
 } from '../db/incorporations.ts';
@@ -97,24 +94,8 @@ export async function readIncorporationPrint(
   const codes = await listCodes(client, [{ category: INCORP_METHOD_CATEGORY, useTp: INCORP_METHOD_USE_TP }]);
   const forms = await incorporationForms(client);
 
-  // 주민번호 — 설립 양식이 하나라도 있으면 사람 전부(머리말 ★★★)
-  const persons: IncorpPrintPerson[] = snapshot.persons.map((p) => ({ ...p, rrn: null }));
-  if (forms.length > 0 && persons.length > 0) {
-    const secrets = await listIncorpPersonSecrets(client, row.id);
-    const paired = secrets.length === persons.length && secrets.every((s, i) => s.name === persons[i]!.name);
-    if (!paired) {
-      return fail(409, 'person_mismatch', '사람 목록이 작성완료 기록과 다릅니다 — [서류수정] 뒤 다시 작성완료해 주세요');
-    }
-    for (let i = 0; i < persons.length; i++) {
-      const cipher = secrets[i]!.rrnCipher;
-      if (cipher === null) continue; // 주민번호는 선택 칸이다 — 빈칸으로 나간다
-      try {
-        persons[i] = { ...persons[i]!, rrn: decrypt(cipher) };
-      } catch {
-        return fail(409, 'rrn_unreadable', `${persons[i]!.name} 님의 주민등록번호를 읽을 수 없습니다 — 다시 입력해 주세요`);
-      }
-    }
-  }
+  // 주민번호 — 서버는 **자리 표시만** 넣는다. 번호는 출력 창에서 적어 브라우저가 채운다(결정 2027-01-02)
+  const persons: IncorpPrintPerson[] = snapshot.persons.map((p, i) => ({ ...p, rrn: rrnSlot(i) }));
 
   // 설립 구분 — 회사 형태로 정한다(R → R_PROMOTER · A → U_P, 결정 2026-10-31). 서류 묶음도 형태로 가른다(shared)
   const entity = snapshot.entityType;
@@ -129,7 +110,14 @@ export async function readIncorporationPrint(
     methodName: codes.find((c) => c.code === method)?.name ?? null,
     inputs: inputs.value,
   });
-  return { ok: true, value: { id: row.id, status: row.status, documents } };
+  const setup = await setupOf(client);
+  if (!setup.ok) return setup;
+  const rrnSlots = usedRrnSlots(
+    persons.map((p, i) => ({ slot: rrnSlot(i), name: p.name, founder: p.isFounder })),
+    documents.flatMap((d) => d.sheets.map((s) => s.values)),
+  );
+  const rrnRule = { adultAge: setup.value.adultAge, foreignText: setup.value.texts.ERR_FOREIGN, minorText: setup.value.texts.ERR_MINOR };
+  return { ok: true, value: { id: row.id, status: row.status, documents, rrnSlots, rrnRule } };
 }
 
 /**

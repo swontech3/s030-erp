@@ -30,6 +30,7 @@
  * ★ 글자 모양(줄 앞 「- 」, 전각 공백 「　」 등)은 레거시 그대로다. 사람 여럿이 든 칸은 사람마다 줄을 잇는다
  *   (레거시의 사람 사이 여백은 넣지 않는다 — 칸 높이는 양식이 정한다).
  */
+import type { RrnPerson, RrnRule } from './rrn-print.ts';
 import { parseDay } from './day.ts';
 import { purposeLines } from './corp-change.ts';
 import {
@@ -578,6 +579,10 @@ export interface IncorporationPrintResponse<D = unknown> {
   id: string;
   status: string;
   documents: IncorpPrintDocument<D>[];
+  /** 서류에 번호 자리가 든 사람 — 출력 창이 번호를 받아 브라우저에서 채운다(`rrn-print.ts`). */
+  rrnSlots: RrnPerson[];
+  /** 발기인(사원)의 외국인 · 미성년자를 막는 기준과 문구(공통 코드). */
+  rrnRule: RrnRule | null;
 }
 
 /** 상세의 「출력 이력」 한 줄(043). */

@@ -299,6 +299,7 @@ export function IncorporationsView({
 
       {lookup ? (
         <OrgLookupDialog
+          ownOnly
           title="법인설립 회사 선택"
           // ★ 2026-11-27 — 법무 서비스를 지금 구독 중인 회사만(삐용 org-list moduleCode)
           moduleCode={BBIYONG.LEGAL_MODULE_CODE}

@@ -283,3 +283,16 @@ describe('MockBbiyongOrg — 단체 조회', () => {
     expect(listed.kind === 'ok' && listed.value).toEqual([]);
   });
 });
+
+describe('GET /org-lookup?own=1 — 법무 [새 건]은 자기 회사만(결정 2027-01-02)', () => {
+  it('운영사에게도 자기 단체만 남는다', async () => {
+    const a = await build(session('operator', 9001), fakeDeps());
+    const res = await a.inject({ method: 'GET', url: '/org-lookup?own=1' });
+    expect(res.json().orgs.map((o: { orgId: number }) => o.orgId)).toEqual([9001]);
+  });
+  it('안 붙이면 지금처럼 전부', async () => {
+    const a = await build(session('operator', 9001), fakeDeps());
+    const res = await a.inject({ method: 'GET', url: '/org-lookup' });
+    expect(res.json().orgs).toHaveLength(2);
+  });
+});

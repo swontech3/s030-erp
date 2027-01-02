@@ -30,7 +30,7 @@ import {
   type TransitionRefusal,
 } from '@swonbiz/shared/domain/corp-change';
 import { STALE_STATUS_MESSAGE, parseSeenStatus, parseTransitionBody } from '@swonbiz/shared/domain/corp-change-transition';
-import { maskRrn, type OrgTarget } from '@swonbiz/shared/domain/corp-change-detail';
+import { type OrgTarget } from '@swonbiz/shared/domain/corp-change-detail';
 import {
   INCORP_ENTITY_CATEGORY,
   INCORP_ENTITY_TYPE,
@@ -81,10 +81,9 @@ import {
 import type { CorpChangeFieldError } from '@swonbiz/shared/domain/corp-change';
 import type { IncorpEntityType } from '@swonbiz/shared/domain/incorporation';
 import { pickCorpChangeOptions, type CodeOption } from '@swonbiz/shared/domain/corp-change-list';
-import { encrypt } from '../lib/crypto.ts';
 import type { ScopedClient } from '../db/withCompanyScope.ts';
 import { listCodes } from '../db/lookups.ts';
-import { tenantOrgCode, type RrnStored } from '../db/corpChanges.ts';
+import { tenantOrgCode } from '../db/corpChanges.ts';
 import {
   deleteIncorpPerson,
   deleteIncorporation,
@@ -124,7 +123,7 @@ const REFUSAL_STATUS: Readonly<Record<TransitionRefusal, OpError['status']>> = {
 const actorOf = (session: ErpSession): IncorpActor => ({ id: String(session.s020MemberId), role: session.role });
 
 /** 문구 · 선택지 · 기준값 — 공통 코드. 빠진 것이 있으면 무엇이 없는지 알리고 멈춘다(짐작해 메우지 않는다). */
-async function setupOf(client: ScopedClient): Promise<OpResult<IncorpSetup>> {
+export async function setupOf(client: ScopedClient): Promise<OpResult<IncorpSetup>> {
   const categories = [INCORP_QUESTION_CATEGORY, INCORP_RULE_CATEGORY, INCORP_TEXT_CATEGORY, INCORP_PAR_CATEGORY, INCORP_BASE_CATEGORY];
   const read = readIncorpSetup(await listCodes(client, categories.map((category) => ({ category, useTp: INCORP_SETUP_USE_TP }))));
   return read.ok ? read : fail(409, 'setup_missing', `법인설립 공통 코드가 없거나 올바르지 않습니다: ${read.missing.join(', ')}`);
@@ -138,13 +137,7 @@ async function checkEntity(client: ScopedClient, entity: IncorpEntityType): Prom
 }
 
 const refuseWith = (errors: CorpChangeFieldError[]): OpError => fail(400, 'invalid_request', errors[0]!.message, errors);
-const limitsOf = (p: IncorpPersonInput, storedRrn: string | null = null) => ({
-  ...p,
-  hasAddress: Boolean(p.zipCode || p.address || p.addressDetail),
-  hasNewRrn: p.rrn !== undefined,
-  rrn: p.rrn ?? storedRrn,
-});
-const sealRrn = (digits: string): RrnStored => ({ cipher: encrypt(digits), masked: maskRrn(digits) });
+const limitsOf = (p: IncorpPersonInput | IncorpPersonView) => ({ ...p, hasAddress: Boolean(p.zipCode || p.address || p.addressDetail) });
 
 /** 단체코드(표시용) — 법인변경과 같다(운영사 = 팝업 값, 회사 = ERP 의 입주사 코드 또는 null). */
 async function orgCodeFor(client: ScopedClient, session: ErpSession, target: OrgTarget): Promise<string | null> {
@@ -300,7 +293,6 @@ export async function createIncorporation(
       incorporationId: id,
       orgId: input.orgId,
       input: p,
-      rrn: p.rrn ? sealRrn(p.rrn) : null,
     });
   }
   return { ok: true, value: { id } };
@@ -425,8 +417,7 @@ function completeErrors(row: IncorporationRow, persons: readonly IncorpPersonVie
   persons.forEach((p, i) => {
     const otherFounders = persons.slice(0, i).filter((x) => x.isFounder).length;
     const ctx = { setup, entity, otherFounders, consented: row.privacyConsentOn !== null };
-    const own = { ...p, hasAddress: Boolean(p.zipCode || p.address || p.addressDetail), hasNewRrn: p.rrnMasked !== null, rrn: p.rrnMasked };
-    errors.push(...checkIncorpPersonLimits(own, ctx, (key) => `persons.${i}.${key}`));
+    errors.push(...checkIncorpPersonLimits(limitsOf(p), ctx, (key) => `persons.${i}.${key}`));
   });
   return errors;
 }
@@ -517,12 +508,12 @@ async function lockEditable(client: ScopedClient, id: string): Promise<OpResult<
   return { ok: true, value: row };
 }
 
-/** 저장 제한 — 외국인 · 미성년자 · 인원 · 발기인 아닌 임원 · 동의(shared). 저장된 번호는 마스킹 값으로 본다. */
+/** 저장 제한 — 인원 · 발기인 아닌 임원 · 동의(shared). */
 async function checkPerson(client: ScopedClient, row: IncorporationRow, p: IncorpPersonInput, personId: string | null): Promise<OpError | null> {
   const setup = await setupOf(client);
   if (!setup.ok) return setup;
   const all = await listIncorpPersons(client, row.id);
-  const errors = checkIncorpPersonLimits(limitsOf(p, all.find((x) => x.id === personId)?.rrnMasked ?? null), {
+  const errors = checkIncorpPersonLimits(limitsOf(p), {
     setup: setup.value,
     entity: row.entityType,
     otherFounders: all.filter((x) => x.isFounder && x.id !== personId).length,
@@ -556,7 +547,6 @@ export async function addIncorpPerson(
     incorporationId: id,
     orgId: parent.value.orgId,
     input: p,
-    rrn: p.rrn ? sealRrn(p.rrn) : null,
   });
   const settled = await settlePersons(client, id, person.id);
   await touchIncorporation(client, id, actorOf(session));
@@ -581,7 +571,6 @@ export async function editIncorpPerson(
     id: personId,
     incorporationId: id,
     input: p,
-    rrn: p.rrn ? sealRrn(p.rrn) : undefined,
   });
   // ★ 다른 건의 사람 ID 면 0건 — 404(그 사람이 다른 건에 있다는 것을 알려 주지 않는다).
   if (!person) return fail(404, 'not_found', '사람을 찾을 수 없습니다');

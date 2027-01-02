@@ -12,8 +12,7 @@
  * ★★ 모든 함수는 `scopeOfSession` 스코프의 클라이언트를 받는다. 건이 안 보이면(없거나 남의
  *    단체) **404** 다 — 둘을 가르지 않는다.
  * ★★ 고칠 수 있는 상태는 서류작성중(P)뿐이다(`canEditCorpChange`). 아니면 **409**.
- * ★ 이 파일은 주민번호 평문을 **받아서 바로 암호화**할 뿐, 저장하지도 돌려주지도 기록하지도
- *   않는다. 응답의 주민번호는 마스킹된 것뿐이다.
+ * ★ 주민번호는 **받지 않고 저장하지 않는다**(결정 2027-01-02) — 본문에 실려 오면 읽기 단계에서 거절한다.
  */
 import { randomUUID } from 'node:crypto';
 import type { ErpSession } from '@swonbiz/shared';
@@ -62,7 +61,6 @@ import {
   LEGAL_MEMBER_TYPE_USE_TP,
   TENANT_MEMBER_TYPE_USE_TP,
   corpChangeCompanyName,
-  maskRrn,
   parseCompanyPart,
   parseOfficerBody,
   parsePayload,
@@ -77,7 +75,6 @@ import {
   type OrgTarget,
 } from '@swonbiz/shared/domain/corp-change-detail';
 import type { CodeOption } from '@swonbiz/shared/domain/corp-change-list';
-import { encrypt } from '../lib/crypto.ts';
 import type { ScopedClient } from '../db/withCompanyScope.ts';
 import { listCodes } from '../db/lookups.ts';
 import { completedIncorpNamePosition } from '../db/incorporations.ts';
@@ -98,7 +95,6 @@ import {
   upsertLegalOrg,
   readSubmitSnapshotRaw,
   type CorpChangeRow,
-  type RrnStored,
 } from '../db/corpChanges.ts';
 import {
   getArticlesHead,
@@ -127,11 +123,6 @@ const NOT_OFFICER = fail(409, 'no_officers', '임원변경 건에만 임원을 �
 
 function actorOf(session: { s020MemberId: number }): string {
   return String(session.s020MemberId);
-}
-
-/** 주민번호 숫자 13자리 → 저장 값. 평문은 이 함수 밖으로 나가지 않는다. */
-function sealRrn(digits: string): RrnStored {
-  return { cipher: encrypt(digits), masked: maskRrn(digits) };
 }
 
 /** 고칠 건을 잠가서 읽는다 — 없으면 404, P 가 아니면 409. */
@@ -381,7 +372,6 @@ export async function createCorpChange(
       corpChangeId: id,
       orgId: input.orgId,
       input: officer,
-      rrn: officer.rrn ? sealRrn(officer.rrn) : null,
     });
   }
   if (input.company) await upsertLegalOrg(client, { orgId: input.orgId, input: input.company, actor });
@@ -760,7 +750,7 @@ export async function addOfficer(
   id: string,
   body: unknown,
 ): Promise<OpResult<CorpChangeOfficerView>> {
-  // ★ 본문을 먼저 읽는다 — 형식이 틀린 주민번호는 건 상태와 상관없이 400 이다.
+  // ★ 본문을 먼저 읽는다 — 주민번호가 실려 오면 건 상태와 상관없이 400 이다.
   const parsed = parseOfficerBody(body);
   if (!parsed.ok) return fail(400, 'invalid_request', parsed.message, parsed.errors);
   const parent = await lockOfficerParent(client, id);
@@ -772,7 +762,6 @@ export async function addOfficer(
     corpChangeId: id,
     orgId: parent.value.orgId,
     input,
-    rrn: input.rrn ? sealRrn(input.rrn) : null,
   });
   await touchCorpChange(client, id, actorOf(session));
   return { ok: true, value: officer };
@@ -795,7 +784,6 @@ export async function editOfficer(
     id: officerId,
     corpChangeId: id,
     input,
-    rrn: input.rrn ? sealRrn(input.rrn) : undefined,
   });
   // ★ 다른 건의 임원 ID 면 0건 — 404. 「그 임원은 있지만 이 건 것이 아니다」를 알려 주지 않는다.
   if (!officer) return fail(404, 'not_found', '임원을 찾을 수 없습니다');

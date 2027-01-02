@@ -87,7 +87,8 @@ async function main() {
       };
       const firstSave = async (s, body) => {
         await as(s);
-        const parsed = parseFirstSave(body, s);
+        // ★ 새 건은 자기 회사만(2027-01-02) — 운영사가 만드는 바탕 건은 그 단체를 자기 단체로 읽는다
+        const parsed = parseFirstSave(body, s.role === 'operator' && body.orgId ? { ...s, s020OrgId: body.orgId } : s);
         const r = parsed.ok ? await createCorpChange(c, s, parsed.value) : parsed;
         if (r.ok) createdIds.push(r.value.id);
         return r;
@@ -111,7 +112,7 @@ async function main() {
       const a1 = (await firstSave(TA, {
         changeType: 'OFFICER',
         payload: { resolutionDate: '2026-10-01' },
-        officers: [{ name: '김임원', changeKind: 'APPOINT', position: '', effectiveDate: '2026-10-01', rrn: '900101-1234567' }],
+        officers: [{ name: '김임원', changeKind: 'APPOINT', position: '', effectiveDate: '2026-10-01' }],
       })).value.id;
 
       const failPE = await press(TA, a1, 'P', 'E');
@@ -123,7 +124,7 @@ async function main() {
 
       await as(TA);
       const officerId = (await c.query(`SELECT id FROM public.tb_s080_corp_change_officers WHERE corp_change_id = $1`, [a1])).rows[0].id;
-      await editOfficer(c, TA, a1, officerId, { name: '김임원', changeKind: 'APPOINT', position: '이사', effectiveDate: '2026-10-01', rrn: '' });
+      await editOfficer(c, TA, a1, officerId, { name: '김임원', changeKind: 'APPOINT', position: '이사', effectiveDate: '2026-10-01' });
 
       // 원자성 — 작성완료 UPDATE(상태 + 스냅샷 + 작성완료일) 뒤에 실패하면 셋 다 남지 않는다
       await as(TA);
@@ -144,14 +145,12 @@ async function main() {
       const okPE = await press(TA, a1, 'P', 'E');
       const s1 = await rowOf(a1);
       const snapJson = JSON.stringify(s1.submit_snapshot);
-      await as(OP);
-      const cipher = (await c.query(`SELECT rrn_cipher FROM public.tb_s080_corp_change_officers WHERE id = $1`, [officerId])).rows[0].rrn_cipher;
       check('V2', '회사 — 고친 뒤 P→E 통과 · 새 상세의 버튼은 [서류수정 · 완료]',
         okPE.ok && okPE.value.status === 'E' && JSON.stringify(okPE.value.availableTransitions) === '["P","C"]' && !okPE.value.editable,
         okPE.value?.availableTransitions ?? okPE);
-      check('S1', '★★ 작성완료(P→E) 때 스냅샷이 생긴다 — 주민번호 없음(평문 · 암호문 · 마스킹 · rrn 칸 모두)',
+      check('S1', '★★ 작성완료(P→E) 때 스냅샷이 생긴다 — 주민번호 칸이 없다',
         s1.status === 'E' && s1.submit_snapshot !== null &&
-          !snapJson.includes(RRN) && !snapJson.includes('900101') && !snapJson.includes(cipher) && !/rrn/i.test(snapJson),
+          !/rrn/i.test(snapJson),
         s1.submit_snapshot?.officers);
       check('S2', '★ 스냅샷 회사값 = ERP 입주사 정보(변경 전) · 변경 내용 · 임원 · 작성완료일(written_at)',
         s1.submit_snapshot?.company?.name === '시험입주사A' && s1.submit_snapshot.company.corpNumber === '110111-9900001' &&

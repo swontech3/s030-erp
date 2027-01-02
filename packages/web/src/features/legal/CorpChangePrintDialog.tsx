@@ -15,8 +15,8 @@
  *    내용을 고치려면 [서류수정](E→P)으로 간다. 날짜를 바꾸면 서버에 다시 묻는다 — 날짜 글자 모양도 서버 한 곳에서.
  *    ★ 「출력 때 입력」 값은 화면에만 든다 — 서버로 보내지 않고 저장 · 출력 이력에 남기지 않는다.
  *      같은 이름은 서류끼리 같이 쓴다.
- * ★★ 응답에 주민번호 평문이 있다(Q4). 이 화면은 값을 **어디에도 남기지 않는다** — 상태로만 들고,
- *    대화상자를 닫으면 사라진다(인쇄용 포털도 함께 내려간다). 저장소 · 콘솔에 쓰지 않는다.
+ * ★★ 응답에 주민번호는 없다(결정 2027-01-02) — 서류 값에는 자리 표시만 있고, 번호는 이 창의 「주민등록번호」 칸에서 적어
+ *    브라우저 안에서 채운다. 상태로만 들고, 대화상자를 닫으면 사라진다(인쇄용 포털도 함께 내려간다). 저장소 · 콘솔에 쓰지 않는다.
  * ★ 「기본 양식입니다 …」 안내는 지웠다(사용자 지시 2026-11-07). 정관 변경 건 안내는 대화상자에만 있다 — 종이(포털)에는 나가지 않는다.
  *   안내 문구는 서버가 응답(`articlesNotice`)에 싣는다(2026-11-08 — 정관 최종본 유무 · 완료 여부를 서버가 안다).
  * ★ 「변경된 정관」(2026-11-08)은 목록 맨 끝의 서류 하나다 — 표양식 양식이 아니라 서버가 조항 목록으로 만든 정의다.
@@ -32,10 +32,12 @@ import {
   type CorpChangePrintResponse,
 } from '@swonbiz/shared/domain/corp-change-print';
 import { definitionTokens, type FormDefinition } from '@swonbiz/shared/domain/form-template';
+import { fillRrnSlots } from '@swonbiz/shared/domain/rrn-print';
 import { Button, Dialog, Icon } from '@/components/ds';
 import { FormDocument } from '@/features/forms/FormDocument';
 import { FormPrintPortal, printFormDocument } from '@/features/forms/FormPrintPortal';
 import { LoadingBar } from '@/components/patterns/LoadingBar';
+import { PrintRrnFields, printRrnErrors } from './PrintRrnFields';
 import styles from './corp-change-detail.module.css';
 
 type PrintData = CorpChangePrintResponse<FormDefinition>;
@@ -78,6 +80,8 @@ export function CorpChangePrintDialog({ id, onClose }: { id: string; onClose: ()
   const [pick, setPick] = useState<Pick>({ doc: 0, sheet: 0 });
   /** 「출력 때 입력」 값 — 자리표시 이름 → 글. 화면에만 든다(위 머리말). */
   const [manual, setManual] = useState<Record<string, string>>({});
+  /** 주민번호 — 자리 → 적은 글. 화면에만 든다(`PrintRrnFields`). */
+  const [numbers, setNumbers] = useState<Record<string, string>>({});
   const seq = useRef(0);
 
   /* 열 때 · 날짜를 바꿀 때 — 늦게 온 옛 응답은 버린다. */
@@ -124,7 +128,11 @@ export function CorpChangePrintDialog({ id, onClose }: { id: string; onClose: ()
     [doc, sheet],
   );
   const labels = useMemo(() => ({ ...LABELS, ...Object.fromEntries(manualFields.map((m) => [m.name, m.label])) }), [manualFields]);
-  const values = useMemo(() => (sheet ? withManualValues(sheet.values, manual) : {}), [sheet, manual]);
+  const values = useMemo(
+    () => (sheet ? fillRrnSlots(withManualValues(sheet.values, manual), numbers) : {}),
+    [sheet, manual, numbers],
+  );
+  const rrnErrors = printRrnErrors(data?.rrnSlots ?? [], numbers, null);
 
   /*
    * ★ 2026-11-25 법무 일관성 — 창 틀 = 공통 Dialog(아쿠아 제목줄 「서류 출력」 · 아래 가운데 [인쇄][닫기] 보통 단추).
@@ -144,7 +152,7 @@ export function CorpChangePrintDialog({ id, onClose }: { id: string; onClose: ()
             variant="ghost"
             size="sm"
             iconLeft={<Icon name="printer" size={16} />}
-            disabled={loading || !sheet}
+            disabled={loading || !sheet || rrnErrors.length > 0}
             onClick={() => {
               if (doc) recordPrint(id, { formId: doc.formId, sheet: pick.sheet, applyDate, writeDate });
               printFormDocument();
@@ -196,6 +204,13 @@ export function CorpChangePrintDialog({ id, onClose }: { id: string; onClose: ()
             </div>
           </div>
         ) : null}
+
+        <PrintRrnFields
+          people={data?.rrnSlots ?? []}
+          numbers={numbers}
+          errors={rrnErrors}
+          onChange={(slot, value) => setNumbers((prev) => ({ ...prev, [slot]: value }))}
+        />
 
         <div className={styles.printBody}>
           <nav className={styles.printList} aria-label="서류">

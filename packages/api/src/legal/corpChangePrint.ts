@@ -1,24 +1,19 @@
 /**
  * 법인변경 서류 출력(5-2, 2026-10-11) — `GET /legal/corp-changes/:id/print?applyDate=&writeDate=`.
  *
- * 규칙은 shared `corp-change-print.ts` · `legal-form-mark.ts` 에 있다. 이 파일은 읽고, 복호화하고,
- * 묶을 뿐이다.
+ * 규칙은 shared `corp-change-print.ts` · `legal-form-mark.ts` 에 있다. 이 파일은 읽고 묶을 뿐이다.
  *
  * =============================================================================
- * ★★★ 주민번호는 이 함수 안에서만 평문이 된다 (Q4)
+ * ★★★ 주민번호는 서버에 없다 (결정 2027-01-02)
  * =============================================================================
- *   · 임원마다 양식의 장에 드는 임원만 복호화한다 — 쓰지 않을 평문을 만들지 않는다
- *   · 평문은 응답 값(`officerRrn`)으로만 나간다. 저장 · 로그 · 스냅샷에 남기지 않는다
- *     (오류 문구에도 넣지 않는다). 응답은 `Cache-Control: no-store`(라우트)
- *   · 복호화가 실패하면 **출력하지 않는다**(409) — 빈 주민번호로 서류가 나가면 아무도 모른다
+ *   · 값에는 **자리 표시**만 넣고(`rrnSlot`), 그 자리가 든 임원을 `rrnSlots` 로 알린다
+ *   · 번호는 [서류 출력] 창에서 적어 브라우저 안에서만 채운다(`shared/domain/rrn-print.ts`)
  *
  * =============================================================================
  * ★★ 값은 작성완료 스냅샷이다 — 지금의 회사 정보가 아니다
  * =============================================================================
  * 상호변경이 끝나 회사명이 바뀌어도 서류는 작성완료 당시(= 변경 전) 값으로 나온다(4단계 머리말).
- * 임원도 스냅샷의 임원이다. 주민번호만 스냅샷에 없어서(그렇게 정했다) DB 임원 줄에서 꺼낸다 —
- * E · C 에서는 임원을 고칠 수 없으므로 DB 줄과 스냅샷은 같은 순서 · 같은 사람이다. 그래도 **짝이
- * 어긋나면 출력하지 않는다**(409) — 남의 주민번호가 다른 사람 서류에 찍히는 것을 막는다.
+ * 임원도 스냅샷의 임원이다.
  *
  * 누가 부르나 — 운영사 · 회사 모두(Q4). 건이 보이는지는 RLS(037)가 가른다. 안 보이면 404.
  *
@@ -57,13 +52,12 @@ import {
   applyArticleChanges,
   articlesRolesFor,
 } from '@swonbiz/shared/domain/legal-articles';
-import { decrypt } from '../lib/crypto.ts';
+import { rrnSlot, usedRrnSlots } from '@swonbiz/shared/domain/rrn-print';
 import type { ScopedClient } from '../db/withCompanyScope.ts';
 import { listCodes } from '../db/lookups.ts';
 import {
   getCorpChange,
   insertPrintLog,
-  listOfficerSecrets,
   listPrintLogs,
   readSubmitSnapshotRaw,
 } from '../db/corpChanges.ts';
@@ -128,31 +122,8 @@ export async function readCorpChangePrint(
     inputs: inputs.value,
   };
 
-  // 주민번호 — 임원마다 양식의 장에 드는 임원만 복호화한다(머리말 ★★★)
-  const officers: PrintOfficer[] = snapshot.officers.map((o) => ({ ...o, rrn: null }));
-  const needed = new Set<number>();
-  for (const f of forms) {
-    if (f.mark.unit !== 'officer') continue;
-    for (const o of officersForMark(f.mark, officers)) needed.add(officers.indexOf(o));
-  }
-  if (needed.size > 0) {
-    const secrets = await listOfficerSecrets(client, row.id);
-    const paired =
-      secrets.length === officers.length &&
-      secrets.every((s, i) => s.name === officers[i]!.name && s.changeKind === officers[i]!.changeKind);
-    if (!paired) {
-      return fail(409, 'officer_mismatch', '임원 목록이 작성완료 기록과 다릅니다 — [서류수정] 뒤 다시 작성완료해 주세요');
-    }
-    for (const i of needed) {
-      const cipher = secrets[i]!.rrnCipher;
-      if (cipher === null) continue; // 주민번호는 선택 칸이다 — 빈칸으로 나간다
-      try {
-        officers[i] = { ...officers[i]!, rrn: decrypt(cipher) };
-      } catch {
-        return fail(409, 'rrn_unreadable', `${officers[i]!.name} 임원의 주민등록번호를 읽을 수 없습니다 — 다시 입력해 주세요`);
-      }
-    }
-  }
+  // 주민번호 — 서버는 **자리 표시만** 넣는다. 번호는 출력 창에서 적어 브라우저가 채운다(결정 2027-01-02)
+  const officers: PrintOfficer[] = snapshot.officers.map((o, i) => ({ ...o, rrn: rrnSlot(i) }));
 
   const documents = buildPrintDocuments(forms, src, officers);
   const amended = await amendedArticles(client, row, snapshot, namePosition);
@@ -164,6 +135,10 @@ export async function readCorpChangePrint(
       changeType: row.changeType,
       status: row.status,
       documents,
+      rrnSlots: usedRrnSlots(
+        officers.map((o, i) => ({ slot: rrnSlot(i), name: o.name, founder: false })),
+        documents.flatMap((d) => d.sheets.map((s) => s.values)),
+      ),
       articlesNotice: await articlesNoticeOf(client, row, snapshot, amended !== null),
     },
   };

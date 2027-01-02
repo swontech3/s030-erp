@@ -361,9 +361,6 @@ const ADDRESS_REQUIRED: readonly { key: 'zipCode' | 'address'; label: string }[]
 
 /**
  * 임원 한 명 — 검증에 넘기는 모양.
- *
- * ★ `rrn` 은 **평문이 손에 있을 때만**(새로 입력했을 때) 넘긴다. 저장된 주민번호는 암호문이라
- *   P→E 때 서버도 평문을 모른다 — 그래서 주민번호 검사는 입력 시점의 일이다(`validateRrn`).
  */
 export interface CorpChangeOfficerInput {
   name?: string | null;
@@ -371,7 +368,6 @@ export interface CorpChangeOfficerInput {
   position?: string | null;
   /** 효력일 `YYYY-MM-DD`. 선택. */
   effectiveDate?: string | null;
-  rrn?: string | null;
 }
 
 /** 검증에 넘기는 내용 — 이번에 **저장될** 값이다(머리말 ★★). */
@@ -415,18 +411,6 @@ export function purposeLines(text: string): string[] {
 /** 주민번호 모양 — 숫자 13자리. 앞 6자리 뒤 하이픈 하나는 허용한다. */
 export function isRrnShape(raw: string): boolean {
   return /^\d{6}-?\d{7}$/.test(raw.trim());
-}
-
-/**
- * 주민번호 검사 — **입력할 때** 부른다. 비었으면 통과(주민번호는 선택 칸이다).
- * ★ 체크섬은 보지 않는다 — 2020-10 이후 발급분은 체크섬이 맞지 않는다.
- */
-export function validateRrn(raw: unknown, field = 'rrn'): CorpChangeFieldError | null {
-  if (isBlank(raw)) return null;
-  if (typeof raw !== 'string' || !isRrnShape(raw)) {
-    return { field, message: '주민등록번호는 숫자 13자리로 입력하세요' };
-  }
-  return null;
 }
 
 function checkDate(value: unknown, field: string, label: string, required: boolean): CorpChangeFieldError | null {
@@ -488,8 +472,6 @@ export function validateOfficer(o: CorpChangeOfficerInput, index: number, effect
   if (isBlank(o.position)) errors.push({ field: at('position'), message: '직위를 입력하세요' });
   const date = checkDate(o.effectiveDate, at('effectiveDate'), '효력일', effectiveDateRequired);
   if (date) errors.push(date);
-  const rrn = validateRrn(o.rrn, at('rrn'));
-  if (rrn) errors.push(rrn);
   return errors;
 }
 

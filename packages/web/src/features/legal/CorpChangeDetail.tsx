@@ -26,10 +26,8 @@
  * ★★ 칸 정의를 이 파일에 적지 않는다 — shared `CHANGE_TYPE_DEFS` 대로 그린다. 구분 · 상태 ·
  *    회사유형 이름은 응답에 코드표의 것으로 온다.
  * ★ 저장할 때 내용 검증은 하지 않는다(작성 중 임시 저장). 필수 칸은 `*` 로 알려 주기만 한다 —
- *   검증은 서류작성완료(P→E, 4단계) 때다. 형식 오류(날짜 · 주민번호)는 칸 옆에 바로 알려 주고,
- *   주민번호는 형식이 틀리면 서버가 저장을 거절한다.
- * ★★ 서버는 주민번호 평문을 돌려주지 않는다(마스킹만). 임시 모드의 평문은 사람이 적은 것을 첫 저장
- *    때까지 화면이 들고 있는 것뿐이고, 표에는 마스킹해서 보인다.
+ *   검증은 서류작성완료(P→E, 4단계) 때다. 형식 오류(날짜)는 칸 옆에 바로 알려 준다.
+ * ★★ 주민번호 칸은 여기에 없다(결정 2027-01-02) — [서류 출력] 창에서 적어 브라우저 안에서만 쓴다.
  *
  * =============================================================================
  * ★★★ 상태 전이 · 삭제는 이 화면 한 곳이다 (4단계, 2026-10-10 — 한 업무는 한 화면에서)
@@ -58,7 +56,6 @@ import {
   REGISTRATION_DEADLINE_DAYS,
   canPrintCorpChange,
   hqOutTaxHint,
-  isRrnShape,
   purposeLines,
   registrationDeadline,
   type CorpChangeFieldDef,
@@ -70,8 +67,6 @@ import { corpChangeDocName } from '@swonbiz/shared/domain/corp-change-print';
 import { STALE_STATUS_MESSAGE } from '@swonbiz/shared/domain/corp-change-transition';
 import {
   corpChangeDateLine,
-  maskRrn,
-  normalizeRrn,
   type CorpChangeAddressView,
   type CompanyDefaultField,
   type CorpChangeCompanyInfo,
@@ -272,11 +267,8 @@ const syncFailureOf = (sync: LegalOrgSyncResult | null | undefined): string | nu
 // 임원 — 화면이 들고 있는 한 명
 // =============================================================================
 
-/** 임시 모드의 임원 — 표에 보이는 모양 + 사람이 적은 주민번호(첫 저장 때 보낸다). */
-interface LocalOfficer extends CorpChangeOfficerView {
-  /** 숫자 13자리 또는 ''. ★ 임시 모드에서만 있다 — 저장된 건의 임원은 마스킹 값만 안다. */
-  rrn: string;
-}
+/** 임시 모드의 임원 — 표에 보이는 모양 그대로. */
+type LocalOfficer = CorpChangeOfficerView;
 
 interface OfficerDraft {
   /** 고치는 중이면 그 임원 ID, 새로 넣는 중이면 null. */
@@ -288,9 +280,6 @@ interface OfficerDraft {
   address: Address;
   /** 사임사유 — 구분이 사임일 때만 보인다. */
   resignReason: string;
-  /** ★ 새로 적을 때만 채운다. 비우면 「안 바꿈」이다. */
-  rrn: string;
-  rrnMasked: string | null;
 }
 
 export function CorpChangeDetail({ draft, saved: initialSaved, canOpenTenantScreen, presetMemberType, pane }: Props) {
@@ -381,7 +370,7 @@ export function CorpChangeDetail({ draft, saved: initialSaved, canOpenTenantScre
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
   // ── 임원 — 두 모드 모두 이 자리가 들고 있다 ─────────────────────────────
-  const [officers, setOfficers] = useState<LocalOfficer[]>(() => (saved?.officers ?? []).map((o) => ({ ...o, rrn: '' })));
+  const [officers, setOfficers] = useState<LocalOfficer[]>(() => saved?.officers ?? []);
   const tempSeq = useRef(0);
 
   // ── 임시 모드 — 나갈 때 확인 ─────────────────────────────────────────────
@@ -454,7 +443,6 @@ export function CorpChangeDetail({ draft, saved: initialSaved, canOpenTenantScre
           address: o.address,
           addressDetail: o.addressDetail,
           resignReason: o.resignReason,
-          rrn: o.rrn,
         })),
       });
       if (!res.ok || !res.body.id) {
@@ -545,8 +533,6 @@ export function CorpChangeDetail({ draft, saved: initialSaved, canOpenTenantScre
     if (isNew) {
       const id = d.id ?? `new-${++tempSeq.current}`;
       const prev = officers.find((o) => o.id === id);
-      // ★ 비우면 「안 바꿈」 — 저장된 건과 같은 규칙이다.
-      const rrn = d.rrn.trim() !== '' ? (normalizeRrn(d.rrn) ?? '') : (prev?.rrn ?? '');
       const view: LocalOfficer = {
         id,
         name: d.name.trim(),
@@ -558,9 +544,7 @@ export function CorpChangeDetail({ draft, saved: initialSaved, canOpenTenantScre
         addressDetail: blankToNull(d.address.addressDetail),
         // 사임이 아니면 사임사유는 비운다(서버도 같은 규칙)
         resignReason: d.changeKind === 'RESIGN' ? blankToNull(d.resignReason) : null,
-        rrnMasked: rrn ? maskRrn(rrn) : null,
         sortOrder: prev?.sortOrder ?? officers.length + 1,
-        rrn,
       };
       setOfficers((list) => (prev ? list.map((o) => (o.id === id ? view : o)) : [...list, view]));
       setFieldErrors({});
@@ -575,14 +559,12 @@ export function CorpChangeDetail({ draft, saved: initialSaved, canOpenTenantScre
       address: d.address.address,
       addressDetail: d.address.addressDetail,
       resignReason: d.changeKind === 'RESIGN' ? d.resignReason : null,
-      // ★ 비우면 「안 바꿈」이다(수정). 새로 넣을 때 비우면 주민번호 없음.
-      rrn: d.rrn,
     };
     const res = d.id
       ? await send<CorpChangeOfficerView>('PATCH', `${base}/officers/${encodeURIComponent(d.id)}`, body)
       : await send<CorpChangeOfficerView>('POST', `${base}/officers`, body);
     if (!res.ok) return res.body.message ?? '임원을 저장하지 못했습니다';
-    const view: LocalOfficer = { ...res.body, rrn: '' };
+    const view: LocalOfficer = res.body;
     setOfficers((list) => (d.id ? list.map((o) => (o.id === view.id ? view : o)) : [...list, view]));
     notify(d.id ? '임원을 고쳤습니다' : '임원을 추가했습니다');
     return null;
@@ -621,7 +603,7 @@ export function CorpChangeDetail({ draft, saved: initialSaved, canOpenTenantScre
     setForm(toForm(def.fields, d.payload));
     setArticleOverrides(readArticleOverrides(d.payload));
     setSavedWire(JSON.stringify(withArticles(toWire(def.fields, toForm(def.fields, d.payload)), readArticleOverrides(d.payload))));
-    setOfficers(d.officers.map((o) => ({ ...o, rrn: '' })));
+    setOfficers(d.officers);
     setCompany(d.company);
     setCompanyInput(companyForm(d.company));
     setCompanySaved(JSON.stringify(companyForm(d.company)));
@@ -1189,6 +1171,8 @@ export const PaneAddressCompact = createContext(false);
  * ★ 2026-11-25 법무 일관성 — 종전 `.oHead` · `.oRow` 의 grid-template-columns 값 그대로 옮겼다(두 상세가 같이 쓴다).
  */
 export const PEOPLE_COLS = 'minmax(90px, 0.8fr) 70px minmax(90px, 0.8fr) 110px 140px minmax(160px, 1.6fr) 136px';
+/** 임원 표 — 사람 표에서 주민번호 칸(140px)을 뺀 것(결정 2027-01-02). */
+const OFFICER_COLS = PEOPLE_COLS.replace(' 140px', '');
 
 export function AddressInput({
   value,
@@ -1534,8 +1518,6 @@ const blankDraft = (): OfficerDraft => ({
   effectiveDate: '',
   address: EMPTY_ADDRESS,
   resignReason: '',
-  rrn: '',
-  rrnMasked: null,
 });
 
 const draftOf = (o: CorpChangeOfficerView): OfficerDraft => ({
@@ -1548,8 +1530,6 @@ const draftOf = (o: CorpChangeOfficerView): OfficerDraft => ({
   effectiveDate: o.effectiveDate ?? '',
   address: { zipCode: o.zipCode ?? '', address: o.address ?? '', addressDetail: o.addressDetail ?? '' },
   resignReason: o.resignReason ?? '',
-  rrn: '',
-  rrnMasked: o.rrnMasked,
 });
 
 /**
@@ -1583,10 +1563,9 @@ function OfficersSection({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const rrnBad = draft !== null && draft.rrn.trim() !== '' && !isRrnShape(draft.rrn);
 
   const save = async () => {
-    if (!draft || rrnBad) return;
+    if (!draft) return;
     setBusy(true);
     setError(null);
     const failed = await onSave(draft);
@@ -1595,7 +1574,6 @@ function OfficersSection({
       setError(failed);
       return;
     }
-    // ★ 칸의 주민번호 평문을 지운다 — 저장된 건은 서버로 갔고, 임시 모드는 목록이 들고 있다.
     setDraft(null);
   };
 
@@ -1649,13 +1627,12 @@ function OfficersSection({
 
       {/* ★ 2026-11-25 법무 일관성 — 표 = 공통 Table(머리글 아쿠아). 칸 폭은 종전 그대로(`PEOPLE_COLS`) · 줄 안 단추 30px(BTN_XS) */}
       <div className={styles.oTable}>
-        <Table cols={PEOPLE_COLS} dense>
+        <Table cols={OFFICER_COLS} dense>
         <TableHead className={styles.oHead}>
           <span>성명</span>
           <span>구분</span>
           <span>직위</span>
           <span>효력일</span>
-          <span>주민등록번호</span>
           <span>주소</span>
           <span />
         </TableHead>
@@ -1669,7 +1646,6 @@ function OfficersSection({
                 <span>{OFFICER_CHANGE_KIND_LABEL[o.changeKind as OfficerChangeKind] ?? o.changeKind}</span>
                 <span className={o.position ? styles.ellipsis : styles.muted}>{o.position ?? '—'}</span>
                 <span className={`${styles.tabular}${o.effectiveDate ? '' : ` ${styles.muted}`}`}>{o.effectiveDate ?? '—'}</span>
-                <span className={`${styles.tabular}${o.rrnMasked ? '' : ` ${styles.muted}`}`}>{o.rrnMasked ?? '—'}</span>
                 <span className={styles.ellipsis} title={addressLine(o)}>
                   {addressLine(o) || <span className={styles.muted}>—</span>}
                 </span>
@@ -1807,23 +1783,6 @@ function OfficersSection({
                 <span className={styles.hint}>사임서에 들어갑니다. 비우면 「{DEFAULT_RESIGN_REASON}」</span>
               </label>
             ) : null}
-            <label className={`${styles.field} ${styles.span2}`}>
-              <span className={styles.label}>주민등록번호</span>
-              <input
-                className={`${styles.input} ${styles.tabular}${rrnBad ? ` ${styles.inputInvalid}` : ''}`}
-                value={draft.rrn}
-                disabled={busy}
-                inputMode="numeric"
-                autoComplete="off"
-                placeholder={draft.rrnMasked ? `${draft.rrnMasked} — 바꿀 때만 입력` : '숫자 13자리'}
-                onChange={(e) => setDraft({ ...draft, rrn: maskInput(e.currentTarget, 'rrn') })}
-              />
-              {rrnBad ? (
-                <span className={styles.fieldError}>주민등록번호는 숫자 13자리로 입력하세요</span>
-              ) : draft.rrnMasked ? (
-                <span className={styles.hint}>비워 두면 저장된 번호를 그대로 둡니다</span>
-              ) : null}
-            </label>
             <div className={`${styles.field} ${styles.span4}`}>
               <span className={styles.label}>주소</span>
               <AddressInput
@@ -1843,7 +1802,7 @@ function OfficersSection({
               variant="primary"
               size="sm"
               iconLeft={<Icon name="save" size={16} />}
-              disabled={busy || rrnBad}
+              disabled={busy}
               onClick={() => void save()}
             >
               {isNew ? (draft.id ? '목록에 반영' : '목록에 추가') : draft.id ? '임원 저장' : '임원 추가'}

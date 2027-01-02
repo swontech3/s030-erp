@@ -4,8 +4,6 @@ import {
   guessMemberType,
   corpChangeCompanyName,
   corpChangeDateLine,
-  maskRrn,
-  normalizeRrn,
   parseCompanyPart,
   parseCreateBody,
   parseFirstSave,
@@ -17,7 +15,7 @@ import {
   type CorpChangeCompanyInfo,
 } from './corp-change-detail.ts';
 
-const operator = { role: 'operator' as const, s020OrgId: 1 };
+const operator = { role: 'operator' as const, s020OrgId: 9003 };
 const tenant = { role: 'tenant' as const, s020OrgId: 9003 };
 
 describe('parseCreateBody — 새 건', () => {
@@ -34,8 +32,8 @@ describe('parseCreateBody — 새 건', () => {
     });
   });
 
-  it('운영사 — 단체 필수 · 단체코드는 3자 이내', () => {
-    expect(parseCreateBody({ changeType: 'NAME' }, operator)).toMatchObject({ ok: false, status: 400 });
+  it('운영사 — 단체를 비우면 자기 회사 · 단체코드는 3자 이내', () => {
+    expect(parseCreateBody({ changeType: 'NAME' }, operator)).toMatchObject({ ok: true, value: { orgId: 9003 } });
     expect(parseCreateBody({ changeType: 'NAME', orgId: 9003, orgCode: ' Z99 ' }, operator)).toEqual({
       ok: true,
       value: { changeType: 'NAME', orgId: 9003, orgCode: 'Z99' },
@@ -44,11 +42,11 @@ describe('parseCreateBody — 새 건', () => {
   });
 
   it.each([
-    [{ changeType: 'CEO_CHG', orgId: 1 }],
+    [{ changeType: 'CEO_CHG', orgId: 9003 }],
     [{ changeType: 'NAME', orgId: '9003a' }],
     [{ changeType: 'NAME', orgId: 9003, orgCode: 'Z-9' }],
     [{ changeType: 'NAME', orgId: 0 }],
-    [{ changeType: 'NAME', orgId: 1.5 }],
+    [{ changeType: 'NAME', orgId: 9003.5 }],
     [null],
   ])('틀린 본문 %o 은 400', (body) => {
     expect(parseCreateBody(body, operator)).toMatchObject({ ok: false, status: 400 });
@@ -83,16 +81,16 @@ describe('parseFirstSave — 첫 저장', () => {
     expect(parseFirstSave({ changeType: 'CEO_CHG', orgId: 9001, payload: 3 }, tenant)).toMatchObject({ ok: false, status: 403 });
   });
 
-  it('임원 · 변경 내용이 없으면 빈 것으로 — 주민번호를 비우면 없음', () => {
+  it('임원 · 변경 내용이 없으면 빈 것으로 — 주민번호 빈 값은 통과', () => {
     const r = parseFirstSave({ changeType: 'OFFICER', officers: [{ name: '김', rrn: '' }] }, tenant);
-    expect(r.ok && r.value.officers[0]?.rrn).toBeUndefined();
+    expect(r.ok && r.value.officers[0]?.name).toBe('김');
     expect(r.ok && r.value.payload).toEqual({ resolutionDate: null });
     expect(r.ok && r.value.orgId).toBe(9003);
   });
 
   it('임원변경이 아닌 구분에 임원 · 목록이 배열이 아니면 거절', () => {
-    expect(parseFirstSave({ changeType: 'NAME', orgId: 1, officers: [{}] }, operator).ok).toBe(false);
-    expect(parseFirstSave({ changeType: 'OFFICER', orgId: 1, officers: {} }, operator).ok).toBe(false);
+    expect(parseFirstSave({ changeType: 'NAME', orgId: 9003, officers: [{}] }, operator).ok).toBe(false);
+    expect(parseFirstSave({ changeType: 'OFFICER', orgId: 9003, officers: {} }, operator).ok).toBe(false);
   });
 });
 
@@ -138,17 +136,6 @@ describe('parsePayload — 변경 내용(임시 저장)', () => {
 });
 
 describe('parseOfficerBody — 임원', () => {
-  it('★ 주민번호 — 13자리(하이픈 허용)면 숫자만 · 비우면 「안 바꿈」(undefined)', () => {
-    const r = parseOfficerBody({ name: '김임원', rrn: '900101-1234567' });
-    expect(r.ok && r.value.rrn).toBe('9001011234567');
-    const keep = parseOfficerBody({ name: '김임원', rrn: '' });
-    expect(keep.ok && keep.value.rrn).toBeUndefined();
-  });
-
-  it.each([['12345'], ['900101-123456X'], ['9001011234567890'], [9001011234567]])('★ 주민번호 %s 는 거절', (rrn) => {
-    expect(parseOfficerBody({ name: '김', rrn })).toMatchObject({ ok: false, status: 400 });
-  });
-
   it('임시 저장 — 성명 · 직위가 비어도 받는다 · 구분 기본은 취임', () => {
     expect(parseOfficerBody({})).toEqual({
       ok: true,
@@ -161,7 +148,6 @@ describe('parseOfficerBody — 임원', () => {
         address: null,
         addressDetail: null,
         resignReason: null,
-        rrn: undefined,
       },
     });
   });
@@ -183,14 +169,6 @@ describe('parseOfficerBody — 임원', () => {
     expect(parseOfficerBody({ changeKind: 'FIRE' }).ok).toBe(false);
     expect(parseOfficerBody({ effectiveDate: '2026-02-30' }).ok).toBe(false);
     expect(parseOfficerBody({ effectiveDate: '2026-02-28' }).ok).toBe(true);
-  });
-});
-
-describe('주민번호 마스킹', () => {
-  it('앞 7자리 + ******', () => {
-    expect(maskRrn('9001011234567')).toBe('900101-1******');
-    expect(normalizeRrn(' 900101-1234567 ')).toBe('9001011234567');
-    expect(normalizeRrn('12')).toBeNull();
   });
 });
 
@@ -228,7 +206,7 @@ describe('parseCompanyPart — 저장 본문의 company', () => {
   });
 
   it('첫 저장 본문에 실린다 — 안 실으면 null', () => {
-    const op = { role: 'operator' as const, s020OrgId: 1 };
+    const op = { role: 'operator' as const, s020OrgId: 9003 };
     const base = { changeType: 'NAME', orgId: 9003, payload: {} };
     expect(parseFirstSave(base, op).ok && (parseFirstSave(base, op) as { value: { company: unknown } }).value.company).toBeNull();
     const r = parseFirstSave({ ...base, company: { legalName: ' 한빛 ' } }, op);

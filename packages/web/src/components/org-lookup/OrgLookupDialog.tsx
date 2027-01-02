@@ -43,6 +43,8 @@ interface Props {
    * ★ 법인설립 · 법인변경 [새 건]만 `BBIYONG.LEGAL_MODULE_CODE` 를 준다. 안 주면 지금과 같다.
    */
   moduleCode?: string;
+  /** 자기 회사만 — 법무 [새 건](결정 2027-01-02). */
+  ownOnly?: boolean;
 }
 
 type Load =
@@ -50,7 +52,7 @@ type Load =
   | { state: 'ok'; items: OrgLookupItem[] }
   | { state: 'error'; message: string };
 
-export function OrgLookupDialog({ title = '회사 조회', onClose, onPick, moduleCode }: Props) {
+export function OrgLookupDialog({ title = '회사 조회', onClose, onPick, moduleCode, ownOnly = false }: Props) {
   const [query, setQuery] = useState('');
   const [load, setLoad] = useState<Load>({ state: 'loading' });
   const [selected, setSelected] = useState<number | null>(null);
@@ -63,7 +65,8 @@ export function OrgLookupDialog({ title = '회사 조회', onClose, onPick, modu
     setSelected(null);
     try {
       const mod = moduleCode ? `&moduleCode=${encodeURIComponent(moduleCode)}` : '';
-      const res = await fetch(`/api/org-lookup?q=${encodeURIComponent(q.trim())}${mod}`, { cache: 'no-store' });
+      const own = ownOnly ? '&own=1' : '';
+      const res = await fetch(`/api/org-lookup?q=${encodeURIComponent(q.trim())}${mod}${own}`, { cache: 'no-store' });
       const body = (await res.json().catch(() => ({}))) as { orgs?: OrgLookupItem[]; message?: string };
       if (mine !== seq.current) return;
       if (!res.ok) {
@@ -74,7 +77,7 @@ export function OrgLookupDialog({ title = '회사 조회', onClose, onPick, modu
     } catch {
       if (mine === seq.current) setLoad({ state: 'error', message: '서버에 연결할 수 없습니다' });
     }
-  }, [moduleCode]);
+  }, [moduleCode, ownOnly]);
 
   // 열 때 전부 띄운다 — 삐용이 「법무 서비스를 받은 회사」로 걸러 보낸다(회신 2026-10-09).
   useEffect(() => {
